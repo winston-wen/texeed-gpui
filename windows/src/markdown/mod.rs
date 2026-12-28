@@ -8,6 +8,7 @@ pub(crate) use code_menu::CodeTarget;
 mod edge;
 mod edit;
 mod fences;
+mod flow;
 mod formula;
 mod grid;
 mod indent;
@@ -56,6 +57,7 @@ pub(crate) struct HitMap {
     follow: Cell<Option<(usize, usize)>>,
     typed: Cell<Option<(usize, u8)>>,
     gap: Cell<Option<Separator>>,
+    continuation: RefCell<Option<flow::Pending>>,
     horizontal: RefCell<std::collections::HashMap<usize, ScrollHandle>>,
 }
 #[derive(Clone, Copy)]
@@ -85,6 +87,16 @@ impl Geometry {
             && let Some(edge) = self.outside.get().filter(|edge| edge.at == sel.start)
         {
             return Some(edge.insert(text));
+        }
+        if let Some(p) = self.continuation.borrow().as_ref()
+            && self
+                .code
+                .borrow()
+                .as_ref()
+                .is_some_and(|(d, _)| d.live.is_some())
+            && let Some(edit) = p.write(&sel, text)
+        {
+            return Some(edit);
         }
         let gap = self.gap.get()?;
         if text.is_empty() || !sel.is_empty() || sel.start != gap.at {
@@ -178,6 +190,9 @@ impl Page {
         if text == self.text {
             return;
         }
+        self.rebuild(text)
+    }
+    fn rebuild(&mut self, text: SharedString) {
         self.geometry.outside.set(None);
         let doc = Document::updated(&text, self.instant.then_some(self));
         let count = doc.blocks.len();
@@ -411,6 +426,9 @@ impl Workspace {
             return;
         };
         let e = t.editor.read(cx);
+        if page.doc.live.is_some() && page.text == e.value() {
+            page.leave_break(e.cursor());
+        }
         if page.drag.is_none() && !self.pan.grabbing() {
             page.reveal(e.cursor())
         }

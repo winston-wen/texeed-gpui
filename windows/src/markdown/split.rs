@@ -82,30 +82,8 @@ pub(super) fn in_code(s: &str, row: &Range<usize>, sel: &Range<usize>) -> bool {
     layers.iter().any(|it| it.kind == Kind::Code)
 }
 
-fn separator(row: &str, soft: bool) -> String {
-    let (count, rest) = paragraph::quoted(row);
-    let mut prefix = row[..row.len() - rest.len()].to_owned();
-    if prefix.ends_with('>') {
-        prefix.push(' ');
-    }
-    if let Some(c) = block::LIST.captures(rest) {
-        if soft {
-            return format!("\n{prefix}{}", " ".repeat(c[1].len() + c[2].len() + 1));
-        }
-        let task = if c.get(3).is_some() { "[ ] " } else { "" };
-        return format!("\n{prefix}{}{} {task}", &c[1], edit::next_number(&c[2]));
-    }
-    if soft {
-        return format!("\n{prefix}");
-    }
-    if count > 0 {
-        format!("\n{}\n{prefix}", prefix.trim_end())
-    } else {
-        "\n\n".into()
-    }
-}
-
 pub(super) fn formatted(
+    doc: &Document,
     s: &str,
     row: &Range<usize>,
     sel: &Range<usize>,
@@ -127,7 +105,7 @@ pub(super) fn formatted(
         &(sel.start - base..sel.end - base),
         &mut layers,
     );
-    let split = separator(line, soft);
+    let split = doc.separator(s, doc.line_at(row.start), soft, sel.end == row.end);
     let mut from = sel.start - base;
     let mut to = sel.end - base;
     if from == to
@@ -265,8 +243,14 @@ mod tests {
             let b = marked.rfind('|').unwrap();
             let mut s = marked.replace('|', "");
             let row = 0..s.lines().next().unwrap().len();
-            let op = formatted(&s, &row, &(a..b.saturating_sub(1).max(a)), false)
-                .unwrap_or_else(|| panic!("{marked}"));
+            let op = formatted(
+                &Document::parse(&s),
+                &s,
+                &row,
+                &(a..b.saturating_sub(1).max(a)),
+                false,
+            )
+            .unwrap_or_else(|| panic!("{marked}"));
             s.replace_range(op.range, &op.text);
             s.insert(op.at, '|');
             assert_eq!(s, expected, "{marked}")

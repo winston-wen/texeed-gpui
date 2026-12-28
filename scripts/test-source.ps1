@@ -59,6 +59,7 @@ try {
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene gaps -WaitMs 5500 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene prose -WaitMs 1800 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene ink -WaitMs 1800 -Probe keys

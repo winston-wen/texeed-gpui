@@ -91,7 +91,7 @@ try{
         }
     }
     & "$PSScriptRoot/test-window.ps1" -Scene ai -Probe current -WaitMs 1400 | Format-List
-    $sample=Get-Content "$root/artifacts/checks/ai/probe.txt"
+    $sample=Get-Content "$root/artifacts/checks/ai-measure/probe.txt"
     $frame=$sample|Where-Object {$_ -match '^(true|false),'}|ConvertFrom-Csv -Header 'Checked','FirstUs','SecondUs','AllocatedBytes'
     $end=$sample|Where-Object {$_ -match '^saved,'}|ConvertFrom-Csv -Header 'Tag','Checked','SavedUs','TotalBytes'
     if($frame.Count -ne 23 -or $end.Count -ne 23){throw "Incomplete samples. Frames $($frame.Count), saves $($end.Count)"}

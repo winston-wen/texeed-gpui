@@ -121,6 +121,7 @@ pub(super) struct Document {
     pub pending: Vec<Range<usize>>,
     pub pictures: Vec<picture::Picture>,
     pub colors: ink::Cache,
+    pub live: Option<usize>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -147,6 +148,7 @@ impl Document {
                 .get(pos)
                 .is_none_or(|p| p.range.start >= f.range.end)
         });
+        let live = page.and_then(|p| p.geometry.continuation.borrow().as_ref()?.row(text));
         let mut blocks = vec![];
         let mut i = 0;
         let len = lines.len();
@@ -170,7 +172,8 @@ impl Document {
                 for j in first..i {
                     // The nearest separator on either side is spacing. The last line at
                     // EOF remains a caret target so Enter can start another paragraph.
-                    if (j == first && before)
+                    if live == Some(j)
+                        || (j == first && before)
                         || (j + 1 == i && after)
                         || ((j > first || first == 0) && (j + 1 < i || i == len))
                     {
@@ -243,6 +246,7 @@ impl Document {
             formulas,
             pictures,
             colors: ink::Cache::default(),
+            live,
         }
     }
     pub fn beside_fence(&self, n: usize) -> bool {

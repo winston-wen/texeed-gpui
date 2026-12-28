@@ -1,7 +1,7 @@
 use super::*;
 mod equations;
 mod media;
-use block::{BREAK, HEADER, LIST};
+use block::{BREAK, HEADER};
 pub(super) use equations::MathHit;
 use gpui_component::{h_flex, v_flex};
 pub(super) use media::PictureHit;
@@ -354,6 +354,37 @@ impl Surface {
         let mut r = self.doc.lines[n].clone();
         let raw = &self.source[r.clone()];
         let active = self.focused && r.start <= self.cursor && self.cursor <= r.end;
+        let (depth, body) = paragraph::quoted(raw);
+        let prefix = raw.len() - body.len();
+        if depth == 0 || (active && self.cursor < r.start + prefix) {
+            return self.content(n, r, active);
+        }
+        r.start += prefix;
+        let count = depth.min(16);
+        let color = self.p.muted;
+        let guides = canvas(
+            |_, _, _| (),
+            move |b, _, w, _| {
+                for i in 0..count {
+                    let rect = Bounds::new(
+                        b.origin + point(px(i as f32 * 14.), px(0.)),
+                        size(px(2.), b.size.height),
+                    );
+                    w.paint_quad(fill(rect, color));
+                }
+            },
+        )
+        .absolute()
+        .inset_0();
+        div()
+            .relative()
+            .pl(px(count as f32 * 14.))
+            .text_color(color)
+            .child(guides)
+            .child(self.content(n, r, active))
+    }
+    fn content(&self, n: usize, mut r: Range<usize>, active: bool) -> Div {
+        let raw = &self.source[r.clone()];
         if let Some(c) = HEADER.captures(raw) {
             let size = [30., 26., 23., 21., 19., 18.][c[1].len() - 1];
             if !active {
@@ -363,19 +394,19 @@ impl Surface {
                 .line(r, size, size * 1.4, false, false)
                 .font_weight(FontWeight::SEMIBOLD);
         }
-        if let Some(c) = LIST.captures(raw) {
-            let indent = px(c[1].len() as f32 * 10.);
-            if active && self.cursor < r.start + c.get(0).unwrap().end() {
+        if let Some(item) = flow::Item::parse(raw) {
+            let indent = px(item.indent as f32 * 10.);
+            if active && self.cursor < r.start + item.width {
                 return self.line(r, 18., 27., false, false);
             }
-            let marker = if let Some(task) = c.get(3) {
-                if task.as_str() == " " { "☐" } else { "☑" }
-            } else if c[2].len() == 1 {
+            let marker = if let Some((_, empty)) = item.task {
+                if empty { "☐" } else { "☑" }
+            } else if item.marker.len() == 1 {
                 "•"
             } else {
-                &c[2]
+                item.marker
             };
-            let task = c.get(3).map(|m| (r.start + m.start(), m.as_str() == " "));
+            let task = item.task.map(|(i, empty)| (r.start + i, empty));
             let e = self.editor.clone();
             let bullet = div()
                 .id(("marker", n))
@@ -404,13 +435,13 @@ impl Surface {
                             })
                         })
                 })
-                .w(px(28.))
+                .w(px(item.left()) - indent)
                 .flex_shrink_0()
                 .text_color(self.p.muted)
                 .text_size(px(18.))
                 .line_height(px(27.))
                 .child(marker.to_owned());
-            r.start += c.get(0).unwrap().end();
+            r.start += item.width;
 
             return h_flex().items_start().pl(indent).child(bullet).child(
                 div()
@@ -419,13 +450,12 @@ impl Surface {
                     .child(self.line(r, 18., 27., false, false)),
             );
         }
-        if raw.starts_with("> ") && !active {
-            r.start += 2;
+        if let Some(item) = self.doc.parent(&self.source, n)
+            && (!active || self.cursor >= r.start + item.column)
+        {
+            r.start += item.column;
             return div()
-                .pl_3()
-                .border_l_2()
-                .border_color(self.p.muted)
-                .text_color(self.p.muted)
+                .pl(px(item.left()))
                 .child(self.line(r, 18., 27., false, false));
         }
         self.line(r, 18., 27., false, false)

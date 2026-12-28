@@ -23,9 +23,12 @@ pub(super) fn next_number(marker: &str) -> String {
         return marker.into();
     }
     let (n, sign) = marker.split_at(marker.len() - 1);
-    format!("{}{sign}", n.parse::<usize>().unwrap_or(0) + 1)
+    format!(
+        "{}{sign}",
+        n.parse::<usize>().unwrap_or(0) % 999_999_999 + 1
+    )
 }
-fn indent(
+pub(super) fn indent(
     doc: &Document,
     text: &str,
     n: usize,
@@ -38,7 +41,7 @@ fn indent(
     let marker = &item[2];
     let mut target = old;
     let mut sibling = None;
-    for prev in doc.lines[..n].iter().rev() {
+    for (idx, prev) in doc.lines[..n].iter().enumerate().rev() {
         let s = &text[prev.clone()];
         let Some(prior) = LIST.captures(s) else {
             if s.trim().is_empty() || s.starts_with(' ') {
@@ -48,9 +51,6 @@ fn indent(
         };
         let depth = prior[1].len();
         if depth > old {
-            if sibling.is_none() {
-                sibling = Some((depth, prior[2].to_owned()))
-            }
             continue;
         }
         if outdent {
@@ -60,7 +60,13 @@ fn indent(
             target = depth;
             sibling = Some((depth, prior[2].to_owned()))
         } else if depth == old {
-            target = depth + prior[2].len() + 1
+            target = depth + prior[2].len() + 1;
+            if marker.len() > 1 {
+                sibling = doc.lines[idx + 1..n].iter().rev().find_map(|r| {
+                    let other = LIST.captures(&text[r.clone()])?;
+                    (other[1].len() == target).then(|| (target, other[2].to_owned()))
+                })
+            }
         }
         break;
     }
@@ -70,19 +76,48 @@ fn indent(
     let mut new = marker.to_string();
     if marker.len() > 1 {
         new = sibling
-            .filter(|(depth, m)| *depth == target && m.len() > 1)
+            .filter(|(depth, m)| {
+                *depth == target && m.len() > 1 && m.as_bytes().last() == marker.as_bytes().last()
+            })
             .map_or_else(
                 || format!("1{}", &marker[marker.len() - 1..]),
                 |(_, m)| next_number(&m),
             )
     }
-    let range = r.start..r.start + old + marker.len();
-    let tail = selection.start.saturating_sub(range.end);
-    let mut edit = change(range, format!("{}{new}", " ".repeat(target)));
-    edit.at += tail;
+    let old_end = r.start + old + marker.len();
+    let shift = (target + new.len()) as isize - (old + marker.len()) as isize;
+    let mut end = old_end;
+    for row in &doc.lines[n + 1..] {
+        let s = &text[row.clone()];
+        if s.trim().is_empty() {
+            continue;
+        }
+        if s.len() - s.trim_start_matches(' ').len() <= old {
+            break;
+        }
+        end = row.end;
+    }
+    let mut value = format!("{}{new}", " ".repeat(target));
+    if end > old_end {
+        value.push_str(&text[old_end..r.end]);
+        for child in text[r.end + 1..end].split('\n') {
+            value.push('\n');
+            if shift > 0 && !child.is_empty() {
+                value.push_str(&" ".repeat(shift as usize))
+            }
+            let drop =
+                (child.len() - child.trim_start_matches(' ').len()).min((-shift).max(0) as usize);
+            value.push_str(&child[drop..]);
+        }
+    }
+    let mut edit = change(r.start..end, value);
+    edit.at = selection
+        .start
+        .saturating_add_signed(shift)
+        .clamp(r.start, r.end.saturating_add_signed(shift));
     Some(edit)
 }
-fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edit {
+pub(super) fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edit {
     let n = doc.line_at(selection.start);
     let r = doc.lines[n].clone();
     let s = &text[r.clone()];
@@ -96,7 +131,13 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
         return change(selection, format!("\n{indent}"));
     }
     if matches!(doc.block(n), Some(Block::Line(_)))
-        && let Some(op) = split::formatted(text, &r, &selection, soft)
+        && let Some(op) = split::formatted(doc, text, &r, &selection, soft)
+    {
+        return op;
+    }
+    if soft
+        && matches!(doc.block(n), Some(Block::Line(_)))
+        && let Some(op) = doc.continuation(text, n, &selection, true)
     {
         return op;
     }
@@ -154,21 +195,8 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
             }
         }
     }
-    if let Some(c) = LIST.captures(s) {
-        if s[c.get(0).unwrap().end()..].trim().is_empty() {
-            return change(r, "");
-        }
-        let task = if c.get(3).is_some() { "[ ] " } else { "" };
-        return change(
-            selection,
-            format!("\n{}{} {task}", &c[1], next_number(&c[2])),
-        );
-    }
-    if let Some(tail) = s.strip_prefix("> ") {
-        if tail.trim().is_empty() {
-            return change(r, "");
-        }
-        return change(selection, "\n> ");
+    if let Some(op) = doc.continuation(text, n, &selection, false) {
+        return op;
     }
     let bounded = at_end && text[r.end..].starts_with("\n\n\n")
         || selection.start == r.start && text[..r.start].ends_with("\n\n\n");
@@ -346,6 +374,13 @@ impl Page {
             }
             "enter" => {
                 let op = enter(&self.doc, &self.text, selected, key.modifiers.shift);
+                self.geometry.continuation.replace(flow::Pending::new(
+                    &self.doc,
+                    &self.text,
+                    self.doc.line_at(op.range.start),
+                    key.modifiers.shift,
+                    &op,
+                ));
                 self.cell = op.cell.then_some(op.at);
                 edit(editor, op, w, cx);
                 true
@@ -354,7 +389,11 @@ impl Page {
                 let back = k == "backspace";
                 if back
                     && !key.modifiers.shift
-                    && let Some(op) = self.empty_pair(at).or_else(|| self.remove_pair(at))
+                    && let Some(op) = self
+                        .remove_break(at)
+                        .or_else(|| self.empty_pair(at))
+                        .or_else(|| self.remove_pair(at))
+                        .or_else(|| self.doc.erase_prefix(&self.text, n, at))
                 {
                     edit(editor, op, w, cx);
                     return true;
@@ -390,6 +429,14 @@ impl Page {
                         return false;
                     };
                     pos
+                };
+                let target = if k == "home"
+                    && matches!(self.doc.block(n), Some(Block::Line(_)))
+                    && target <= self.doc.start_of_content(&self.text, n)
+                {
+                    self.doc.start_of_content(&self.text, n)
+                } else {
+                    target
                 };
                 let l = self.doc.line_at(target);
                 let head = if self.doc.block(l).is_none() {
@@ -452,6 +499,10 @@ impl Workspace {
                 && let Some(op) = page
                     .doc
                     .paste_inline(&page.text, editor.selected_range(), &text)
+                    .or_else(|| {
+                        page.doc
+                            .paste_quote(&page.text, editor.selected_range(), &text)
+                    })
             {
                 tab.sequence.stop(&tab.editor, cx);
                 if !op.range.is_empty() || !op.text.is_empty() {

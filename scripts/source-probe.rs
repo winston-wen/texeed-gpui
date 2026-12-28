@@ -1,4 +1,10 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f8"|"f4") && std::path::Path::new("flow-test").is_file(){
+    let key=if k=="f8"{"shift-enter"}else{"shift-tab"};
+    w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});
+    cx.stop_propagation();
+    return
+}
 if matches!(k,"f8"|"f4"|"f2") && std::path::Path::new("prose-test").is_file(){
     let key=match k {"f8"=>"ctrl-k","f4"=>"shift-left",_=>"shift-right"};
     w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});
@@ -150,7 +156,8 @@ if k=="f12"&&std::path::Path::new("drop-test").is_file(){
 }
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
-    let sample = serde_json::json!({"readonly":state.presentation().is_readonly(),"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
+    let caret=self.current().unwrap().markdown.as_ref().and_then(|p| p.geometry()).and_then(|g| g.caret.get()).map(|b| [f32::from(b.left()),f32::from(b.top())]);
+    let sample = serde_json::json!({"caret":caret,"readonly":state.presentation().is_readonly(),"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return;
