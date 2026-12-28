@@ -5,6 +5,7 @@ pub(crate) use block::open_fences;
 mod edit;
 mod formula;
 mod grid;
+pub(crate) use grid::Target as GridTarget;
 mod links;
 mod picture;
 pub(crate) use grid::cell_input;
@@ -21,10 +22,12 @@ use view::Line;
 #[derive(Clone, Default)]
 pub(crate) struct Geometry {
     runs: Rc<RefCell<Vec<Line>>>,
+    cells: Rc<RefCell<Vec<grid::Hit>>>,
     formulas: Rc<RefCell<Vec<view::MathHit>>>,
     pictures: Rc<RefCell<Vec<view::PictureHit>>>,
     pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub in_cell: bool,
+    table_source: Option<(Rc<Document>, SharedString)>,
     gap: Rc<Cell<Option<Separator>>>,
     horizontal: Rc<RefCell<std::collections::HashMap<usize, ScrollHandle>>>,
 }
@@ -82,6 +85,7 @@ pub(crate) struct Page {
     geometry: Geometry,
     cell: Option<usize>,
     drag: Option<usize>,
+    moving: Option<grid::Drag>,
     show_caret: bool,
     blink: Option<Task<()>>,
     panning: Option<ScrollHandle>,
@@ -103,6 +107,7 @@ impl Page {
             geometry: Geometry::default(),
             cell: None,
             drag: None,
+            moving: None,
             show_caret: true,
             blink: None,
             panning: None,
@@ -125,6 +130,7 @@ impl Page {
     }
     pub fn begin_pan(&mut self, p: Point<Pixels>) {
         self.drag = None;
+        self.moving = None;
         self.panning = self.horizontal(p)
     }
     pub fn pan(&self, delta: Point<Pixels>) {
@@ -166,6 +172,7 @@ impl Page {
         }
         self.note = None;
         self.text = text;
+        self.moving = None;
         self.epoch = Arc::new(());
         self.edited = Some(std::time::Instant::now());
         self.doc = Rc::new(doc);
@@ -233,6 +240,7 @@ impl Page {
     pub fn geometry(&self) -> Option<Geometry> {
         self.instant.then(|| Geometry {
             in_cell: self.cell.is_some(),
+            table_source: self.cell.map(|_| (self.doc.clone(), self.text.clone())),
             ..self.geometry.clone()
         })
     }

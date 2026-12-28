@@ -11,6 +11,11 @@ static INLINE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\x60[^\x60]+\x60|\*[^*]+\*|\[[^\]]+\]\([^)]*\)|<br\s*/?>|\\\|)").unwrap()
 });
 
+pub(super) fn inline_intersects(raw: &str, r: Range<usize>) -> bool {
+    INLINE
+        .find_iter(raw)
+        .any(|m| m.start() < r.end && m.end() > r.start)
+}
 pub(super) struct Line {
     pub range: Range<usize>,
     pub layout: TextLayout,
@@ -51,9 +56,13 @@ impl Geometry {
                 hit.cell,
             ));
         }
+        let hit = self.grid_hit(p);
         self.runs
             .borrow()
             .iter()
+            .filter(|line| {
+                hit.is_none_or(|h| line.cell && h.bounds.contains(&line.layout.bounds().center()))
+            })
             .min_by_key(|line| {
                 let b = line.layout.bounds();
                 let dy = (b.top() - p.y).max(p.y - b.bottom()).max(px(0.));
@@ -88,6 +97,20 @@ impl Display {
             styles: vec![],
         };
         if literal {
+            if cell {
+                let mut from = 0;
+                for br in INLINE
+                    .find_iter(s)
+                    .filter(|m| BREAK.is_match(m.as_str()) && m.as_str().starts_with('<'))
+                {
+                    d.push(&s[from..br.end()], start + from);
+                    d.text.push('\n');
+                    d.map.push(start + br.end());
+                    from = br.end()
+                }
+                d.push(&s[from..], start + from);
+                return d;
+            }
             d.push(s, start);
             return d;
         }
@@ -161,12 +184,14 @@ struct Surface {
     source: SharedString,
     doc: Rc<Document>,
     cursor: usize,
+    destination: Option<(usize, bool, usize)>,
     selection: Range<usize>,
     focused: bool,
     caret: bool,
     cell: Option<usize>,
     font: Font,
     editor: Entity<EditorState>,
+    revision: u64,
     owner: WeakEntity<Workspace>,
     tab: usize,
     epoch: Arc<()>,
@@ -451,7 +476,24 @@ impl Surface {
                         .child(footer),
                 )
             }
-            Block::Table { cells, .. } => {
+            Block::Table { cells, lines } => {
+                let align =
+                    grid::Alignment::row(&self.source[self.doc.lines[lines.start + 1].clone()]);
+                let target = self
+                    .cell
+                    .filter(|_| self.focused && self.editable)
+                    .and_then(|at| {
+                        grid::Target::new(
+                            self.tab,
+                            self.editor.entity_id(),
+                            self.revision,
+                            cells,
+                            at,
+                        )
+                    });
+                if index == 0 {
+                    wrap = wrap.pt(px(26.))
+                }
                 let width = cells.iter().map(Vec::len).max().unwrap_or(1);
                 let mut table = v_flex()
                     .min_w(px(width as f32 * 104.))
@@ -473,20 +515,46 @@ impl Surface {
                             .border_b_1()
                             .border_color(p.line);
                         if let Some(r) = row.get(col) {
-                            if self.cell.is_some_and(|a| a >= r.start && a <= r.end) {
+                            cell = match align.get(col) {
+                                Some(grid::Alignment::Right) => cell.flex().flex_col().items_end(),
+                                Some(grid::Alignment::Center) => {
+                                    cell.flex().flex_col().items_center()
+                                }
+                                _ => cell,
+                            };
+                            if self.focused && self.cell.is_some_and(|a| a >= r.start && a <= r.end)
+                            {
                                 cell = cell.bg(p.raised).border_color(p.accent)
                             }
-                            cell = cell.child(if self.images.is_empty() {
-                                self.line(r.clone(), 17., 27., true, false)
-                            } else {
-                                let mut content = self.clone();
-                                content.width = (self.width / width as f32).max(104.) - 19.;
-                                content.line(r.clone(), 17., 27., true, false)
-                            });
+                            cell = cell.child(
+                                if self.images.is_empty() {
+                                    self.line(r.clone(), 17., 27., true, false)
+                                } else {
+                                    let mut content = self.clone();
+                                    content.width = (self.width / width as f32).max(104.) - 19.;
+                                    content.line(r.clone(), 17., 27., true, false)
+                                }
+                                .max_w_full(),
+                            );
+                        }
+                        if self.destination.is_some_and(|(b, column, n)| {
+                            b == index && n == if column { col } else { y }
+                        }) {
+                            cell = cell.bg(p.selected)
                         }
                         horizontal = horizontal.child(cell)
                     }
-                    table = table.child(horizontal)
+                    let hit = self.geometry.cells.clone();
+                    table = table.child(horizontal.on_children_prepainted(move |boxes, _, _| {
+                        hit.borrow_mut().extend(boxes.into_iter().enumerate().map(
+                            |(col, bounds)| grid::Hit {
+                                block: index,
+                                row: y,
+                                col,
+                                bounds,
+                            },
+                        ))
+                    }))
                 }
                 let scroll = self
                     .geometry
@@ -507,7 +575,16 @@ impl Surface {
                                 .w_full()
                                 .child(table),
                         )
-                        .child(gpui_component::scroll::Scrollbar::horizontal(&scroll)),
+                        .child(gpui_component::scroll::Scrollbar::horizontal(&scroll))
+                        .when_some(target, |d, t| {
+                            let alignment = self
+                                .cell
+                                .and_then(|at| grid::address(cells, at))
+                                .and_then(|(_, c)| align.get(c))
+                                .copied()
+                                .unwrap_or_default();
+                            d.child(t.bar(p, self.owner.clone(), alignment))
+                        }),
                 )
             }
         }
@@ -522,6 +599,7 @@ impl Workspace {
         let editor = tab.editor.read(cx);
         let geometry = page.geometry.clone();
         geometry.runs.borrow_mut().clear();
+        geometry.cells.borrow_mut().clear();
         geometry.formulas.borrow_mut().clear();
         geometry.pictures.borrow_mut().clear();
         geometry.caret.set(None);
@@ -532,12 +610,14 @@ impl Workspace {
             doc: page.doc.clone(),
             geometry,
             cursor: editor.cursor(),
+            destination: page.destination(),
             selection: current_match(editor).unwrap_or_else(|| editor.selected_range()),
             focused: page.focused,
             caret: page.show_caret && editor.is_editable() && editor.selected_range().is_empty(),
             cell: page.cell,
             font: self.editor_font.clone(),
             editor: tab.editor.clone(),
+            revision: tab.revision,
             tab: i,
             owner: cx.weak_entity(),
             epoch: page.epoch.clone(),
@@ -600,6 +680,17 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            if !this.marking_document(Key::Source(i))
+                                && this.tabs[i].editor.read(cx).is_editable()
+                                && this.tabs[i]
+                                    .markdown
+                                    .as_mut()
+                                    .is_some_and(|p| p.begin_line(e.position))
+                            {
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                return;
+                            }
                             if e.modifiers == Modifiers::control()
                                 && this.open_markdown_link(i, e.position, w, cx)
                             {
@@ -629,13 +720,37 @@ impl Workspace {
                             t.sequence.stop(&t.editor, cx);
                             page.cell = cell.then_some(pos);
                             let mut anchor = if e.modifiers.shift {
-                                t.editor.read(cx).cursor()
+                                let editor = t.editor.read(cx);
+                                let range = editor.selected_range();
+                                let start = if editor.cursor() == range.start {
+                                    range.end
+                                } else {
+                                    range.start
+                                };
+                                if cell
+                                    && !page
+                                        .doc
+                                        .table(pos)
+                                        .is_some_and(|rows| grid::address(rows, start).is_some())
+                                {
+                                    pos
+                                } else {
+                                    start
+                                }
                             } else {
                                 pos
                             };
                             let mut end = pos;
                             if e.click_count > 1 {
-                                let line = &page.doc.lines[page.doc.line_at(pos)];
+                                let line = page
+                                    .doc
+                                    .table(pos)
+                                    .and_then(|rows| {
+                                        rows.iter()
+                                            .flatten()
+                                            .find(|r| r.start <= pos && pos <= r.end)
+                                    })
+                                    .unwrap_or(&page.doc.lines[page.doc.line_at(pos)]);
                                 if e.click_count >= 3 {
                                     anchor = line.start;
                                     end = line.end
@@ -664,24 +779,24 @@ impl Workspace {
                             this.hover_note(i, e.position, false, cx);
                             return;
                         }
+                        if this.move_table(i, e.position, cx) {
+                            return;
+                        }
                         let t = &mut this.tabs[i];
                         let Some(page) = &mut t.markdown else { return };
                         if let Some(anchor) = page.drag
                             && let Some((pos, _)) = page.geometry.nearest(e.position)
                         {
-                            if page.cell.is_some()
-                                && page
-                                    .doc
-                                    .table(anchor)
-                                    .and_then(|table| {
-                                        table
-                                            .iter()
-                                            .flatten()
-                                            .find(|r| anchor >= r.start && anchor <= r.end)
-                                    })
-                                    .is_some_and(|r| pos < r.start || pos > r.end)
-                            {
-                                return;
+                            if page.cell.is_some() {
+                                let Some(cells) = page.doc.table(anchor) else {
+                                    return;
+                                };
+                                if grid::address(cells, pos).is_none()
+                                    || cells.iter().any(|r| r.len() != cells[0].len())
+                                {
+                                    return;
+                                }
+                                page.cell = Some(pos);
                             }
                             page.select(&t.editor, anchor, pos, w, cx);
                             cx.notify()
@@ -689,17 +804,16 @@ impl Workspace {
                     }))
                     .on_mouse_up(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, _| {
-                            if let Some(page) = &mut this.tabs[i].markdown {
-                                page.drag = None
-                            }
+                        cx.listener(move |this, e: &MouseUpEvent, w, cx| {
+                            this.drop_table(i, e.position, w, cx)
                         }),
                     )
                     .on_mouse_up_out(
                         MouseButton::Left,
                         cx.listener(move |this, _, _, _| {
                             if let Some(page) = &mut this.tabs[i].markdown {
-                                page.drag = None
+                                page.drag = None;
+                                page.moving = None
                             }
                         }),
                     )
@@ -710,6 +824,17 @@ impl Workspace {
                         .size_full(),
                     ),
             )
+            .when_some(page.moving.as_ref().and_then(|d| d.marker), |d, (_, y)| {
+                d.child(
+                    div()
+                        .absolute()
+                        .top(px(bar) + y)
+                        .left(px(32.))
+                        .right(px(32.))
+                        .h(px(2.))
+                        .bg(self.p.accent),
+                )
+            })
             .child(gpui_component::scroll::Scrollbar::vertical(&state))
             .children(page.note.as_ref().and_then(|n| n.popup(self.p, &state)))
     }

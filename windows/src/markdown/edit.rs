@@ -397,10 +397,26 @@ impl Workspace {
         };
         if ((key.key == "v" && key.modifiers == Modifiers::control())
             || (key.key == "insert" && key.modifiers == Modifiers::shift()))
+            && !self.tabs[i].editing_cell()
             && let Some(item) = cx.read_from_clipboard()
-            && self.paste_markdown_picture(&item, w, cx)
         {
-            return true;
+            let tab = &mut self.tabs[i];
+            let page = tab.markdown.as_mut().unwrap();
+            let editor = tab.editor.read(cx);
+            if editor.is_editable()
+                && grid::has_table()
+                && let Some(text) = item.text()
+                && let Some(op) = grid::paste(&page.doc, &page.text, editor.selected_range(), &text)
+            {
+                tab.sequence.stop(&tab.editor, cx);
+                page.cell = Some(op.at);
+                edit(&tab.editor, op, w, cx);
+                cx.notify();
+                return true;
+            }
+            if self.paste_markdown_picture(&item, w, cx) {
+                return true;
+            }
         }
         let t = &mut self.tabs[i];
         t.sequence.stop(&t.editor, cx);

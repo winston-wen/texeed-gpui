@@ -1,4 +1,4 @@
-param([ValidateSet('fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -165,7 +165,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -306,6 +306,12 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -in 'cells','celltools'){
+        $file=Join-Path $project 'cells.md'
+        Set-Content "$fixture/cells-test" 'cells'
+        $original=@('第一段','','| 城市 | 春 | 秋 |','| :--- | ---: | :---: |','| 北京 | 1 | 2 |','| 西安 | 3 | 4 |','| 上海 | 5 | 6 |','','第二段','','~~~text','code','','~~~','','第三段')
+        Set-Content $file $original -Encoding utf8NoBOM
     }
     if($Scene -eq 'table'){
         $file=Join-Path $project 'table.md'
@@ -920,6 +926,137 @@ try{
         Save-Frame 'lower'
         Send-WindowKey 119
         Save-Frame 'last'
+    }
+    if($Scene -eq 'celltools'){
+        Send-WindowClick 350 201
+        Send-WindowClick 1116 132
+        Save-Frame more
+        Send-WindowKey 35
+        Send-WindowKey 38
+        Save-Frame format
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 520
+        Save-Frame formatted
+        Send-Pointer 0x204 2 355 196
+        Send-Pointer 0x205 0 355 196
+        Save-Frame menu
+        Send-WindowKey 36
+        # The first two actions annotate a cell and the whole table. With
+        # no selection the next enabled text command is paste.
+        foreach($step in 1..3){Send-WindowKey 40}
+        Save-Frame above
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 500
+        Save-Frame inserted
+        Send-WindowClick 355 197
+        Send-WindowClick 346 132
+        Save-Frame resize
+        Send-ChatText '2'
+        Save-Frame warning
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 710
+        Save-Frame resized
+        [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        Start-Sleep -Milliseconds 640
+        Save-Frame saving
+        Send-WindowClick 767 163
+        Start-Sleep -Milliseconds 400
+        $sourceSaved=$true
+        $want=@('第一段','','| 城市 | 春 |','| :--- | ---: |','|  |  |','| 北京 | 1 |','| 西安 | 3 |','| 上海 | 5 |')+$original[7..15]
+        if(((Get-Content $file) -join '|') -cne ($want -join '|')){throw 'Resize or row insertion changed unexpected fields'}
+    }
+    if($Scene -eq 'cells'){
+        if($Probe -eq 'keys'){
+            function Get-TableSource([string]$name){
+                Save-Frame $name
+                Send-WindowKey 123
+                $value=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+                $value|ConvertTo-Json|Set-Content "$fixture/$name.json"
+                $value.text
+            }
+            Send-Drag 340 199 1110 199 selected
+            Send-WindowKey 114
+            if((Get-Content "$fixture/grid.txt" -Raw) -cne "北京`t1`t2" -or !(Get-Content "$fixture/grid.html" -Raw).Contains('<table>')){throw 'Cross-cell text or HTML missing'}
+            Send-Drag 1110 237 340 237 destination
+            Send-WindowKey 119
+            $pasted=Get-TableSource pasted
+            Send-WindowKey 116
+            $before=Get-TableSource before
+            if(!$pasted.Contains("| 北京 | 1 | 2 |`n| 北京 | 1 | 2 |") -or $before -cne ($original -join "`n")+"`n"){throw "Grid paste failed $pasted $before"}
+            Send-Drag 340 199 1110 199 formatting
+            Send-WindowKey 112
+            $bold=Get-TableSource bold
+            Send-WindowKey 112
+            $plain=Get-TableSource plain
+            Send-Drag 340 199 1110 199 replace
+            Send-ChatText '中'
+            $changed=Get-TableSource changed
+            Send-WindowKey 116
+            $undo=Get-TableSource original
+            Send-Drag 1110 199 340 199 reverse
+            Send-WindowKey 46
+            $deleted=Get-TableSource cleared
+            Send-WindowKey 116
+            $back=Get-TableSource back
+            Send-WindowClick 356 197
+            Send-WindowKey 35
+            Send-WindowKey 113
+            Send-WindowKey 113
+            $key=Get-TableSource keyboard
+            Send-WindowKey 27
+            Send-WindowClick 356 197
+            Send-WindowKey 35
+            Send-WindowKey 122
+            Send-ChatText '乙'
+            $split=Get-TableSource breakTag
+            Send-WindowKey 116
+            Send-WindowKey 116
+            Save-Frame unbroken
+            if(!$bold.Contains('| **北京** | **1** | **2** |') -or $plain -cne ($original -join "`n")+"`n"){throw "Format cells failed. $bold $plain"}
+            if(!$changed.Contains('| 中 |  |  |') -or $undo -cne $plain -or !$deleted.Contains('|  |  |  |') -or $back -cne $plain){throw "Selection damaged table. $changed $undo $deleted $back"}
+            if(!$split.Contains('| 北京<br />乙 |')){throw "Wrong table break $split"}
+            $sel=(Get-Content "$fixture/keyboard.json" -Raw|ConvertFrom-Json).selection
+            if($sel.end - $sel.start -ne 4){throw "Wrong selection $sel"}
+        }
+        Send-WindowClick 355 196
+        Save-Frame tools
+        Send-Pointer 0x204 2 355 196
+        Send-Pointer 0x205 0 355 196
+        Save-Frame menu
+        Send-WindowKey 27
+        Save-Frame dismissed
+        Send-WindowClick 355 196
+        Send-WindowClick 402 132
+        Save-Frame centered
+        Send-WindowClick 346 132
+        Save-Frame resize
+        Send-WindowKey 27
+        Start-Sleep -Milliseconds 320
+        Start-Sleep -Milliseconds 900
+        Save-Frame afterDialog
+        Send-Drag 330 198 372 273 row
+        Send-Drag 362 148 951 173 column
+        Send-WindowClick 362 199
+        Send-Drag 458 132 440 501 cancelled -Cancel
+        Send-Drag 458 132 440 94 moved
+        if($Probe -eq 'keys'){
+            Send-WindowKey 123
+            $after=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            if(!$after.text.StartsWith('| 春 | 秋 | 城市 |')){throw 'Table move missing'}
+            Send-WindowKey 121
+            Start-Sleep -Milliseconds 670
+            $sourceSaved=$true
+        }else{
+            [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+            Start-Sleep -Milliseconds 640
+            Save-Frame saving
+            Send-WindowClick 767 163
+            Start-Sleep -Milliseconds 400
+            $sourceSaved=$true
+        }
+        $want=@('| 春 | 秋 | 城市 |','| ---: | :---: | :---: |','| 3 | 4 | 西安 |','| 5 | 6 | 上海 |','| 1 | 2 | 北京 |','','第一段','')+$original[8..15]
+        $got=Get-Content $file
+        if(($want -join '|') -cne ($got -join '|')){throw "Table move failed. $got"}
     }
     if($Scene -eq 'table'){
         Send-WindowClick 365 106
@@ -2926,7 +3063,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'source','command','reload','batch' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'source','command','reload','batch','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

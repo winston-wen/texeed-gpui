@@ -293,12 +293,29 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.source_popup_at(i, pos, None, w, cx)
+    }
+    pub(crate) fn source_popup_at(
+        &mut self,
+        i: usize,
+        pos: Point<Pixels>,
+        more: Option<crate::markdown::GridTarget>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let target = more.or_else(|| crate::markdown::GridTarget::at(self, i, pos, w, cx));
         let tab = &self.tabs[i];
         let instant = tab.instant();
         let markdown = storage::markdown(&tab.doc.path);
         let caps = tab.editor.read(cx).context_menu_capabilities();
         let mut ranges = selections(tab, cx);
-        let cells = tab.annotation_cells(pos);
+        let cells = target
+            .and_then(|t| t.ranges(tab))
+            .or_else(|| tab.annotation_cells(pos));
+        let selection = tab.editor.read(cx).selected_range();
+        let across = cells
+            .as_ref()
+            .is_some_and(|(r, _)| selection.start < r.start || selection.end > r.end);
         if ranges.is_empty()
             && let Some((cell, _)) = &cells
             && !cell.is_empty()
@@ -394,7 +411,14 @@ impl Workspace {
                 ("复制", "ctrl-c", caps.has_selection()),
                 ("粘贴", "ctrl-v", caps.is_editable()),
                 ("全选", "ctrl-a", true),
+                ("删除所选内容", "delete", caps.is_editable() && across),
             ] {
+                if more.is_some()
+                    || (key == "delete" && (!across || target.is_none()))
+                    || (target.is_some() && matches!(key, "ctrl-z" | "ctrl-y" | "ctrl-a"))
+                {
+                    continue;
+                }
                 if label == "剪切" {
                     menu = menu.separator()
                 }
@@ -408,6 +432,12 @@ impl Workspace {
                         })
                     },
                 ))
+            }
+            if let Some(t) = target {
+                if more.is_none() {
+                    menu = menu.separator()
+                }
+                return t.menu(menu, owner.clone(), caps.is_editable(), across);
             }
             menu = menu.separator();
             for (label, cmd) in [

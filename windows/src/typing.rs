@@ -336,6 +336,16 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) {
         self.sequence.stop(&self.editor, cx);
+        if range.is_none()
+            && self
+                .geometry
+                .as_ref()
+                .is_some_and(|g| g.replace_grid_selection(&self.editor, "", w, cx))
+        {
+            self.inner
+                .replace_and_mark_text_in_range(None, text, selected, w, cx);
+            return;
+        }
         self.inner
             .replace_and_mark_text_in_range(range, text, selected, w, cx)
     }
@@ -347,6 +357,15 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) {
         let converted = convert_currency(text, self.currency);
+        if range.is_none()
+            && self
+                .geometry
+                .as_ref()
+                .is_some_and(|g| g.replace_grid_selection(&self.editor, &converted, w, cx))
+        {
+            self.sequence.stop(&self.editor, cx);
+            return;
+        }
         let escaped;
         let text = if self.geometry.as_ref().is_some_and(|g| g.in_cell)
             && converted.contains(['|', '\r', '\n'])
@@ -460,6 +479,12 @@ impl Workspace {
     pub fn source_key(&mut self, event: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
+        if k == "escape" && self.cancel_table_move() {
+            w.prevent_default();
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if self.mention_key(&event.keystroke, w, cx) || self.tray_key(&event.keystroke, w, cx) {
             w.prevent_default();
             cx.stop_propagation();

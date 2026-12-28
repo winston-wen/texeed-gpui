@@ -3,88 +3,18 @@
 use super::edit::{Edit, change, edit};
 use super::*;
 
-#[derive(Clone, Copy)]
-enum Action {
-    Below,
-    Remove,
-    Row(isize),
-    Col(isize),
-}
-
-fn restructure(doc: &Document, text: &str, at: usize, action: Action) -> Option<Edit> {
-    let Block::Table { lines, cells } = doc.block(doc.line_at(at))? else {
-        return None;
-    };
-    let (mut row, mut col) = cells.iter().enumerate().find_map(|(i, r)| {
-        r.iter()
-            .position(|r| at >= r.start && at <= r.end)
-            .map(|j| (i, j))
-    })?;
-    let count = cells[0].len();
-    let range = doc.lines[lines.start].start..doc.lines[lines.end - 1].end;
-    let mut rows: Vec<_> = doc.lines[lines.clone()]
-        .iter()
-        .map(|r| text[r.clone()].to_owned())
-        .collect();
-    match action {
-        Action::Below => {
-            if cells.len() >= 10000 / count {
-                return None;
-            }
-            row += 1;
-            col = 0;
-            rows.insert(row + 1, format!("|{}", "  |".repeat(count)));
-        }
-        Action::Remove => {
-            if row == 0 {
-                return None;
-            }
-            rows.remove(row + 1);
-            row = row.min(cells.len() - 2)
-        }
-        Action::Row(delta) => {
-            let next = row.checked_add_signed(delta)?;
-            if row == 0 || next == 0 || next >= cells.len() {
-                return None;
-            }
-            rows.swap(row + 1, next + 1);
-            row = next;
-        }
-        Action::Col(delta) => {
-            let next = col.checked_add_signed(delta)?;
-            if next >= count {
-                return None;
-            }
-            let (a, b) = (col.min(next), col.max(next));
-            for raw in &mut rows {
-                let spans = block::cells(raw, 0);
-                if spans.len() != count {
-                    return None;
-                }
-                let x = &spans[a];
-                let y = &spans[b];
-                *raw = format!(
-                    "{}{}{}{}{}",
-                    &raw[..x.start],
-                    &raw[y.clone()],
-                    &raw[x.end..y.start],
-                    &raw[x.clone()],
-                    &raw[y.end..]
-                );
-            }
-            col = next;
-        }
-    }
-    let mut op = change(range, rows.join("\n"));
-    let check = Document::parse(&op.text);
-    let next = check.table(0)?;
-    if next.len() + 1 != rows.len() || next[0].len() != count {
-        return None;
-    }
-    op.at = op.range.start + next.get(row)?.get(col)?.start;
-    op.cell = true;
-    Some(op)
-}
+mod drag;
+mod html;
+mod range;
+mod structure;
+pub(super) use drag::{Drag, Hit};
+mod clipboard;
+mod tools;
+mod transfer;
+pub(super) use clipboard::has_table;
+pub(super) use structure::{Action, Alignment, address, restructure};
+pub(crate) use tools::Target;
+pub(super) use transfer::paste;
 
 /// Keep literal separators in the active cell. An escaped separator stays escaped.
 pub(crate) fn cell_input(s: &str, prefix: &str) -> String {
@@ -104,6 +34,49 @@ pub(crate) fn cell_input(s: &str, prefix: &str) -> String {
 }
 
 impl Page {
+    pub(super) fn apply_structure(
+        &mut self,
+        editor: &Entity<EditorState>,
+        at: usize,
+        action: Action,
+        first: bool,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        let e = editor.read(cx);
+        if !e.is_editable() {
+            return false;
+        }
+        let Some(mut op) = restructure(&self.doc, &self.text, at, action) else {
+            return false;
+        };
+        let mut dest = op.at..op.at;
+        if op.cell && first {
+            let rel = op.at - op.range.start;
+            let line = op.text[..rel].rfind('\n').map_or(0, |i| i + 1);
+            dest.start = op.range.start + line + 2;
+            dest.end = dest.start;
+        } else if matches!(action, Action::Row(_) | Action::Col(_))
+            && let Some(cells) = self.doc.table(at)
+            && let Some((r, c)) = address(cells, at)
+        {
+            let old = &cells[r][c];
+            let sel = e.selected_range();
+            if old.start <= sel.start && sel.end <= old.end {
+                dest = op.at + (sel.start - old.start)..op.at + (sel.end - old.start);
+            }
+        }
+        self.cell = op.cell.then_some(dest.start);
+        self.focused = true;
+        self.drag = None;
+        let same = self.text[op.range.clone()] == op.text;
+        op.at = dest.start;
+        if !same {
+            edit(editor, op, w, cx)
+        }
+        self.select(editor, dest.start, dest.end, w, cx);
+        true
+    }
     pub(super) fn grid_key(
         &mut self,
         editor: &Entity<EditorState>,
@@ -122,11 +95,122 @@ impl Page {
             return false;
         };
         let cell = ranges[idx];
-        if sel.start < cell.start || sel.end > cell.end {
-            return false;
-        }
+        let multiple = sel.start < cell.start || sel.end > cell.end;
         let m = key.modifiers;
         let k = key.key.as_str();
+        let span = || range::Span::new(&self.doc, sel.clone());
+        let anchor = if at == sel.start { sel.end } else { sel.start };
+        if m.control && m.alt && !m.shift && matches!(k, "left" | "right") {
+            let backwards = k == "left";
+            let edge = if backwards { sel.start } else { sel.end };
+            if let Some(index) = ranges.iter().position(|f| f.start <= edge && edge <= f.end)
+                && (backwards || !multiple || edge != ranges[index].start)
+                && let Some(next) = index
+                    .checked_add_signed(if backwards { -1 } else { 1 })
+                    .and_then(|i| ranges.get(i))
+            {
+                let head = if backwards { next.end } else { next.start };
+                self.cell = Some(head);
+                self.select(editor, head, head, w, cx);
+            }
+            return true;
+        }
+        if m.shift && !m.alt && matches!(k, "left" | "right" | "up" | "down") {
+            let back = matches!(k, "left" | "up");
+            let vertical = matches!(k, "up" | "down");
+            let step_count = if vertical { cells[0].len() } else { 1 } as isize;
+            let mut head = at;
+            if !vertical && (if back { at > cell.start } else { at < cell.end }) {
+                head = cell.start + step(&self.text[cell.clone()], at - cell.start, back, m.control)
+            } else if let Some(next) = idx
+                .checked_add_signed(if back { -step_count } else { step_count })
+                .and_then(|i| ranges.get(i))
+            {
+                head = if back { next.end } else { next.start };
+                if vertical {
+                    let lines = self.geometry.runs.borrow();
+                    if let Some(x) = lines
+                        .iter()
+                        .find(|l| l.range == *cell)
+                        .and_then(|l| l.layout.position_for_index(l.index(at)))
+                        .map(|p| p.x)
+                        && let Some(line) = lines.iter().find(|l| l.range == **next)
+                    {
+                        head = line.offset(point(x, line.layout.bounds().center().y))
+                    }
+                }
+            }
+            self.cell = Some(head);
+            self.select(editor, anchor, head, w, cx);
+            return true;
+        }
+        if multiple && !m.modified() && matches!(k, "left" | "up" | "down" | "right") {
+            let head = if matches!(k, "left" | "up") {
+                sel.start
+            } else {
+                sel.end
+            };
+            self.cell = Some(head);
+            self.select(editor, head, head, w, cx);
+            return true;
+        }
+        if m.control && !m.shift && !m.alt && matches!(k, "b" | "i" | "u") {
+            if let Some((op, end)) = span().and_then(|s| s.style(&self.text, k)) {
+                let start = op.at;
+                edit(editor, op, w, cx);
+                let (a, b) = if at < anchor {
+                    (end, start)
+                } else {
+                    (start, end)
+                };
+                self.cell = Some(b);
+                self.select(editor, a, b, w, cx);
+            }
+            return true;
+        }
+        if multiple && m.control && !m.alt && !m.shift && matches!(k, "x" | "c") {
+            if let Some(span) = span() {
+                let (plain, h) = span.copy(&self.text);
+                if clipboard::write(w, &plain, false, h.as_deref()).is_some()
+                    && k == "x"
+                    && let Some(op) = span.replace(&self.text, "", None)
+                {
+                    self.cell = Some(op.at);
+                    edit(editor, op, w, cx)
+                }
+            }
+            return true;
+        }
+        if multiple && !m.alt && !m.shift && matches!(k, "delete" | "backspace") {
+            if let Some(op) = span().and_then(|s| s.replace(&self.text, "", None)) {
+                self.cell = Some(op.at);
+                edit(editor, op, w, cx)
+            }
+            return true;
+        }
+        if (m.control && !m.shift && !m.alt && k == "v")
+            || (m.shift && !m.control && !m.alt && k == "insert")
+        {
+            let grid = clipboard::read_html(w).and_then(|s| html::parse(&s));
+            let raw = clipboard::read_text(cx);
+            if (raw.is_some() || grid.is_some())
+                && let Some(span) = span()
+            {
+                let value = range::paste_text(raw.as_deref().unwrap_or_default());
+                if let Some(op) = span.replace(&self.text, &value, grid.as_deref()) {
+                    self.cell = Some(op.at);
+                    edit(editor, op, w, cx)
+                }
+            }
+            return true;
+        }
+        if multiple && m.shift && k == "enter" {
+            if let Some(op) = span().and_then(|s| s.replace(&self.text, "<br />", None)) {
+                self.cell = Some(op.at);
+                edit(editor, op, w, cx)
+            }
+            return true;
+        }
         let action = match (m.control, m.shift, m.alt, k) {
             (true, false, false, "enter") => Some(Action::Below),
             (true, true, false, "backspace") | (true, true, true, "l") => Some(Action::Remove),
@@ -142,10 +226,14 @@ impl Page {
             _ => None,
         };
         if let Some(action) = action {
-            if let Some(op) = restructure(&self.doc, &self.text, at, action) {
-                self.cell = Some(op.at);
-                edit(editor, op, w, cx);
-            }
+            self.apply_structure(
+                editor,
+                sel.start,
+                action,
+                matches!(action, Action::Below),
+                w,
+                cx,
+            );
             return true;
         }
         if m.alt {
@@ -155,15 +243,6 @@ impl Page {
             match k {
                 "a" => {
                     self.select(editor, cell.start, cell.end, w, cx);
-                    return true;
-                }
-                "v" => {
-                    if let Some(s) = cx.read_from_clipboard().and_then(|clip| clip.text()) {
-                        let value = cell_input(&s, &self.text[cell.start..sel.start]);
-                        if !value.is_empty() {
-                            edit(editor, change(sel, value), w, cx)
-                        }
-                    }
                     return true;
                 }
                 "backspace" if sel.is_empty() && at == cell.start => return true,
@@ -256,6 +335,74 @@ impl Page {
         false
     }
 }
+impl Geometry {
+    // The input service delivers character commits separately from key events.
+    // Protect delimiters for IME commits and ordinary replacement alike.
+    pub(crate) fn replace_grid_selection(
+        &self,
+        editor: &Entity<EditorState>,
+        s: &str,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> bool {
+        if !self.in_cell {
+            return false;
+        }
+        let e = editor.read(cx);
+        let sel = e.selected_range();
+        if sel.is_empty() || e.is_composing() || !e.is_editable() {
+            return false;
+        }
+        let Some((doc, source)) = &self.table_source else {
+            return false;
+        };
+        if doc.table(sel.start).is_none_or(|rows| {
+            rows.iter()
+                .flatten()
+                .any(|r| sel.start >= r.start && sel.end <= r.end)
+        }) {
+            return false;
+        }
+        // A second key can arrive before GPUI rebuilt the input layer.
+        if e.value() != *source {
+            return true;
+        }
+        if let Some(op) = range::Span::new(doc, sel).and_then(|span| span.replace(source, s, None))
+        {
+            edit(editor, op, w, cx)
+        }
+        true
+    }
+}
+
+fn step(s: &str, at: usize, back: bool, word: bool) -> usize {
+    use unicode_segmentation::UnicodeSegmentation;
+    if back {
+        let prefix = &s[..at];
+        if word {
+            prefix
+                .split_word_bound_indices()
+                .rev()
+                .find(|(_, s)| !s.trim().is_empty())
+                .map_or(0, |(i, _)| i)
+        } else {
+            prefix
+                .grapheme_indices(true)
+                .next_back()
+                .map_or(0, |(i, _)| i)
+        }
+    } else {
+        let suffix = &s[at..];
+        if word {
+            suffix
+                .split_word_bound_indices()
+                .find(|(_, s)| !s.trim().is_empty())
+                .map_or(s.len(), |(i, v)| at + i + v.len())
+        } else {
+            at + suffix.graphemes(true).next().map_or(0, str::len)
+        }
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,7 +414,7 @@ mod tests {
         let op = restructure(&d, s, a, Action::Col(1)).unwrap();
         assert_eq!(
             op.text,
-            "| 值 | 名称 |\n| ---: | :-- |\n| a\\|b | 甲 |\n| 3 | 乙 |"
+            "| 值 | 名称 |\n| ---: | :--- |\n| a\\|b | 甲 |\n| 3 | 乙 |"
         );
         assert!(op.text[op.at - op.range.start..].starts_with('甲'));
         assert!(restructure(&d, s, a, Action::Row(-1)).is_none());

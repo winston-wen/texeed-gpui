@@ -79,6 +79,20 @@ if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11"|"f13"|"f14") && std::path::Path::ne
     cx.stop_propagation();
     return
 }
+if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11") && std::path::Path::new("cells-test").is_file(){
+    if k=="f3"||k=="f8"{
+        if self.current().is_some_and(|t|t.editing_cell()) {
+            let key=Keystroke::parse(if k=="f3"{"ctrl-c"}else{"ctrl-v"}).unwrap();
+            self.markdown_key(&key,w,cx);
+        }
+        cx.stop_propagation();
+        return
+    }
+    let shortcut=match k{"f1"=>"ctrl-b","f2"=>"shift-right","f4"=>"shift-left",_=>"shift-enter"};
+    w.defer(cx,move |w,cx|{w.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(),cx);});
+    cx.stop_propagation();
+    return
+}
 if k=="f1" || k=="f4" {
     let dy=if k=="f1"{1.}else{-1.};
     w.defer(cx,move|w,cx|{

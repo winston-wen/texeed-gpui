@@ -12,6 +12,7 @@ struct SizePicker {
     editor: Entity<EditorState>,
     revision: u64,
     offset: usize,
+    original: Option<(usize, usize)>,
     rows: Entity<InputState>,
     columns: Entity<InputState>,
     hover: Option<(usize, usize)>,
@@ -50,6 +51,21 @@ impl SizePicker {
                 };
                 let page = tab.markdown.as_mut().unwrap();
                 let at = self.offset;
+                if self.original.is_some() {
+                    tab.sequence.stop(&tab.editor, cx);
+                    if !page.apply_structure(
+                        &tab.editor,
+                        at,
+                        grid::Action::Size(rows + 1, cols),
+                        false,
+                        w,
+                        cx,
+                    ) {
+                        this.message = "无法安全调整表格，请检查源码中的分隔符。".into()
+                    }
+                    cx.notify();
+                    return;
+                }
                 let r = &page.doc.lines[page.doc.line_at(at)];
                 let before = if at == r.start { "" } else { "\n\n" };
                 let after = if at == r.end { "" } else { "\n\n" };
@@ -136,6 +152,10 @@ impl Render for SizePicker {
             )
             .child(div().text_color(p.muted).child("另有一行表头"))
             .child(grid)
+            .when(
+                ok && self.original.is_some_and(|(h, w)| rows + 1 < h || cols < w),
+                |d| d.child(div().text_color(p.error).child("超出新范围的内容将被删除")),
+            )
             .when(!ok, |d| {
                 d.child(div().text_color(p.error).child("请输入正整数，最多一万格"))
             })
@@ -177,8 +197,22 @@ impl Workspace {
         {
             return;
         }
-        let columns = cx.new(|cx| InputState::new(w, cx).default_value("3"));
-        let rows = cx.new(|cx| InputState::new(w, cx).default_value("2"));
+        self.pick_table(offset, None, w, cx)
+    }
+    pub(super) fn pick_table(
+        &self,
+        offset: usize,
+        original: Option<(usize, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(tab) = self.current().filter(|t| t.instant()) else {
+            return;
+        };
+        let (h, c) = original.unwrap_or((3, 3));
+        let columns = cx.new(|cx| InputState::new(w, cx).default_value(c.to_string()));
+        let rows = cx
+            .new(|cx| InputState::new(w, cx).default_value(h.saturating_sub(1).max(1).to_string()));
         let workspace = cx.weak_entity();
         let picker = cx.new(|cx| {
             for field in [&columns, &rows] {
@@ -196,6 +230,7 @@ impl Workspace {
                 editor: tab.editor.clone(),
                 revision: tab.revision,
                 offset,
+                original,
                 p: self.p,
                 hover: None,
             }
@@ -203,7 +238,11 @@ impl Workspace {
         w.open_dialog(cx, move |d, _, _| {
             let choose = picker.clone();
             d.width(px(310.))
-                .title("插入表格")
+                .title(if original.is_some() {
+                    "调整表格大小"
+                } else {
+                    "插入表格"
+                })
                 .child(picker.clone())
                 .on_ok(move |_, w, cx| {
                     choose.update(cx, |this, cx| {

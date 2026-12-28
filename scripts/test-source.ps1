@@ -13,6 +13,7 @@ try {
             $path=Join-Path $folder $name
             (Get-Content $path -Raw).Replace('name = "texeed-gpui"','name = "texeed-source-test"')|Set-Content $path -NoNewline
         }
+        Copy-Item "$PSScriptRoot/grid-probe.rs" "$folder/windows/src/markdown/grid/clipboard.rs" -Force
         $path=Join-Path $folder 'windows/src/menu.rs'
         $code=Get-Content $path -Raw
         $key='        let k = event.keystroke.key.as_str();'
@@ -58,6 +59,7 @@ try {
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene cells -WaitMs 1800 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene table -WaitMs 1450 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene table -Probe grid -WaitMs 1450 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene code -WaitMs 1450 -LightTheme:$LightTheme

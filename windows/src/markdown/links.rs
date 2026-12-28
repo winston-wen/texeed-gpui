@@ -7,7 +7,7 @@ use regex::Regex;
 use std::{path::Component, sync::LazyLock};
 static FOOT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\[\^([^\]]+)\]").unwrap());
 static CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\x60+[^\x60]*\x60+").unwrap());
-fn parse(text: &str) -> Option<Node> {
+pub(super) fn parse(text: &str) -> Option<Node> {
     let mut opts = ParseOptions::gfm();
     opts.constructs.math_flow = true;
     opts.constructs.math_text = true;

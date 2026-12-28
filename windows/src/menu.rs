@@ -615,20 +615,19 @@ impl Workspace {
         cx.stop_propagation();
         cx.notify()
     }
-    pub fn title(&self, narrow: bool, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
+    fn title_contents<B: ParentElement>(&self, bar: B, narrow: bool, cx: &mut Context<Self>) -> B {
         let p = self.p;
-        let mut children = vec![
+        let mut bar = bar.child(
             div()
                 .on_mouse_up(MouseButton::Right, cx.listener(Self::system_menu))
-                .child(img(self.logo.clone()).size(px(24.)))
-                .into_any_element(),
-        ];
+                .child(img(self.logo.clone()).size(px(24.))),
+        );
         for (i, name) in TITLES.iter().enumerate() {
             if narrow && i > 0 {
                 break;
             }
             let panel = if narrow { Panel::Top } else { Panel::Group(i) };
-            children.push(
+            bar = bar.child(
                 div()
                     .id(("menu", i))
                     .flex()
@@ -665,11 +664,13 @@ impl Workspace {
                             this.nav.show(panel);
                             cx.notify()
                         }
-                    }))
-                    .into_any_element(),
+                    })),
             );
         }
-        children.push(self.caption_view(cx));
+        bar.child(self.caption_view(cx))
+    }
+    pub fn title(&self, narrow: bool, fullscreen: bool, cx: &mut Context<Self>) -> AnyElement {
+        let p = self.p;
         if fullscreen {
             // In fullscreen all caption actions are client input. Native
             // HTMAXBUTTON would zoom the HWND without leaving fullscreen.
@@ -682,16 +683,15 @@ impl Workspace {
                 .bg(p.panel)
                 .border_b_1()
                 .border_color(p.line)
-                .children(children)
+                .map(|bar| self.title_contents(bar, narrow, cx))
                 .child(self.fullscreen_buttons(cx))
                 .into_any_element();
         }
-        TitleBar::new()
+        let bar = TitleBar::new()
             .h(px(BAR))
             .bg(p.panel)
-            .on_close_window(cx.listener(|this, _, w, cx| this.run(Cmd::Exit, w, cx)))
-            .children(children)
-            .into_any_element()
+            .on_close_window(cx.listener(|this, _, w, cx| this.run(Cmd::Exit, w, cx)));
+        self.title_contents(bar, narrow, cx).into_any_element()
     }
     pub fn popup(&self, panel: Panel, w: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
         let width = f32::from(w.viewport_size().width);
