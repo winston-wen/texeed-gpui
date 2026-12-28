@@ -17,16 +17,21 @@ aside:before{content:"";background:var(--accent);width:13px;height:13px;border-r
 dialog{width:min(700px,92vw);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:20px;max-height:90vh}
 dialog::backdrop{background:#14121366}dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
 dialog dd{margin:0 0 12px;font-size:15px;color:var(--muted)}
-header button{float:right;padding:0 8px}
+header a{float:right;margin-right:14px;color:var(--accent)}header button{float:right;padding:0 8px}
 </style>
-<header>TeXeed　/　会话表单<button type="button" id="ask">询问下一步</button></header>
+<header>TeXeed　/　<span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><button type="button" id="ask">询问下一步</button></header>
 <dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
 <main id="reading"></main>
 <footer><form id="chat"><textarea rows="3" aria-label="AI 对话输入"></textarea><section><button type="submit">发送</button></section></form></footer>
 <script src="scenarios.js"></script>
 <script type="module">
-const key='texeed-gpui-form-prototype-v1';
+const id=Number(new URLSearchParams(location.search).get('session'))||0;
+const key='texeed-gpui-form-prototype-v1'+(id?'-'+id:'');
+const rows=JSON.parse(localStorage.getItem('texeed-demo-rows')||'[]');
+const row=rows.find(r=>r.id===id);
+if(row)document.querySelector('#title').textContent=row.title;
+document.querySelector('header a').href='history.html?open='+id;
 const state=JSON.parse(localStorage.getItem(key)||'null')??{step:0,draft:'',answers:[],saved:[],history:[],ended:false};
 const save=()=>localStorage.setItem(key,JSON.stringify(state));
 const reading=document.querySelector('#reading'),chat=document.querySelector('#chat'),draft=chat.querySelector('textarea'),submit=chat.querySelector('button');

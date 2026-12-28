@@ -484,6 +484,7 @@ impl Workspace {
                     chat.status = format!("保存答复失败。{e:#}")
                 }
                 this.rebuild_row(i, n, w, cx);
+                this.refresh_history(false, w, cx);
             });
         })
         .detach();

@@ -13,11 +13,14 @@ pub enum Key {
     Source(usize),
     Preview(usize),
     Chat(usize),
+    History,
+    Settings,
 }
 impl Key {
     pub fn index(self) -> usize {
         match self {
             Self::Source(i) | Self::Preview(i) | Self::Chat(i) => i,
+            Self::History | Self::Settings => 0,
         }
     }
     pub fn preview(self) -> bool {
@@ -273,15 +276,18 @@ impl Layout {
     pub fn open(&mut self, key: Key) {
         if self.owner(key).is_none() {
             if let Some(root) = &self.root {
-                let target = if matches!(key, Key::Chat(_)) {
+                let target = if matches!(key, Key::Chat(_) | Key::History) {
                     self.focused
                         .and_then(|key| self.owner(key))
                         .or_else(|| root.find(&|_| true))
                 } else {
                     root.find(&|g| {
-                        g.keys
-                            .iter()
-                            .any(|k| std::mem::discriminant(k) == std::mem::discriminant(&key))
+                        g.keys.iter().any(|k| match key {
+                            Key::Settings | Key::Preview(_) => {
+                                matches!(k, Key::Settings | Key::Preview(_))
+                            }
+                            _ => matches!(k, Key::Source(_)),
+                        })
                     })
                 };
                 if let Some((r, _)) = target {
@@ -289,7 +295,7 @@ impl Layout {
                 } else {
                     self.root.as_mut().unwrap().split(
                         key,
-                        if key.preview() {
+                        if key.preview() || key == Key::Settings {
                             Edge::Right
                         } else {
                             Edge::Left

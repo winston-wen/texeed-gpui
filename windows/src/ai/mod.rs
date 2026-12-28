@@ -1,5 +1,6 @@
 mod decision;
 mod form;
+mod library;
 mod profiles;
 mod send;
 mod store;
@@ -17,6 +18,8 @@ const ORIGIN: &str = "__texeed_form_attachment_origin_v1";
 #[derive(Default)]
 pub struct Session {
     book: Option<Book>,
+    library: Option<library::Library>,
+    manager: Option<Entity<profiles::Manager>>,
     connection: Option<send::Connection>,
     chats: HashMap<usize, Chat>,
     timer: Option<Task<()>>,
@@ -64,6 +67,9 @@ impl Session {
     }
     pub fn find(&self, id: &str) -> Option<usize> {
         let b = self.book.as_ref()?;
+        if id.is_empty() {
+            return None;
+        }
         (0..b.rows().len()).find(|&i| b.id(i) == id)
     }
     pub fn recent(&self) -> Vec<usize> {
@@ -214,7 +220,9 @@ impl Workspace {
     pub fn open_chat(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         self.load_chat(i, w, cx)?;
         self.activate(Key::Chat(i), w, cx);
-        self.ai.flush()
+        self.ai.flush()?;
+        self.refresh_history(false, w, cx);
+        Ok(())
     }
     pub fn load_chat(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         if self.ai.chats.contains_key(&i) {

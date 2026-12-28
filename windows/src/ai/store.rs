@@ -93,6 +93,139 @@ impl Book {
         );
         Ok(b)
     }
+    pub fn active(&self, i: usize) -> bool {
+        self.catalog["ActiveConversationId"] == self.id(i)
+    }
+    pub fn sorted(&self) -> Vec<usize> {
+        let mut indices = (0..self.rows().len())
+            .filter(|&i| !self.rows()[i].is_null())
+            .collect::<Vec<_>>();
+        indices.sort_by_key(|&i| {
+            std::cmp::Reverse((
+                text(&self.rows()[i]["Body"]["LastSend"]),
+                text(&self.header(i)["UpdatedAt"]),
+            ))
+        });
+        indices
+    }
+    /// Return only a plan. A nonempty search scans closed transcripts in a read
+    /// transaction on the background executor, without installing their editors.
+    pub fn search(&self, query: &str) -> impl FnOnce() -> Result<Vec<usize>> + Send + use<> {
+        let path = self.path.clone();
+        let query = query.trim().to_lowercase();
+        let revision_token = self.revision.clone();
+        let list = self
+            .sorted()
+            .into_iter()
+            .map(|i| {
+                (
+                    i,
+                    self.id(i).to_owned(),
+                    text(&self.header(i)["Title"]).to_lowercase(),
+                )
+            })
+            .collect::<Vec<_>>();
+        move || {
+            if query.is_empty() || list.is_empty() {
+                return Ok(list.into_iter().map(|(i, _, _)| i).collect());
+            }
+            let mut db =
+                Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+            let tx = db.transaction()?;
+            ensure!(revision(&tx)? == revision_token, "会话已更新，请刷新历史。");
+            let mut stmt = tx.prepare("SELECT body FROM transcripts WHERE id=?")?;
+            let mut found = vec![];
+            for (i, id, title) in list {
+                if title.contains(&query) {
+                    found.push(i);
+                    continue;
+                }
+                let raw: String = stmt.query_row([id], |r| r.get(0))?;
+                let body: Value = serde_json::from_str(&raw)?;
+                if array(&body["Turns"]).iter().any(|t| {
+                    ["Question", "Answer"]
+                        .iter()
+                        .any(|&key| text(&t[key]).to_lowercase().contains(&query))
+                }) {
+                    found.push(i)
+                }
+            }
+            Ok(found)
+        }
+    }
+    fn encoded(catalog: &Value) -> String {
+        if !array(&catalog["Conversations"]).iter().any(Value::is_null) {
+            return catalog.to_string();
+        }
+        let mut next = catalog.clone();
+        next["Conversations"]
+            .as_array_mut()
+            .unwrap()
+            .retain(|row| !row.is_null());
+        next.to_string()
+    }
+    pub fn rename(&mut self, i: usize, name: &str) -> Result<()> {
+        let name = name.trim();
+        ensure!(
+            !name.is_empty() && name.encode_utf16().count() <= 200,
+            "标题需为 1 至 200 个字符。"
+        );
+        let old = self.header(i)["Title"].clone();
+        self.edit_header(i)["Title"] = json!(name);
+        if let Err(e) = self.save() {
+            self.edit_header(i)["Title"] = old;
+            return Err(e);
+        }
+        Ok(())
+    }
+    pub fn delete_closed(&mut self, indices: &HashSet<usize>) -> Result<()> {
+        if indices.is_empty() {
+            return Ok(());
+        }
+        self.save()?;
+        let mut db =
+            Connection::open_with_flags(&self.path, rusqlite::OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+        let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+        ensure!(
+            revision(&tx)? == self.revision,
+            "其他窗口已更新会话，未删除任何内容。"
+        );
+        // Open tab keys contain slot numbers. Keep holes in memory, never on disk.
+        let mut next = self.catalog.clone();
+        for &idx in indices {
+            ensure!(
+                self.rows().get(idx).is_some_and(Value::is_object),
+                "会话已不存在。"
+            );
+            let id = self.id(idx);
+            tx.execute("DELETE FROM transcripts WHERE id=?", [id])?;
+            tx.execute(
+                "DELETE FROM changed_quotes WHERE owner=? OR citing=?",
+                [id, id],
+            )?;
+            next["Conversations"][idx] = Value::Null;
+            if self.active(idx) {
+                next["ActiveConversationId"] = json!("")
+            }
+        }
+        if next["ActiveConversationId"] == "" {
+            next["ActiveConversationId"] = self
+                .sorted()
+                .into_iter()
+                .find(|i| !indices.contains(i))
+                .map_or(json!(""), |i| json!(self.id(i)))
+        }
+        let rev = uid();
+        tx.execute(
+            "INSERT OR REPLACE INTO catalog VALUES(1,?),(3,?)",
+            [Self::encoded(&next), rev.clone()],
+        )?;
+        tx.commit()?;
+        self.catalog = next;
+        self.revision = Some(rev);
+        self.loaded.retain(|i, _| !indices.contains(i));
+        Ok(())
+    }
     pub fn rows(&self) -> &[Value] {
         array(&self.catalog["Conversations"])
     }
@@ -230,7 +363,7 @@ impl Book {
         let rev = uid();
         db.execute(
             "INSERT OR REPLACE INTO catalog VALUES(1,?),(3,?)",
-            [&self.catalog.to_string(), &rev],
+            [&Self::encoded(&self.catalog), &rev],
         )?;
         db.commit()?;
         drop(conn);
@@ -248,6 +381,34 @@ impl Book {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn history_search_and_delete_keep_live_keys_and_closed_bodies_separate() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("history.db");
+        let mut b = Book::open(path.clone())?;
+        let a = b.create()?;
+        let second = b.create()?;
+        b.edit_turns(second)
+            .push(json!({"Id":"b","Question":"origin","Answer":"答案 Alpha"}));
+        b.select(a);
+        b.save()?;
+        let mut other = Book::open(path.clone())?;
+        assert_eq!(other.search("ALPHA")()?, vec![second]);
+        assert_eq!(other.search("ORIGIN")()?, vec![second]);
+        assert!(other.loaded.is_empty());
+        other.delete_closed(&HashSet::from([a]))?;
+        assert!(other.active(second));
+        assert!(b.delete_closed(&HashSet::from([second])).is_err());
+        other.edit_header(second)["Draft"] = json!("still here");
+        other.save()?;
+        let mut reopened = Book::open(path)?;
+        assert_eq!(reopened.rows().len(), 1);
+        assert_eq!(reopened.id(0), b.id(second));
+        assert_eq!(reopened.header(0)["Draft"], "still here");
+        reopened.load(0)?;
+        assert_eq!(reopened.turns(0)[0]["Id"], "b");
+        Ok(())
+    }
     #[test]
     fn legacy_migration_is_lossless_and_stale_writers_keep_drafts() -> Result<()> {
         let temp = tempfile::tempdir()?;

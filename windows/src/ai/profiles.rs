@@ -146,7 +146,7 @@ impl Edit {
         Ok(v)
     }
 }
-struct Manager {
+pub(super) struct Manager {
     parent: WeakEntity<Workspace>,
     data: Value,
     edit: Option<Edit>,
@@ -336,7 +336,7 @@ impl Render for Manager {
             }
             panel=panel.child(list).when(self.data["ActiveProfileId"].is_null(),|d|d.child(div().text_color(p.muted).child("当前没有激活的连接")))
                 .child(h_flex().justify_end().gap_2()
-                .child(Button::new("done").label("返回").on_click(|_,w,cx|w.close_dialog(cx)))
+
                 .child(Button::new("add").primary().label("添加 Magpie").on_click(cx.listener(|this,_,w,cx|{
                     this.edit=Some(Edit::new(json!({"Id":uid(),"Kind":"magpie","Name":"Magpie","BaseUrl":"http://127.0.0.1:3425/v1"}),w,cx));cx.notify()
                 }))));
@@ -347,7 +347,10 @@ impl Render for Manager {
     }
 }
 impl Workspace {
-    pub fn show_ai_settings(&self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+    pub fn load_profiles(&mut self, cx: &mut Context<Self>) -> Result<()> {
+        if self.ai.manager.is_some() {
+            return Ok(());
+        }
         let data = read()?;
         let parent = cx.weak_entity();
         let manager = cx.new(|_| Manager {
@@ -357,10 +360,72 @@ impl Workspace {
             error: String::new(),
             edit: None,
         });
-        w.open_dialog(cx, move |d, _, _| {
-            d.title("AI 设置").width(px(530.)).child(manager.clone())
-        });
+        self.ai.manager = Some(manager);
         Ok(())
+    }
+    pub fn show_ai_settings(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        self.load_profiles(cx)?;
+        if !self.tabs.is_empty() {
+            self.activate(Key::Settings, w, cx)
+        }
+        Ok(())
+    }
+    pub fn has_settings(&self) -> bool {
+        self.ai.manager.is_some()
+    }
+    pub fn close_profiles(&mut self) {
+        self.ai.manager = None
+    }
+    pub fn update_profile_palette(&self, cx: &mut App) {
+        if let Some(m) = &self.ai.manager {
+            m.update(cx, |m, cx| {
+                m.p = self.p;
+                cx.notify()
+            })
+        }
+    }
+    pub fn settings_view(&self, cx: &Context<Self>) -> Div {
+        let welcome = self.tabs.is_empty();
+        let panel = v_flex()
+            .w_full()
+            .max_w(px(536.))
+            .p_4()
+            .gap_4()
+            .child(
+                div()
+                    .text_size(px(18.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child("AI 设置"),
+            )
+            .child(self.ai.manager.as_ref().unwrap().clone());
+        v_flex()
+            .flex_1()
+            .min_h_0()
+            .min_w_0()
+            .bg(self.p.bg)
+            .when(welcome, |d| {
+                d.child(
+                    h_flex().px_4().pt_3().child(
+                        Button::new("return")
+                            .ghost()
+                            .label("← 返回欢迎页")
+                            .on_click(cx.listener(|this, _, w, cx| {
+                                this.close_profiles();
+                                w.focus(&this.focus, cx);
+                                cx.notify()
+                            })),
+                    ),
+                )
+            })
+            .child(
+                v_flex()
+                    .id("profile-scroll")
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .items_center()
+                    .child(panel),
+            )
     }
 }
 #[cfg(test)]

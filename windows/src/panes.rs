@@ -247,6 +247,12 @@ impl Workspace {
         cx.notify()
     }
     fn label(&self, key: Key) -> String {
+        if key == Key::Settings {
+            return "AI 设置".into();
+        }
+        if key == Key::History {
+            return "AI 会话历史".to_string();
+        }
         if let Key::Chat(i) = key {
             return self.ai.title(i);
         }
@@ -312,7 +318,11 @@ impl Workspace {
         self.focus_view(w, cx)
     }
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(Key::Chat(i)) = self.layout.focused {
+        if self.layout.focused == Some(Key::Settings) {
+            w.focus(&self.focus, cx)
+        } else if self.layout.focused == Some(Key::History) {
+            self.focus_library(w, cx)
+        } else if let Some(Key::Chat(i)) = self.layout.focused {
             self.ai.focus(i, w, cx);
         } else if let Some(key) = self.layout.focused {
             self.active = key.index();
@@ -336,7 +346,18 @@ impl Workspace {
             self.message = "请等待编译或预览切换完成。".into();
             return;
         }
+        if !self.finish_history_rename(cx) {
+            return;
+        }
         for k in self.layout.close(key, scope) {
+            if k == Key::Settings {
+                self.close_profiles();
+                continue;
+            }
+            if k == Key::History {
+                self.close_library();
+                continue;
+            }
             if let Key::Chat(i) = k {
                 self.ai.close(i);
                 continue;
@@ -363,11 +384,13 @@ impl Workspace {
             .bg(p.panel)
             .children(g.keys.iter().map(|&key| {
                 let i = key.index();
-                let id = i * 3
+                let id = i * 5
                     + match key {
                         Key::Source(_) => 0,
                         Key::Preview(_) => 1,
                         Key::Chat(_) => 2,
+                        Key::History => 3,
+                        Key::Settings => 4,
                     };
                 let preview =
                     if matches!(key, Key::Source(_)) && storage::tex(&self.tabs[i].doc.path) {
@@ -446,7 +469,15 @@ impl Workspace {
                     )
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                        cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            if e.click_count == 2
+                                && let Key::Chat(i) = key
+                            {
+                                this.cancel_pointer();
+                                this.rename_chat_tab(i, w, cx);
+                                cx.stop_propagation();
+                                return;
+                            }
                             this.gesture = Some(Gesture::Tab {
                                 key,
                                 start: e.position,
@@ -497,6 +528,8 @@ impl Workspace {
                     Key::Source(i) => self.source(i, cx),
                     Key::Preview(i) => self.preview(i, cx),
                     Key::Chat(i) => self.chat_view(i, cx),
+                    Key::History => self.library_view(cx),
+                    Key::Settings => self.settings_view(cx),
                 };
                 view.flex_col()
                     .child(self.strip(g, cx))
@@ -506,7 +539,7 @@ impl Workspace {
                                 this.layout.focused = Some(key);
                                 if let Key::Chat(i) = key {
                                     this.ai.select(i)
-                                } else {
+                                } else if !matches!(key, Key::History | Key::Settings) {
                                     this.active = key.index();
                                 }
                                 if key.preview() {

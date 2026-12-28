@@ -1,0 +1,70 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 管理 AI 会话历史</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#332c2c;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:0 auto;max-width:900px;color:var(--ink);background:var(--bg);font:14px/22px "IBM Plex Sans","Microsoft YaHei UI",sans-serif}
+form,footer,li{display:flex;gap:8px;align-items:center}form,footer,header{padding:8px 16px;background:var(--panel);flex-wrap:wrap}
+header{border-bottom:1px solid var(--line)}ul{list-style:none;padding:0 16px;margin:8px 0}li{height:36px;color:var(--muted)}
+input,button{font:inherit;color:var(--ink);background:var(--code);accent-color:var(--accent);border:1px solid var(--line);padding:3px 8px;border-radius:5px;min-width:0}
+li button{background:transparent;border:none;text-align:left;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+button{cursor:pointer}button:disabled{opacity:.55}li:hover,button:hover{background:var(--line)}
+li button,li input[type=text],input[type=search]{flex:1}a{color:var(--accent);float:right}footer{justify-content:center}input[type=number]{width:60px}
+</style>
+<header>AI 会话历史<a>返回对话</a></header>
+<form><input type="search" placeholder="搜索标题、问题或回答" aria-label="搜索 AI 历史对话"><button>搜索</button>
+<button type="button" id="all">全选</button><button type="button" id="clear">取消选择</button>
+<button type="button" id="remove">删除所选</button><output></output></form>
+<ul></ul><footer><button id="prev">‹</button>第 <input type="number" min="1" value="1" aria-label="历史页码"><span></span><button id="next">›</button></footer>
+<script type="module">
+const $=selector=>document.querySelector(selector);
+const current=Number(new URLSearchParams(location.search).get('open'))||0;
+const url=id=>'index.html?session='+id;
+$('a').href=url(current);
+const key='texeed-demo-rows';
+let rows=JSON.parse(localStorage.getItem(key)||'null')??Array.from({length:25},(_,id)=>({id,title:id?'会话表单练习 '+id:'会话表单'}));
+const save=()=>localStorage.setItem(key,JSON.stringify(rows));save();
+const slot=id=>'texeed-gpui-form-prototype-v1'+(id?'-'+id:'');
+const list=$('ul'),page=$('input[type=number]'),selected=new Set();
+let matches=rows,timer;
+function search(){
+  const q=$('input').value.trim().toLowerCase();
+  matches=rows.filter(r=>!q||[r.title,'先解释这道题。',...JSON.parse(localStorage.getItem(slot(r.id))||'{}').history||[]].join(' ').toLowerCase().includes(q));
+  selected.clear();render(1);
+}
+function count(){$('output').value='已选中 '+selected.size+' 条';$('#remove').disabled=$('#clear').disabled=!selected.size}
+function render(n){
+  clearTimeout(timer);list.replaceChildren();count();
+  const size=Math.max(1,Math.floor((innerHeight-155)/36));
+  const pages=Math.max(1,Math.ceil(matches.length/size));
+  page.value=n=Math.min(pages,Math.max(1,Math.floor(n)||1));
+  $('#prev').disabled=n===1;$('#next').disabled=n===pages;
+  $('footer span').textContent='页，共 '+pages+' 页、'+matches.length+' 条';
+  if(!matches.length)list.textContent='没有匹配的对话';
+  for(const row of matches.slice((n-1)*size,n*size)){
+    const item=document.createElement('li'),box=document.createElement('input'),title=document.createElement('button');
+    box.type='checkbox';box.checked=selected.has(row.id);box.disabled=!row.id||row.id===current;
+    box.onchange=()=>{if(box.checked)selected.add(row.id);else selected.delete(row.id);count()};
+    title.textContent=row.title;item.append(box,title);list.append(item);if(box.disabled)item.append('已打开');
+    title.onclick=e=>{clearTimeout(timer);timer=setTimeout(()=>location.href=url(row.id),e.detail?500:0)};
+    function rename(){
+      clearTimeout(timer);
+      const editor=document.createElement('input');editor.type='text';editor.value=row.title;
+      title.replaceWith(editor);editor.focus();editor.select();
+      editor.onkeydown=e=>{if(e.key==='Escape'){editor.value=row.title;editor.blur()}if(e.key==='Enter')editor.blur()};
+      editor.onblur=()=>{row.title=editor.value.trim()||row.title;title.textContent=row.title;save();editor.replaceWith(title)};
+    }
+    title.ondblclick=rename;title.onkeydown=e=>{if(e.key==='F2')rename()};
+  }
+}
+$('form').onsubmit=e=>{e.preventDefault();search()};
+$('#all').onclick=()=>{for(const r of matches)if(r.id&&r.id!==current)selected.add(r.id);render(+page.value)};
+$('#clear').onclick=()=>{selected.clear();render(+page.value)};
+$('#remove').onclick=()=>{rows=rows.filter(r=>!selected.has(r.id));save();for(const id of selected)localStorage.removeItem(slot(id));search()};
+$('#prev').onclick=()=>render(+page.value-1);$('#next').onclick=()=>render(+page.value+1);
+page.onchange=()=>render(+page.value);
+window.onresize=()=>render(+page.value);render(1);
+</script></html>

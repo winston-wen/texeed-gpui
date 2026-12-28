@@ -46,6 +46,20 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='history'){
+        assert.equal(book.ActiveConversationId,'c14');
+        assert.equal(header.Title,'Edited');
+        assert.equal(header.Draft,'draft 14');
+        assert.equal(Turns[0].Answer,'The needle lives here');
+        const keep=Array.from({length:25},(_,idx)=>idx+1).filter(i=>i===14||!String(i).startsWith('1')).map(i=>'c'+i);
+        const names=book.Conversations.map(r=>r.Header.Id);
+        assert.deepEqual(names,keep);
+        const ids=db.prepare('SELECT id FROM transcripts').all().map(r=>r.id);
+        assert.deepEqual(ids.sort(),keep.sort());
+        console.log('Verified 10 selected deletions, 15 retained transcripts, active title and draft.');
+        db.close();
+        process.exit(0);
+    }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
     if(action==='decision'){

@@ -265,6 +265,9 @@ impl Workspace {
         })
     }
     fn finish(&mut self, cx: &mut Context<Self>) -> bool {
+        if !self.finish_history_rename(cx) {
+            return false;
+        }
         if let Err(e) = self.ai.flush() {
             self.message = format!("会话草稿未能保存。{e:#}");
             cx.notify();
@@ -335,7 +338,8 @@ impl Workspace {
                 for t in &mut self.tabs {
                     t.pages.temporary_inversion = false
                 }
-                self.p = Palette::install(id, cx)
+                self.p = Palette::install(id, cx);
+                self.update_profile_palette(cx)
             }
             Cmd::Wrap => {
                 self.settings(|s| s.word_wrap = !s.word_wrap)?;
@@ -489,6 +493,10 @@ impl Workspace {
             }
             Cmd::Ai => self.new_chat(w, cx)?,
             Cmd::AiSettings => self.show_ai_settings(w, cx)?,
+            Cmd::History => {
+                self.load_library(w, cx)?;
+                self.activate(Key::History, w, cx)
+            }
             Cmd::Chat(i) => self.open_chat(i, w, cx)?,
             Cmd::About => self.message = format!("TeXeed · GPUI {}", env!("CARGO_PKG_VERSION")),
             Cmd::Help => self.message =
@@ -552,7 +560,9 @@ impl Render for Workspace {
         let bar = !w.is_fullscreen() || self.nav.revealed;
         let height = f32::from(size.height) - if bar { BAR } else { 0. };
         let p = self.p;
-        let contents = if self.tabs.is_empty() {
+        let contents = if self.tabs.is_empty() && self.has_settings() {
+            self.settings_view(cx)
+        } else if self.tabs.is_empty() {
             self.welcome(width, height, cx)
         } else {
             self.workspace(width, cx)

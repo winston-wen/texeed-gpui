@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -25,7 +25,7 @@ public static class WindowCheck{
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
-    [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h,int msg,int w,int l);
+    [DllImport("user32.dll",EntryPoint="PostMessageW",ExactSpelling=true)] public static extern bool PostMessage(IntPtr h,int msg,int w,int l);
     [DllImport("user32.dll")] public static extern uint GetDpiForWindow(IntPtr h);
     [DllImport("user32.dll")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
 }
@@ -96,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -119,7 +119,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -in 'ai','decision','history'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
@@ -171,44 +171,86 @@ try{
         Send-WindowClick 422 20
         Send-WindowClick 419 84
         Save-Frame 'list'
-        Send-WindowClick 787 184
+        Send-WindowClick 787 206
         Save-Frame 'add'
-        Send-WindowClick 454 295
+        Send-WindowClick 454 316
         Send-ChatText 'fixture-key'
-        Send-WindowClick 438 360
+        Send-WindowClick 438 381
         Send-ChatText 'fixture-model'
-        Send-WindowClick 820 405
+        Send-WindowClick 820 426
         Save-Frame 'saved'
         $profilesFile=Join-Path $state 'ai/profiles.json'
         $raw=Get-Content $profilesFile -Raw
         if($raw.Contains('fixture-key')){throw 'Key stored as plaintext'}
         $list=$raw|ConvertFrom-Json
         if($list.ActiveProfileId -or !$list.Profiles[0].ProtectedKey){throw 'Unexpected activation or missing protected key'}
-        Send-WindowClick 719 151
+        Send-WindowClick 719 172
         Save-Frame 'activated'
-        Send-WindowClick 786 212
-        Send-WindowClick 455 361
+        Send-WindowClick 786 233
+        Send-WindowClick 455 382
         Send-ChatText 'other'
-        Send-WindowClick 815 405
+        Send-WindowClick 815 426
         Save-Frame 'pair'
-        Send-WindowClick 824 211
+        Send-WindowClick 824 232
         Save-Frame 'confirm'
         $pair=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($pair.Profiles.Count -ne 2 -or $pair.ActiveProfileId -ne $list.Profiles[0].Id){throw "Creating or pending deletion modified active profile"}
-        Send-WindowClick 724 195
-        Send-WindowClick 771 211
-        Send-WindowClick 489 360
+        Send-WindowClick 724 178
+        Send-WindowClick 771 232
+        Send-WindowClick 489 381
         Send-ChatText '2'
-        Send-WindowClick 817 405
+        Send-WindowClick 817 426
         $pair=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($pair.Profiles[1].Model -ne 'other2' -or $pair.ActiveProfileId -ne $list.Profiles[0].Id){throw "Editing inactive connection changed selection"}
-        Send-WindowClick 824 211
-        Send-WindowClick 779 195
-        Send-WindowClick 719 151
-        Send-WindowClick 707 250
+        Send-WindowClick 824 232
+        Send-WindowClick 779 178
+        Send-WindowClick 719 172
+        Send-WindowClick 70 65
         Save-Frame 'returned'
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
+    }
+    if($Scene -eq 'history' -and $Restore -and !$Probe){
+        Send-WindowClick 422 20
+        Save-Frame 'menu'
+        Send-WindowKey 35
+        Send-WindowKey 13
+        Save-Frame 'library'
+        Send-WindowClick 1157 725
+        Save-Frame 'next'
+        Send-WindowClick 414 103
+        Send-ChatText 'needle'
+        Start-Sleep -Milliseconds 250
+        Save-Frame 'search'
+        Send-WindowClick 375 179
+        Start-Sleep -Milliseconds 800
+        Save-Frame 'opened'
+        Send-WindowClick 457 54
+        Start-Sleep -Milliseconds 450
+        Send-WindowClick 385 138
+        Save-Frame 'protected'
+        Send-WindowClick 379 179
+        Send-WindowClick 379 179
+        Save-Frame 'rename'
+        Send-ChatText 'Edited'
+        Send-WindowKey 13
+        Save-Frame 'renamed'
+        Send-WindowClick 418 104
+        1..6|ForEach-Object {Send-WindowKey 8}
+        Send-ChatText '答案 1'
+        Start-Sleep -Milliseconds 250
+        Send-WindowClick 386 139
+        Save-Frame 'selected'
+        Send-WindowClick 524 139
+        Start-Sleep -Milliseconds 380
+        Save-Frame 'deleted'
+        Send-WindowClick 553 55
+        Send-WindowClick 553 55
+        Save-Frame 'rename-tab'
+        Send-WindowKey 27
+        Send-WindowClick 422 20
+        Send-WindowClick 419 84
+        Save-Frame 'project-settings'
     }
     if($Scene -eq 'decision'){
         Send-WindowClick 422 20
@@ -527,4 +569,29 @@ if($Scene -eq 'ai' -and !$Restore){
 if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
+}
+if($Scene -eq 'history' -and !$Restore){
+    $id=(Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1).BaseName
+    if(!$id){throw "Test layout missing"}
+    $chats=1..25|ForEach-Object {
+        $title="会话 $_"
+        $body=if($_ -eq 14){"The needle lives here"}else{"答案 $_"}
+        @{Id="c$_";Title=$title;Draft="draft $_";Turns=@(@{Id="t$_";Question="问题 $_";Answer=$body;SentAt=('2026-12-{0:00}T12:00:00Z' -f $_)})}
+    }
+    New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
+    @{ActiveConversationId='c25';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    & $PSCommandPath -Scene history -WaitMs 900 -Restore $state -LightTheme:$LightTheme
+    Compare-Region library next 0.29 0.21 0.18 0.51 $false
+    Compare-Region next search 0.29 0.21 0.18 0.51 $false
+    Compare-Region search opened 0.29 0.12 0.44 0.12 $false
+    Compare-Region selected deleted 0.25 0.21 0.20 0.50 $false
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state history
+    if($LASTEXITCODE){throw "Conversation history mismatch"}
+    if((Get-Content "$state/ai/projects/$id.json" -Raw|ConvertFrom-Json).Conversations.Count -ne 25){throw "Legacy file changed"}
+    $layout=Get-Content "$state/layouts/$id.json" -Raw|ConvertFrom-Json
+    $groups=$layout.layout.root.kind.Split.children
+    if($groups[1].kind.Leaf.active -ne 'Settings' -or $layout.chats[$groups[0].kind.Leaf.active.Chat] -ne 'c14'){throw 'AI tabs landed in the wrong columns'}
+    & $PSCommandPath -Scene history -WaitMs 1200 -Restore $state -LightTheme:$LightTheme -Probe reopen
+    Compare-Region project-settings restored 0.26 0.06 0.715 0.26
+    Compare-Region project-settings restored 0.275 0.86 0.1 0.07
 }

@@ -200,7 +200,16 @@ impl Workspace {
                 chats[old] = Some(i);
             }
         }
+        if record.layout.owner(Key::History).is_some() {
+            self.load_library(w, cx)?
+        }
+        if record.layout.owner(Key::Settings).is_some() {
+            self.load_profiles(cx)?
+        }
         record.layout.remap(|k| {
+            if matches!(k, Key::History | Key::Settings) {
+                return Some(k);
+            }
             if let Key::Chat(old) = k {
                 return (*chats.get(old)?).map(Key::Chat);
             }
