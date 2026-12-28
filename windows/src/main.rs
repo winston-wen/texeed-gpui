@@ -1,0 +1,560 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod editor;
+mod encoding;
+mod menu;
+mod pages;
+mod palette;
+mod storage;
+mod typeset;
+mod welcome;
+
+use gpui::{prelude::*, *};
+use gpui_component::{
+    Root, TitleBar,
+    input::{self, Editor, EditorState, Position},
+};
+use menu::{BAR, Cmd, NARROW, Navigation, Panel};
+use palette::Palette;
+use rfd::FileDialog;
+use std::{
+    collections::HashSet,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+use storage::{Document, Settings};
+
+gpui_kit_assets::icon_assets!(
+    ShellIcons,
+    [
+        ListTree, Files, Search, Bookmark, Tag, ListChecks, FileText, Eye, EyeOff
+    ]
+);
+struct Assets;
+impl AssetSource for Assets {
+    fn load(&self, path: &str) -> Result<Option<std::borrow::Cow<'static, [u8]>>> {
+        if let Some(data) = ShellIcons.load(path)? {
+            return Ok(Some(data));
+        }
+        gpui_kit_assets::Assets.load(path)
+    }
+    fn list(&self, path: &str) -> Result<Vec<SharedString>> {
+        let mut all = gpui_kit_assets::Assets.list(path)?;
+        all.extend(ShellIcons.list(path)?);
+        all.sort();
+        all.dedup();
+        Ok(all)
+    }
+}
+fn main() {
+    gpui_platform::application().with_assets(Assets).run(|cx| {
+        gpui_component::init(cx);
+        gpui_component::set_locale("zh-CN");
+        let settings = Settings::read(&storage::home());
+        let error = settings
+            .as_ref()
+            .err()
+            .map(|e| format!("配置文件读取失败，已暂停写入。{e:#}"));
+        let settings = settings.unwrap_or_default();
+        let p = Palette::install(&settings.theme_id, cx);
+        let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
+        let background =
+            cfg!(debug_assertions) && std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some();
+        let options = WindowOptions {
+            focus: !background,
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            window_min_size: Some(size(px(280.), px(320.))),
+            ..TitleBar::window_options()
+        };
+        cx.on_window_closed(|cx, _| {
+            if cx.windows().is_empty() {
+                cx.quit()
+            }
+        })
+        .detach();
+        let window = cx.open_window(options, move |w, cx| {
+            let view = cx.new(|cx| {
+                let mut state = Workspace {
+                    p,
+                    settings,
+                    writable: error.is_none(),
+                    message: error.unwrap_or_default(),
+                    focus: cx.focus_handle(),
+                    prev: cx.focus_handle(),
+                    next: cx.focus_handle(),
+                    logo: Arc::new(Image::from_bytes(
+                        ImageFormat::Png,
+                        include_bytes!("../assets/TeXeed.png").to_vec(),
+                    )),
+                    tutorial: false,
+                    selected: HashSet::new(),
+                    nav: Navigation::default(),
+                    tabs: vec![],
+                    active: 0,
+                    project: editor::Project::default(),
+                    sidebar: true,
+                    side: 0,
+                    building: None,
+                    pending: Default::default(),
+                };
+                cx.observe_window_activation(w, |this: &mut Workspace, w, cx| {
+                    if !w.is_window_active() {
+                        this.nav.close();
+                        cx.notify()
+                    }
+                })
+                .detach();
+                w.focus(&state.focus, cx);
+                if let Some(path) = std::env::args_os()
+                    .skip(1)
+                    .map(PathBuf::from)
+                    .find(|p| storage::supported(p))
+                {
+                    state.run(Cmd::Visit(path), w, cx);
+                }
+                state
+            });
+            let weak = view.downgrade();
+            w.on_window_should_close(cx, move |_, cx| {
+                weak.update(cx, |this, cx| this.finish(cx)).unwrap_or(true)
+            });
+            w.set_window_title("TeXeed");
+            cx.new(|cx| Root::new(view, w, cx))
+        });
+        cx.spawn(async move |cx| {
+            window.await.expect("无法创建 TeXeed 窗口");
+            if !background {
+                cx.update(|cx| cx.activate(true));
+            }
+        })
+        .detach();
+    })
+}
+
+struct Tab {
+    doc: Document,
+    editor: Entity<EditorState>,
+    _changes: Subscription,
+    timer: Option<Task<()>>,
+    revision: u64,
+    dirty: bool,
+    pdf: Option<typeset::Pdf>,
+    show_pdf: bool,
+    failed: bool,
+    log: String,
+    show_log: bool,
+    items: Vec<editor::Item>,
+    pages: pages::Navigation,
+}
+impl Tab {
+    fn name(&self) -> String {
+        self.doc
+            .path
+            .file_name()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned()
+    }
+    fn save(&mut self, cx: &App) -> Result<()> {
+        let value = self.editor.read(cx).value();
+        self.doc.save(&value)?;
+        self.dirty = false;
+        Ok(())
+    }
+}
+fn confirm(tabs: &mut [Tab], cx: &App) -> Result<bool> {
+    if !tabs.iter().any(|t| t.dirty) {
+        return Ok(true);
+    }
+    let response = rfd::MessageDialog::new()
+        .set_title("未保存的修改")
+        .set_description("保存当前工作区中的修改？")
+        .set_buttons(rfd::MessageButtons::YesNoCancel)
+        .show();
+    match response {
+        rfd::MessageDialogResult::No => Ok(true),
+        rfd::MessageDialogResult::Yes => {
+            for t in tabs.iter_mut().filter(|t| t.dirty) {
+                t.save(cx)?
+            }
+            Ok(true)
+        }
+        _ => Ok(false),
+    }
+}
+struct Workspace {
+    project: editor::Project,
+    p: Palette,
+    settings: Settings,
+    writable: bool,
+    focus: FocusHandle,
+    prev: FocusHandle,
+    next: FocusHandle,
+    logo: Arc<Image>,
+    tutorial: bool,
+    selected: HashSet<PathBuf>,
+    nav: Navigation,
+    message: String,
+    tabs: Vec<Tab>,
+    active: usize,
+    sidebar: bool,
+    side: usize,
+    building: Option<typeset::Running>,
+    pending: typeset::Pending,
+}
+
+impl Workspace {
+    fn caption(&self) -> String {
+        let Some(tab) = self.current() else {
+            return "TeXeed".into();
+        };
+        let name = tab
+            .doc
+            .path
+            .parent()
+            .and_then(Path::file_name)
+            .unwrap_or_default()
+            .to_string_lossy();
+        format!(
+            "{}{name} — TeXeed",
+            if self.tabs.iter().any(|t| t.dirty) {
+                "● "
+            } else {
+                ""
+            }
+        )
+    }
+    fn current(&self) -> Option<&Tab> {
+        self.tabs.get(self.active)
+    }
+    fn markdown_focused(&self, w: &Window, cx: &App) -> bool {
+        self.current().is_some_and(|t| {
+            storage::markdown(&t.doc.path) && t.editor.read(cx).focus_handle(cx).is_focused(w)
+        })
+    }
+    fn finish(&mut self, cx: &mut Context<Self>) -> bool {
+        match confirm(&mut self.tabs, cx) {
+            Ok(false) => return false,
+            Err(e) => {
+                self.message = format!("无法保存。{e:#}");
+                cx.notify();
+                return false;
+            }
+            Ok(true) => {}
+        }
+        self.stop_build();
+        true
+    }
+    fn settings(&mut self, edit: impl FnOnce(&mut Settings)) -> Result<()> {
+        anyhow::ensure!(self.writable, "配置文件读取失败，无法保存");
+        let mut next = self.settings.clone();
+        edit(&mut next);
+        next.save(&storage::home())?;
+        self.settings = next;
+        Ok(())
+    }
+    fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {
+        if let Cmd::Panel(panel) = cmd {
+            self.nav.show(panel)
+        } else if cmd == Cmd::Back {
+            self.nav.back(w.viewport_size().width < px(NARROW))
+        } else {
+            self.nav.close();
+            self.message.clear();
+            if let Err(e) = self.perform(cmd, w, cx) {
+                self.message = format!("{e:#}")
+            }
+        }
+        cx.notify()
+    }
+    fn perform(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        match cmd {
+            Cmd::Page(tutorial) => {
+                self.tutorial = tutorial;
+                w.focus(if tutorial { &self.prev } else { &self.next }, cx)
+            }
+            Cmd::SelectAll => {
+                self.selected = self.settings.recent_projects.iter().cloned().collect()
+            }
+            Cmd::Clear => self.selected.clear(),
+            Cmd::Remove => {
+                let selected = self.selected.clone();
+                self.settings(|s| s.remove(&selected))?;
+                self.selected.clear()
+            }
+            Cmd::Theme(id) => {
+                self.settings(|s| {
+                    s.theme_id = id.into();
+                    s.invert_pdf_colors = id == palette::DARK
+                })?;
+                for t in &mut self.tabs {
+                    t.pages.temporary_inversion = false
+                }
+                self.p = Palette::install(id, cx)
+            }
+            Cmd::Wrap => {
+                self.settings(|s| s.word_wrap = !s.word_wrap)?;
+                for t in &self.tabs {
+                    t.editor
+                        .update(cx, |e, cx| e.set_soft_wrap(self.settings.word_wrap, w, cx))
+                }
+            }
+            Cmd::Sidebar => self.sidebar = !self.sidebar,
+            Cmd::Side(i) => {
+                self.sidebar = self.side != i || !self.sidebar;
+                self.side = i
+            }
+            Cmd::Fullscreen => w.toggle_fullscreen(),
+            Cmd::Live => {
+                self.settings(|s| s.live_preview = !s.live_preview)?;
+                self.pending.cancel_auto();
+                for t in &mut self.tabs {
+                    t.timer = None
+                }
+                if self.settings.live_preview {
+                    self.live(self.active, w, cx)
+                }
+            }
+            Cmd::New => {
+                let mut prompt = FileDialog::new()
+                    .set_title("新建文档")
+                    .set_file_name("main")
+                    .add_filter("LaTeX 文档", &["tex"])
+                    .add_filter("Markdown 文档", &["md"]);
+                if let Some(dir) = self.current().and_then(|t| t.doc.path.parent()) {
+                    prompt = prompt.set_directory(dir)
+                }
+                if let Some(mut path) = prompt.save_file() {
+                    if path.extension().is_none() {
+                        path.set_extension("tex");
+                    }
+                    let exists = path.try_exists()?;
+                    if !exists {
+                        storage::create(&path)?
+                    }
+                    self.open(&path, false, w, cx)?;
+                    if exists {
+                        self.message = "文件已存在，已保留原内容。".into()
+                    }
+                }
+            }
+            Cmd::Open | Cmd::Separate => {
+                let separate = cmd == Cmd::Separate;
+                let mut dialog = FileDialog::new()
+                    .set_title(if separate {
+                        "作为独立项目打开"
+                    } else {
+                        "打开文档"
+                    })
+                    .add_filter("支持的文档", &["tex", "md", "markdown"]);
+                if !separate {
+                    dialog = dialog
+                        .add_filter("LaTeX 文档", &["tex"])
+                        .add_filter("Markdown 文档", &["md", "markdown"])
+                }
+                if let Some(path) = dialog.pick_file() {
+                    self.open(&path, separate, w, cx)?
+                }
+            }
+            Cmd::Visit(path) => self.open(&path, true, w, cx)?,
+            Cmd::Tab(i) => self.activate(i, w, cx),
+            Cmd::Close(i) => self.close_tab(i, w, cx)?,
+            Cmd::Exit => {
+                if self.finish(cx) {
+                    w.remove_window()
+                }
+            }
+            Cmd::Build
+                if self
+                    .current()
+                    .is_some_and(|t| storage::markdown(&t.doc.path)) =>
+            {
+                self.message = "Markdown 文档在编辑区实时排版。".into()
+            }
+            Cmd::Save | Cmd::Build => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.timer = None;
+                }
+                self.queue_build(self.active, w, cx)?;
+            }
+            Cmd::Stop => {
+                self.stop_build();
+                self.message = "编译已取消".into()
+            }
+            Cmd::Export(i) => {
+                if let Some(t) = self.tabs.get(i)
+                    && let Some(pdf) = &t.pdf
+                {
+                    let name = t.doc.path.with_extension("pdf");
+                    if let Some(dest) = FileDialog::new()
+                        .add_filter("PDF", &["pdf"])
+                        .set_file_name(name.file_name().unwrap().to_string_lossy())
+                        .save_file()
+                    {
+                        std::fs::copy(&pdf.file, dest)?;
+                    }
+                }
+            }
+            Cmd::Invert => {
+                if let Some(tab) = self.tabs.get_mut(self.active) {
+                    tab.pages.temporary_inversion = !tab.pages.temporary_inversion
+                }
+            }
+            Cmd::Preview => {
+                if let Some(t) = self.tabs.get_mut(self.active) {
+                    t.show_pdf = true
+                }
+            }
+            Cmd::Jump(line) => {
+                if let Some(t) = self.current() {
+                    t.editor.update(cx, |e, cx| {
+                        e.focus(w, cx);
+                        e.set_cursor_position(Position::new(line, 0), w, cx)
+                    })
+                }
+            }
+            Cmd::Find | Cmd::Replace | Cmd::Indent | Cmd::Outdent | Cmd::Mode => {
+                if let Some(t) = self.current() {
+                    if cmd == Cmd::Mode && storage::markdown(&t.doc.path) {
+                        anyhow::bail!("Markdown 即时编辑尚未移植")
+                    }
+                    t.editor.read(cx).focus_handle(cx).focus(w, cx);
+                    let action: Box<dyn Action> = match cmd {
+                        Cmd::Find => Box::new(input::Search),
+                        Cmd::Replace => Box::new(input::Replace),
+                        Cmd::Indent => Box::new(input::Indent),
+                        Cmd::Outdent => Box::new(input::Outdent),
+                        _ => Box::new(input::ToggleComments),
+                    };
+                    w.dispatch_action(action, cx)
+                }
+            }
+            Cmd::About => self.message = format!("TeXeed · GPUI {}", env!("CARGO_PKG_VERSION")),
+            Cmd::Help => self.message =
+                "Ctrl+O 打开文档    Ctrl+N 新建文档    Ctrl+S 保存    Ctrl+Enter 编译    F11 全屏"
+                    .into(),
+            _ => anyhow::bail!("该功能尚未移植到 GPUI。"),
+        }
+        Ok(())
+    }
+    fn button(
+        &self,
+        label: &'static str,
+        cmd: Cmd,
+        enabled: bool,
+        cx: &mut Context<Self>,
+    ) -> Stateful<Div> {
+        let p = self.p;
+        let primary = cmd == Cmd::Open;
+        div()
+            .id(label)
+            .flex()
+            .flex_shrink_0()
+            .items_center()
+            .justify_center()
+            .h(px(28.))
+            .px(px(10.))
+            .rounded(px(4.))
+            .border_1()
+            .border_color(if primary { p.accent } else { p.line })
+            .bg(if primary { p.accent } else { p.panel })
+            .text_color(if !enabled {
+                p.disabled
+            } else if primary {
+                p.bg
+            } else {
+                p.ink
+            })
+            .child(label)
+            .when(enabled, |d| {
+                d.tab_index(0)
+                    .cursor_pointer()
+                    .hover(move |d| {
+                        if primary {
+                            d.opacity(0.9)
+                        } else {
+                            d.bg(p.hover)
+                        }
+                    })
+                    .focus(move |d| d.border_color(p.accent))
+                    .active(|d| d.opacity(0.7))
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)))
+            })
+    }
+}
+
+impl Render for Workspace {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let size = w.viewport_size();
+        let width: f32 = size.width.into();
+        let narrow = width < NARROW;
+        let bar = !w.is_fullscreen() || self.nav.revealed;
+        let height = f32::from(size.height) - if bar { BAR } else { 0. };
+        let p = self.p;
+        let contents = if self.tabs.is_empty() {
+            self.welcome(width, height, cx)
+        } else {
+            self.workspace(width, cx)
+        };
+        div()
+            .relative()
+            .size_full()
+            .flex()
+            .flex_col()
+            .overflow_hidden()
+            .bg(p.bg)
+            .text_color(p.ink)
+            .font_family("Microsoft YaHei UI")
+            .text_size(px(14.))
+            .track_focus(&self.focus)
+            .tab_group()
+            .capture_key_down(cx.listener(Self::key))
+            .on_modifiers_changed(cx.listener(Self::modifiers))
+            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.nav.alt = false))
+            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if w.is_fullscreen()
+                    && !this.nav.revealed
+                    && e.pressed_button.is_none()
+                    && e.position.y >= px(0.)
+                    && e.position.y <= px(3.)
+                {
+                    this.nav.revealed = true;
+                    if narrow {
+                        this.nav.show(Panel::Top)
+                    }
+                    cx.notify()
+                }
+            }))
+            .on_drop(cx.listener(|this, paths: &ExternalPaths, w, cx| {
+                if let Some(path) = paths.paths().iter().find(|p| storage::supported(p)) {
+                    this.run(Cmd::Visit(path.clone()), w, cx)
+                }
+            }))
+            .when(bar, |d| d.child(self.title(narrow, cx)))
+            .child(contents.on_any_mouse_down(cx.listener(|this, _, _, cx| {
+                if this.nav.revealed || this.nav.panel.is_some() {
+                    this.nav.close();
+                    cx.notify()
+                }
+            })))
+            .when(!self.message.is_empty(), |d| {
+                d.child(
+                    div()
+                        .id("notice")
+                        .flex()
+                        .items_center()
+                        .px_3()
+                        .py_2()
+                        .bg(p.raised)
+                        .child(div().flex_1().child(self.message.clone()))
+                        .child("×")
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.message.clear();
+                            cx.notify()
+                        })),
+                )
+            })
+            .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))
+    }
+}
