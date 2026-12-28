@@ -122,6 +122,7 @@ impl Workspace {
             return Ok(());
         }
         let session = ai::Session::open(dir)?;
+        self.cancel_pointer();
         self.ai = session;
         self.tabs.clear();
         self.project = project::Project::new(dir, w, cx);
@@ -227,18 +228,25 @@ impl Workspace {
             .bg(p.panel)
             .border_r_1()
             .border_color(p.line);
-        for (i, name) in [ListTree, Files, Search, Bookmark, Tag, ListChecks]
-            .into_iter()
-            .enumerate()
-        {
+        let bounds = self.project.rail.bounds.clone();
+        rail = rail.relative().child(
+            canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                .absolute()
+                .size_full(),
+        );
+        for i in self.project.rail.preview(self.gesture) {
+            let name = [ListTree, Files, Search, Bookmark, Tag, ListChecks][i];
+            let moving = matches!(self.gesture,Some(panes::Gesture::Rail(drag)) if drag.key==i && drag.moved());
             rail = rail.child(
                 div()
                     .id(("side", i))
-                    .size(px(33.))
+                    .size(px(rail::SIZE))
+                    .flex_shrink_0()
                     .flex()
                     .items_center()
                     .justify_center()
                     .cursor_pointer()
+                    .when(moving, |d| d.bg(p.hover).cursor_grabbing())
                     .rounded_sm()
                     .text_color(p.muted)
                     .hover(move |d| d.bg(p.hover))
@@ -254,7 +262,18 @@ impl Workspace {
                             })
                             .size(px(18.)),
                     )
-                    .on_click(cx.listener(move |this, _, w, cx| this.run(Cmd::Side(i), w, cx))),
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                            this.gesture =
+                                Some(panes::Gesture::Rail(rail::Drag::begin(i, e.position)));
+                        }),
+                    )
+                    .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
+                        if e.is_keyboard() {
+                            this.run(Cmd::Side(i), w, cx)
+                        }
+                    })),
             );
         }
         rail.child(div().id("rail-blank").flex_1().on_click(cx.listener(

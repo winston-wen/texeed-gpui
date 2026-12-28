@@ -6,6 +6,7 @@ type Pos = Point<Pixels>;
 type Rect = Bounds<Pixels>;
 #[derive(Clone, Copy)]
 pub enum Gesture {
+    Rail(rail::Drag),
     Tab {
         key: Key,
         start: Pos,
@@ -175,6 +176,10 @@ impl Workspace {
     pub fn move_pointer(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
         let pos = e.position;
         match self.gesture {
+            Some(Gesture::Rail(mut drag)) if e.pressed_button == Some(MouseButton::Left) => {
+                self.project.rail.update(&mut drag, pos);
+                self.gesture = Some(Gesture::Rail(drag));
+            }
             Some(Gesture::Middle(k)) if self.over_tab(k, pos) => return,
             Some(Gesture::Resize(id)) if e.pressed_button == Some(MouseButton::Left) => {
                 self.resize(id, pos)
@@ -207,6 +212,20 @@ impl Workspace {
         }
         self.gesture = None;
         match gesture {
+            Gesture::Rail(drag) => {
+                match self
+                    .project
+                    .rail
+                    .release(&self.project.root, drag, e.position)
+                {
+                    Ok(true) => self.run(Cmd::Side(drag.key), w, cx),
+                    Ok(false) => (),
+                    Err(e) => self.message = format!("侧栏顺序未保存。{e:#}"),
+                }
+                if drag.moved() {
+                    cx.stop_propagation()
+                }
+            }
             Gesture::Resize(id) => self.resize(id, e.position),
             Gesture::Middle(k) => {
                 if self.over_tab(k, e.position) {

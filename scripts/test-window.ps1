@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -96,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -129,6 +129,17 @@ $state=if($Restore){$Restore}else{Join-Path $fixture ("state-"+[Guid]::NewGuid()
 if(!$Restore){
     New-Item $state -ItemType Directory | Out-Null
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
+}
+if($Scene -eq 'rail'){
+    $project=Join-Path $state 'rail-project'
+    if(!$Restore){
+        New-Item $project -ItemType Directory|Out-Null
+        Copy-Item "$root/windows/assets/new.tex" "$project/main.tex"
+        (Get-Content "$project/main.tex" -Raw).Replace('A New Beginning','Second Document')|Set-Content "$project/other.tex"
+        Set-Content "$project/note.md" '# 同一个项目' -Encoding utf8NoBOM
+    }
+    $entry=if(!$Restore){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
+    $startArgs.ArgumentList='"'+(Join-Path $project $entry)+'"'
 }
 $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
 $env:TEXEED_GPUI_TEST_BACKGROUND='1'
@@ -170,6 +181,32 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'rail'){
+        $orderFile=Join-Path $project '.texeed/sidebar-order.json'
+        if(!$Restore){
+            Send-Drag 25 97 25 207 'escape' -Cancel
+            Send-Pointer 0x200 0 160 320
+            Save-Frame 'cancelled'
+            if(Test-Path $orderFile){throw "Esc committed a new order"}
+            Send-Pointer 0x201 1 25 97
+            Send-Pointer 0x200 1 25 210
+            Send-Pointer 0x200 1 165 210
+            Save-Frame 'outside'
+            Send-Pointer 0x202 0 165 210
+            Start-Sleep -Milliseconds 260
+            Save-Frame 'returned'
+            if(Test-Path $orderFile){throw "Drop outside sidebar committed a new order"}
+            Send-Drag 25 97 25 61 'moved'
+            Send-Pointer 0x200 0 160 320
+            Save-Frame 'reordered'
+            if(((Get-Content $orderFile -Raw|ConvertFrom-Json) -join '/') -ne 'files/outline/search/bookmarks/labels/todos'){throw "Wrong sidebar order"}
+        }else{Save-Frame "entry-$Probe"}
+        Send-WindowClick 25 61
+        Save-Frame "files-$Probe"
+        Send-WindowClick 25 97
+        Send-Pointer 0x200 0 480 410
+        Save-Frame "outline-$Probe"
+    }
     if($Scene -eq 'profiles'){
         Send-WindowClick 422 20
         Send-WindowClick 419 84
@@ -770,4 +807,16 @@ if($Scene -eq 'recovery' -and !$Restore){
     Compare-Region aborted recovered 0.265 0.285 0.18 0.105 $false
     & $PSCommandPath -Scene recovery -WaitMs 900 -Restore $state -LightTheme:$LightTheme
     Compare-Region recovered restored 0.266 0.11 0.42 0.28
+}
+if($Scene -eq 'rail' -and !$Restore){
+    Compare-Region initial cancelled 0.008 0.06 0.03 0.28
+    Compare-Region initial outside 0.008 0.06 0.03 0.28 $false
+    Compare-Region initial returned 0.008 0.06 0.03 0.28
+    Compare-Region initial reordered 0.008 0.06 0.03 0.09 $false
+    foreach($entryName in 'other','note'){
+        & $PSCommandPath -Scene rail -WaitMs 4500 -Restore $state -LightTheme:$LightTheme -Probe $entryName
+        Compare-Region reordered "entry-$entryName" 0.008 0.06 0.03 0.28
+        Compare-Region reordered "outline-$entryName" 0.008 0.06 0.03 0.28
+        Compare-Region "files-$entryName" "outline-$entryName" 0.047 0.06 0.17 0.19 $false
+    }
 }

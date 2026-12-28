@@ -54,6 +54,7 @@ fn catalog(root: &Path) -> Vec<File> {
 #[derive(Default)]
 pub struct Project {
     pub root: PathBuf,
+    pub rail: rail::Rail,
     pub primary: Option<usize>,
     pub active_entry: Option<usize>,
     pub priority: Vec<PathBuf>,
@@ -80,6 +81,7 @@ impl Project {
         });
         let mut project = Self {
             root: root.to_owned(),
+            rail: rail::Rail::open(root),
             filter: Some(filter),
             ..Default::default()
         };

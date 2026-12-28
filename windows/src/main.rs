@@ -6,6 +6,7 @@ mod history;
 mod latex;
 mod panes;
 mod project;
+mod rail;
 mod rename;
 use dock::{Key, Scope};
 mod editor;
