@@ -6,6 +6,13 @@ if k=="f3" && self.project.root.join("media.md").is_file(){
     cx.stop_propagation();
     return
 }
+if k=="f8" && std::path::Path::new("notes-test").is_file(){
+    w.defer(cx,move|w,cx|{
+        w.dispatch_keystroke(Keystroke::parse("ctrl-enter").unwrap(),cx);
+    });
+    cx.stop_propagation();
+    return
+}
 if k=="f8" && std::path::Path::new("marks-test").is_file(){
     w.defer(cx,move|w,cx|{
         w.dispatch_keystroke(Keystroke::parse("ctrl-g").unwrap(),cx);

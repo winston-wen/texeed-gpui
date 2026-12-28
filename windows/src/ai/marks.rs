@@ -11,7 +11,7 @@ use gpui_component::{
 use std::{cell::Cell, ops::Range, rc::Rc};
 mod panel;
 mod selection;
-use selection::{Capture, revision};
+pub(super) use selection::{Capture, revision};
 pub(super) use selection::{Region, Rich};
 struct ContextSelection {
     region: Region,
@@ -47,7 +47,7 @@ fn utf8(s: &str, offset: usize) -> Option<usize> {
     }
     (remaining == 0).then_some(s.len())
 }
-fn resolve(source: &str, b: &Value) -> Option<usize> {
+pub(super) fn resolve(source: &str, b: &Value) -> Option<usize> {
     let a = &b["Anchor"];
     let needle = a["gpuiSource"]
         .as_str()
@@ -148,7 +148,7 @@ impl Workspace {
             return vec![];
         };
         let shelf = &chat.marks;
-        shelf
+        let mut points: Vec<_> = shelf
             .entries
             .iter()
             .filter(|e| e.n == region.n && e.s == region.s)
@@ -160,7 +160,31 @@ impl Workspace {
                     .map(|(_, _, t)| t);
                 Some((at, token, self.p.heading))
             })
-            .collect()
+            .collect();
+        if let Some((r, at, t)) = shelf.jump
+            && r == region
+            && range.contains(&at)
+            && !points.iter().any(|(p, _, _)| *p == at)
+        {
+            points.push((at, Some(t), self.p.accent))
+        }
+        points
+    }
+    pub(super) fn reveal_excerpt(
+        &mut self,
+        region: Region,
+        start: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.ai.chats.get_mut(&region.i) else {
+            return;
+        };
+        c.marks.sequence = c.marks.sequence.wrapping_add(1);
+        c.marks.jump = Some((region, start, c.marks.sequence));
+        self.ai.jump = None;
+        self.reveal_chat_position(region.i, region.n, region.s.map(|s| (s, start)), w, cx);
+        cx.notify()
     }
     fn center_mark(
         &mut self,
@@ -200,11 +224,7 @@ impl Workspace {
             n: entry.n,
             s: entry.s,
         };
-        c.marks.sequence = c.marks.sequence.wrapping_add(1);
-        c.marks.jump = Some((region, start, c.marks.sequence));
-        self.ai.jump = None;
-        self.reveal_chat_position(i, entry.n, entry.s.map(|s| (s, start)), w, cx);
-        cx.notify()
+        self.reveal_excerpt(region, start, w, cx)
     }
     fn change_marks(
         &mut self,
@@ -319,7 +339,34 @@ impl Workspace {
             .as_ref()
             .map(|s| text(&s.mark["Anchor"]["Quote"]).to_owned());
         let owner = cx.weak_entity();
-        let menu = PopupMenu::build(w, cx, move |menu, _, _| {
+        let follow = selection
+            .clone()
+            .filter(|_| !question && c.pending.is_none());
+        let host = owner.clone();
+        let annotate = (!question).then(|| {
+            annotation::Actions::new(
+                self,
+                region.i,
+                selection.clone(),
+                !c.pending.as_ref().is_some_and(|(n, _)| *n == region.n),
+                pos,
+                cx,
+            )
+        });
+        let menu = PopupMenu::build(w, cx, move |menu, w, cx| {
+            let menu = if let Some(actions) = annotate {
+                actions.add(menu, w, cx).item(
+                    PopupMenuItem::new("开辟新会话")
+                        .disabled(follow.is_none())
+                        .on_click(move |_, w, cx| {
+                            if let Some(sel) = follow.clone() {
+                                let _ = host.update(cx, |ws, cx| ws.fork_chat(sel, w, cx));
+                            }
+                        }),
+                )
+            } else {
+                menu
+            };
             let menu = menu
                 .item(
                     PopupMenuItem::new(if question {

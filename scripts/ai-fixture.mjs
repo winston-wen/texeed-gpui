@@ -42,6 +42,10 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(request.input[0].content==='祖先问题'||request.input[0].content==='怎样比较两个物体？'){
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'收到追问。'}]}]}})+'\n\n');return;
+        }
         if(request.input[0].content==='pan'){
             const text=Array.from({length:70},(_,i)=>'第 '+(i+1)+' 段　阅读视口内的拖动测试。').join('\n\n');
             res.writeHead(200,{'Content-Type':'text/event-stream'});
@@ -155,6 +159,85 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(['notes','edited-note','posted-note'].includes(action)){
+        const sent=action==='posted-note',initial=action==='notes';
+        assert.equal(header.Draft,sent?'':'未发送');
+        assert.equal(Turns.length,sent?2:1);
+        const entries=sent?Turns[1].SentAnnotations:header.Entries;
+        assert.equal(entries.length,1);
+        const [e]=entries;
+        assert.equal(e.Question,initial?'请解释这里':'仅批注');
+        const quote=initial?'第二次出现':'导语。先检查前提。';
+        assert.equal(e.AnswerAnchor.Quote,quote);
+        assert.equal(e.AnswerAnchor.TextOffset,Turns[0].Answer.indexOf(quote));
+        assert.equal(e.AnswerAnchor.CapturedRevisionId,'original');
+        assert.equal(e.__texeed_session_excerpt_v1.SourceConversationId,'c1');
+        if(sent){
+            assert.deepEqual(header.Entries,[]);
+            const request=JSON.parse(readFileSync(log,'utf8').trim());
+            assert.equal(request.input.length,3);
+            assert.equal(request.input[1].content,Turns[0].Answer);
+            const prompt=request.input[2].content;
+            assert.match(prompt,/^未发送.*导语。先检查前提。.*仅批注/s);
+            assert.doesNotMatch(prompt,/第二次出现|请解释这里/);
+            assert.equal(Turns[1].Segments.at(-1).Text,'收到追问。');
+        }else assert.ok(!readdirSync(state).includes('sent.jsonl'));
+        console.log('Verified '+action+', ownership, quote and draft.');
+        db.close();
+        process.exit(0);
+    }
+    if(action==='targets'){
+        const headers=book.Conversations.map(c=>c.Header);
+        assert.deepEqual(headers.map(c=>c.Draft),['未发送','草稿1','草稿2','草稿3']);
+        assert.deepEqual(headers.map(c=>c.Entries?.length??0),[0,1,0,0]);
+        assert.equal(book.ActiveConversationId,'c2');
+        const e=header.Entries[0];
+        assert.equal(e.__texeed_session_excerpt_v1.SourceConversationId,'c1');
+        assert.equal(e.Question,'保留给乙');
+        assert.equal(e.AnswerAnchor.Quote,'导语。先检查前提。');
+        assert.ok(!readdirSync(state).includes('sent.jsonl'));
+        console.log('Verified four similar titles, frozen target and independent drafts.');
+        db.close();
+        process.exit(0);
+    }
+    if(action==='branch'){
+        const [parent,child]=book.Conversations.map(c=>c.Header);
+        assert.equal(book.ActiveConversationId,parent.Id);
+        assert.equal(parent.Draft,'未发送');
+        assert.equal(child.Title,'第二次出现');
+        assert.equal(child.ParentConversationId,parent.Id);
+        assert.equal(child.SelectedModelId,'fixture');
+        assert.equal(child.SelectedReasoningEffort,'high');
+        assert.equal(child.BranchAnchor.CapturedRevisionId,'original');
+        assert.equal(child.BranchAnchor.Quote,'第二次出现');
+        assert.equal(child.BranchAnchor.Offset,Turns[0].Answer.indexOf('第二次出现'));
+        assert.deepEqual(child.Entries,[]);
+        assert.equal(child.Draft,'');
+        const branch=JSON.parse(db.prepare('SELECT body FROM transcripts WHERE id=?').get(child.Id).body);
+        assert.deepEqual(branch.InheritedTurns.map(t=>t.Id),['t0','t1']);
+        assert.equal(branch.InheritedTurns[1].UserRevisionDraft,undefined);
+        assert.equal(Turns[0].UserRevisionDraft.Text,'未完成的整理');
+        assert.equal(branch.Turns.length,1);
+        const [turn]=branch.Turns;
+        assert.equal(turn.Question,'请解释');
+        assert.equal(turn.Segments.at(-1).Text,'收到追问。');
+        assert.equal(turn.SentAnnotations.length,1);
+        const [entry]=turn.SentAnnotations;
+        assert.equal(entry.__texeed_branch_origin_lock_v1,true);
+        assert.equal(entry.__texeed_session_excerpt_v1.SourceConversationId,parent.Id);
+        assert.deepEqual(entry.AnswerAnchor,child.BranchAnchor);
+        const request=JSON.parse(readFileSync(log,'utf8').trim());
+        assert.equal(request.model,'fixture');
+        assert.equal(request.reasoning.effort,'high');
+        assert.equal(request.input.length,5);
+        assert.deepEqual(request.input.map(x=>x.role),['user','assistant','user','assistant','user']);
+        assert.deepEqual(request.input.slice(0,4).map(x=>x.content),['祖先问题','祖先回答',Turns[0].Question,Turns[0].Answer]);
+        assert.match(request.input[4].content,/请解释.*第二次出现/s);
+        assert.doesNotMatch(JSON.stringify(request.input),/未完成的整理|后续不继承|未发送/);
+        console.log('Verified frozen branch prefix, model, source, sent reference and parent draft.');
+        db.close();
+        process.exit(0);
+    }
     if(action==='marks'||action==='deleted'){
         const first=Turns[0].Segments[0];
         assert.equal(header.Draft,'未发送');

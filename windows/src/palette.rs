@@ -82,6 +82,8 @@ impl Palette {
             t.title_bar = p.panel;
             t.title_bar_border = p.line;
             t.foreground = p.ink;
+            t.popover = p.raised;
+            t.popover_foreground = p.ink;
             t.border = p.line;
             t.muted_foreground = p.muted;
             t.primary = p.accent;

@@ -17,7 +17,7 @@ impl Region {
     pub(in crate::ai) fn answer(i: usize, n: usize, s: usize) -> Self {
         Self { i, n, s: Some(s) }
     }
-    pub(super) fn source(self, ws: &Workspace) -> Option<&str> {
+    pub(in crate::ai) fn source(self, ws: &Workspace) -> Option<&str> {
         let chat = ws.ai.chats.get(&self.i)?;
         Some(match self.s {
             None => text(&ws.ai.book.as_ref()?.turns(self.i).get(self.n)?["Question"]),
@@ -65,7 +65,7 @@ impl Region {
         })
     }
 }
-pub(super) fn revision(s: &str) -> String {
+pub(in crate::ai) fn revision(s: &str) -> String {
     {
         use std::fmt::Write;
         let mut result = String::with_capacity(64);
@@ -76,7 +76,7 @@ pub(super) fn revision(s: &str) -> String {
     }
 }
 #[derive(Clone)]
-pub(super) struct Capture {
+pub(in crate::ai) struct Capture {
     pub region: Region,
     pub conversation: String,
     pub mark: Value,
@@ -181,7 +181,46 @@ impl Rich {
     }
 }
 impl RenderOnce for Rich {
-    fn render(self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+    fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
+        if self.region.s.is_some()
+            && let Ok(Some(links)) = self.owner.read_with(cx, |ws, _| {
+                ws.ai
+                    .chats
+                    .get(&self.region.i)
+                    .and_then(|c| c.links.clone())
+            })
+        {
+            let plugin = branch_links::Plugin {
+                owner: self.owner.clone(),
+                links: links.clone(),
+            };
+            let mut added = false;
+            for (ix, end) in links.insertions(self.region, &self.range) {
+                let pos = self.map.display(end) + self.map.trim;
+                if !self.source.is_char_boundary(pos) {
+                    continue;
+                }
+                let bytes = self.source.as_bytes();
+                let token = plugin.token(
+                    ix,
+                    pos.checked_sub(1).and_then(|p| bytes.get(p).copied()),
+                    bytes.get(pos).copied(),
+                );
+                self.source.insert_str(pos, &token);
+                let index = self.map.spans.partition_point(|(r, _)| r.end <= pos);
+                for (r, _) in &mut self.map.spans[index..] {
+                    r.start += token.len();
+                    r.end += token.len()
+                }
+                self.map
+                    .spans
+                    .insert(index, (pos..pos + token.len(), end..end));
+                added = true
+            }
+            if added {
+                self.extensions = Some(self.extensions.take().unwrap_or_default().plugin(plugin));
+            }
+        }
         let source = self.source.trim();
         let state = w.use_keyed_state((self.kind, self.range.start), cx, |_, cx| {
             TextViewState::markdown(source, cx).hit_testable(true)
@@ -205,7 +244,13 @@ impl RenderOnce for Rich {
         let owner = self.owner.clone();
         let track = map.clone();
         let target = state.clone();
+        let marking = region.s.is_some()
+            && self
+                .owner
+                .read_with(cx, |ws, _| ws.marking(region.i))
+                .unwrap_or(false);
         let mut el = div()
+            .when(marking, |d| d.cursor_crosshair())
             .relative()
             .when(self.kind != "part-math", |d| d.w_full())
             .child(view)
@@ -217,7 +262,8 @@ impl RenderOnce for Rich {
             })
             // The workspace consumes both releases after a two-button pan.
             .capture_any_mouse_up(move |e: &MouseUpEvent, w, cx| {
-                if e.button != MouseButton::Right {
+                let pen = marking && e.button == MouseButton::Left && !e.modifiers.modified();
+                if !pen && e.button != MouseButton::Right {
                     return;
                 }
                 let state = target.read(cx);
@@ -247,6 +293,12 @@ impl RenderOnce for Rich {
                     });
                     let quoted = ws.math_selection(quote.trim()).unwrap_or(quote);
                     let selection = selected.and_then(|r| region.capture(ws, r, quoted));
+                    if pen {
+                        if let Some(sel) = selection {
+                            ws.mark_answer(sel, e.position, w, cx)
+                        }
+                        return;
+                    }
                     ws.mark_context(
                         ContextSelection {
                             region,
@@ -259,11 +311,13 @@ impl RenderOnce for Rich {
                         cx,
                     )
                 });
-                w.prevent_default();
-                cx.stop_propagation()
+                if !pen {
+                    w.prevent_default();
+                    cx.stop_propagation()
+                }
             });
         if !positions.is_empty() {
-            let owner = self.owner;
+            let owner = self.owner.clone();
             el = el.child(
                 canvas(
                     |_, _, _| (),
@@ -300,7 +354,11 @@ impl RenderOnce for Rich {
                 .inset_0(),
             )
         }
-        el.into_any_element()
+        let notes = self
+            .owner
+            .read_with(cx, |ws, _| ws.notes_for(region, &self.range))
+            .unwrap_or_default();
+        annotation::beside(el, notes, region, self.owner, cx)
     }
 }
 #[cfg(test)]

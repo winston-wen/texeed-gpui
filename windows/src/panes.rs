@@ -296,6 +296,9 @@ impl Workspace {
         if key == Key::Settings {
             return "AI 设置".into();
         }
+        if key == Key::Relations {
+            return "会话关系".to_owned();
+        }
         if key == Key::History {
             return "AI 会话历史".to_string();
         }
@@ -367,7 +370,7 @@ impl Workspace {
         if let Some(key) = self.layout.focused {
             self.restore_follow(key, w, cx)
         }
-        if self.layout.focused == Some(Key::Settings) {
+        if matches!(self.layout.focused, Some(Key::Settings | Key::Relations)) {
             w.focus(&self.focus, cx)
         } else if self.layout.focused == Some(Key::History) {
             self.focus_library(w, cx)
@@ -403,6 +406,9 @@ impl Workspace {
                 self.close_profiles();
                 continue;
             }
+            if k == Key::Relations {
+                continue;
+            }
             if k == Key::History {
                 self.close_library();
                 continue;
@@ -436,13 +442,14 @@ impl Workspace {
             .bg(p.panel)
             .children(g.keys.iter().map(|&key| {
                 let i = key.index();
-                let id = i * 5
+                let id = i * 6
                     + match key {
                         Key::Source(_) => 0,
                         Key::Preview(_) => 1,
                         Key::Chat(_) => 2,
                         Key::History => 3,
                         Key::Settings => 4,
+                        Key::Relations => 5,
                     };
                 let preview =
                     if matches!(key, Key::Source(_)) && storage::tex(&self.tabs[i].doc.path) {
@@ -556,7 +563,7 @@ impl Workspace {
             }))
     }
 
-    pub fn node_view(&self, n: &Node, cx: &mut Context<Self>) -> AnyElement {
+    pub fn node_view(&self, n: &Node, width: f32, cx: &mut Context<Self>) -> AnyElement {
         let bounds = n.region.bounds.clone();
         let id = n.region.id;
         let p = self.p;
@@ -581,17 +588,36 @@ impl Workspace {
                     Key::Preview(i) => self.preview(i, cx),
                     Key::Chat(i) => self.chat_view(i, cx),
                     Key::History => self.library_view(cx),
+                    Key::Relations => self.relations_view(cx),
                     Key::Settings => self.settings_view(cx),
                 };
                 view.flex_col()
-                    .child(self.strip(g, cx))
+                    .child(
+                        div()
+                            .flex()
+                            .w_full()
+                            .bg(p.panel)
+                            .flex_none()
+                            .child(div().min_w_0().flex_1().child(self.strip(g, cx)))
+                            .when_some(
+                                if let Key::Chat(i) = key {
+                                    Some(i)
+                                } else {
+                                    None
+                                },
+                                |d, i| d.child(self.chat_navigation(i, px(width), cx)),
+                            ),
+                    )
                     .child(
                         body.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                             if this.layout.focused != Some(key) {
                                 this.layout.focused = Some(key);
                                 if let Key::Chat(i) = key {
                                     this.ai.select(i)
-                                } else if !matches!(key, Key::History | Key::Settings) {
+                                } else if !matches!(
+                                    key,
+                                    Key::History | Key::Relations | Key::Settings
+                                ) {
                                     this.active = key.index();
                                 }
                                 if key.preview() {
@@ -631,9 +657,21 @@ impl Workspace {
                     split.w(px(4.)).h_full().cursor_col_resize()
                 };
                 view.when(*rows, |d| d.flex_col())
-                    .child(part(*share).child(self.node_view(&children[0], cx)))
+                    .child(part(*share).child(self.node_view(
+                        &children[0],
+                        if *rows { width } else { (width - 4.) * share },
+                        cx,
+                    )))
                     .child(split)
-                    .child(part(1. - share).child(self.node_view(&children[1], cx)))
+                    .child(part(1. - share).child(self.node_view(
+                        &children[1],
+                        if *rows {
+                            width
+                        } else {
+                            (width - 4.) * (1. - share)
+                        },
+                        cx,
+                    )))
                     .into_any_element()
             }
         }

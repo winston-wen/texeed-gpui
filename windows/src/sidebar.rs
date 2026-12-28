@@ -545,10 +545,18 @@ impl Workspace {
                 this.index_jump(i, w, cx)
             }))
     }
+    pub fn sidebar_width(&self, width: f32) -> f32 {
+        if self.sidebar && width >= 545. {
+            self.project
+                .sidebar_width
+                .clamp(242., (width - 300.).clamp(242., 1000.))
+        } else {
+            42.
+        }
+    }
     pub fn sidebar_panel(&self, window_width: f32, cx: &mut Context<Self>) -> Div {
-        let max = (window_width - 300.).clamp(242., 1000.);
         let initial = self.project.sidebar_width;
-        let from = initial.clamp(242., max);
+        let from = self.sidebar_width(window_width);
         let p = self.p;
         let dragging = matches!(self.gesture, Some(panes::Gesture::Sidebar(_)));
         div()
@@ -579,7 +587,7 @@ impl Workspace {
                                 initial,
                                 from,
                                 start: e.position.x,
-                                max,
+                                max: (window_width - 300.).clamp(242., 1000.),
                             }));
                             cx.stop_propagation();
                             cx.notify()

@@ -376,6 +376,11 @@ impl Workspace {
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
         self.nav.alt = false;
+        if self.annotation_key(&event.keystroke, w, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if event.keystroke.key == "escape" && self.ai.dismiss_math() {
             cx.stop_propagation();
             cx.notify();
@@ -410,6 +415,16 @@ impl Workspace {
         }
         if k == "escape" && (self.gesture.is_some() || self.tab_menu.is_some()) {
             self.cancel_pointer();
+        } else if !m.modified()
+            && self.layout.focused == Some(Key::Relations)
+            && self.tab_menu.is_none()
+            && self.nav.group.is_none()
+            && self.nav.panel.is_none()
+            && self.graph_key(k, w, cx)
+        {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
         } else if k == "escape" && self.clear_filter(w, cx) {
         } else if self.tab_menu.is_some() {
             if !event.is_held || matches!(k, "up" | "down") {

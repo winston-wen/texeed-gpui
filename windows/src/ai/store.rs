@@ -325,6 +325,22 @@ impl Book {
             .unwrap()
             .extend(summary.as_object().unwrap().clone());
     }
+    pub fn inherited(&self, i: usize) -> &[Value] {
+        array(&self.loaded[&i]["InheritedTurns"])
+    }
+    // Persist both the branch origin and the ancestor snapshot before exposing its tab.
+    pub(super) fn add_branch(&mut self, header: Value, inherited: Vec<Value>) -> Result<usize> {
+        self.save()?;
+        let i = self.add(header, json!({"Turns":[],"InheritedTurns":inherited}))?;
+        if let Err(error) = self.save() {
+            self.catalog["Conversations"].as_array_mut().unwrap().pop();
+            self.loaded.remove(&i);
+            self.changed.remove(&i);
+            self.dirty = false;
+            return Err(error);
+        }
+        Ok(i)
+    }
     pub fn create(&mut self) -> Result<usize> {
         self.add(
             json!({"Id":uid(),"Title":"新对话","UpdatedAt":now(),"Entries":[],"Draft":""}),

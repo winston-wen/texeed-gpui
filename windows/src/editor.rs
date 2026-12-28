@@ -651,7 +651,7 @@ impl Workspace {
                     .min_w_0()
                     .overflow_hidden()
                     .when_some(self.layout.root.as_ref(), |d, n| {
-                        d.child(self.node_view(n, cx))
+                        d.child(self.node_view(n, width - self.sidebar_width(width), cx))
                     }),
             )
     }

@@ -1,0 +1,198 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 追问与回源</title>
+<link rel="stylesheet" href="reading.css">
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#382f2f;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}
+body{margin:auto;max-width:1000px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "Microsoft YaHei UI",sans-serif}
+header,footer{background:var(--panel);padding:6px 12px}
+header,nav,.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer}
+button{border:none;background:transparent;padding:2px 8px;border-radius:4px}
+button:hover:enabled,button[aria-current=true]{background:var(--code)}
+button:disabled{opacity:.55;cursor:default}
+nav{margin-left:auto}
+main{flex:1;overflow:auto;padding:16px;font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif}
+p{margin:0 0 12px;white-space:pre-wrap}
+.question{padding:8px;background:var(--code);border-radius:6px}
+small,.return{color:var(--muted);font:13px/22px "Microsoft YaHei UI",sans-serif}
+.return{display:flex;justify-content:space-between;margin-bottom:8px}
+mark{color:inherit;background:transparent;border-left:3px solid var(--accent)}
+.link{padding:0;color:var(--accent);user-select:none}
+footer{border-top:1px solid var(--muted)}
+textarea{display:block;padding:8px;resize:vertical;color:inherit;width:100%;font:15px/22px "Sarasa Mono SC",monospace;background:var(--bg);border:none}
+#send{margin-left:auto;background:var(--accent);color:var(--bg)}
+#popup{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px;box-shadow:0 5px 14px #0003}
+#popup button{display:block;width:100%;text-align:left}
+.node{display:block;position:relative;width:min(260px,60vw);height:54px;text-overflow:ellipsis;overflow:hidden;border:1px solid var(--line);white-space:nowrap;text-align:left;background:var(--panel);margin-bottom:24px}
+.node:focus,.node[aria-current=true]{border-color:var(--accent)}
+svg{position:absolute;inset:0;pointer-events:none}
+#diagram{position:relative}
+#annotation{width:min(370px,92%);background:var(--panel);color:var(--ink);border:1px solid var(--line);border-radius:8px;box-shadow:0 4px 20px #0003}
+#annotation::backdrop{background:#0002}
+#annotation textarea{margin:8px 0}
+#confirm{background:var(--accent);color:var(--bg);margin-left:auto}
+.note{padding:4px 8px;font:14px/22px "Microsoft YaHei UI",sans-serif;background:var(--code);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.note button{text-align:left}
+@media(min-width:760px){.note{float:right;width:208px;margin-left:14px}}
+#reading p{clear:both}
+#reading.pen p{cursor:crosshair}
+[hidden]{display:none!important}
+</style>
+<header><a href="marks.html">‹ 书签</a><button id="active"></button>
+<nav><button id="up">↑ 上游会话</button><button id="down">↓ 下游会话</button><button id="map">会话关系</button></nav></header>
+<main id="reading"></main>
+<footer><form id="compose"><div id="pending"></div><textarea id="draft" rows="3" aria-label="未发送草稿"></textarea><div class="tools"><small>离线原型 · 不发送网络请求</small><button id="send">发送</button></div></form></footer>
+<div id="popup" hidden></div>
+<dialog id="annotation"><form method="dialog"><div id="target"></div><small id="quote"></small><textarea id="comment" rows="3" aria-label="批注说明"></textarea><div class="tools"><button type="button" id="trash" aria-label="删除批注">🗑</button><button id="confirm" title="保存并关闭浮窗&#10;Ctrl+Enter">✓ 完成</button></div></form></dialog>
+<script src="reading.js"></script>
+<script>
+const {active,up,down,map,reading,compose,pending,draft,send,popup,annotation,target,quote,comment,trash}=Object.fromEntries([...document.querySelectorAll('[id]')].map(e=>[e.id,e]))
+const key='texeed:branch:v1',data=JSON.parse(localStorage.getItem(key)||'null')||{id:0,chats:[{title:'匀速运动',draft:'',turns:[{q:'怎样比较两个物体？',a:'导语。先检查前提。\n\n两次出现。第二次出现。再次核对。\n\n选中回答文字，右键开辟新会话。'}]}]}
+const save=()=>localStorage.setItem(key,JSON.stringify(data)),chats=data.chats,chat=()=>chats[data.id]
+function el(tag,text,cls){const e=document.createElement(tag);e.textContent=text;e.className=cls||'';return e}
+function btn(text,fn,cls){const b=el('button',text,cls);b.type='button';b.onclick=fn;return b}
+function openChat(i,at){pen=null;reading.classList.remove('pen');data.id=i;save();render();if(at!==undefined)document.getElementById('ref'+at)?.scrollIntoView({block:'center'});draft.focus()}
+function show(e,items){
+ popup.replaceChildren(...items);popup.hidden=false
+ popup.style.left=Math.max(0,Math.min(e.clientX,innerWidth-popup.offsetWidth))+'px'
+ popup.style.top=Math.max(0,Math.min(e.clientY,innerHeight-popup.offsetHeight))+'px'
+}
+document.addEventListener('pointerdown',e=>{if(!popup.contains(e.target))popup.hidden=true})
+document.addEventListener('keydown',e=>{if(e.key==='Escape')popup.hidden=true})
+popup.onclick=()=>popup.hidden=true
+const children=i=>chats.map((c,j)=>c.parent===i?j:null).filter(j=>j!==null)
+up.onclick=()=>openChat(chat().parent,data.id)
+down.onclick=e=>show(e,children(data.id).map(j=>btn(chats[j].title,()=>openChat(j))))
+active.onclick=()=>openChat(data.id)
+function take(n,quote,end){
+ const c=chat()
+ chats.push({parent:data.id,n,quote,end,title:[...quote].slice(0,16).join(''),draft:'',turns:[],prefix:[...(c.prefix||[]),...c.turns.slice(0,n+1)],selected:true})
+ openChat(chats.length-1)
+}
+let pen=null,timer
+function noteEdit(j,item){
+ const c=chats[j]
+ target.textContent='批注到会话“'+c.title+'”'
+ quote.textContent=item.quote;comment.value=item.note
+ comment.oninput=()=>{item.note=comment.value;save()}
+ comment.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.isComposing){e.preventDefault();annotation.close()}}
+ trash.textContent='🗑'
+ trash.onclick=()=>{
+  if(trash.textContent==='🗑'){
+   trash.textContent='再点一下删除'
+   timer=setTimeout(()=>trash.textContent='🗑',4000)
+  }else{c.notes=c.notes.filter(x=>x!==item);save();annotation.close()}
+ }
+ annotation.onclose=()=>{clearTimeout(timer);render()}
+ annotation.showModal();comment.focus();comment.setSelectionRange(comment.value.length,comment.value.length)
+}
+function annotate(j,n,selected,end){
+ if(!selected.trim()){pen=j;reading.classList.add('pen');return}
+ const item={source:data.id,n,quote:selected,end,note:'',selected:true}
+ ;(chats[j].notes??=[]).push(item);save();noteEdit(j,item)
+}
+document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!annotation.open){pen=null;reading.classList.remove('pen')}})
+function render(){
+ const c=chat(),kids=children(data.id)
+ active.textContent=c.title;up.disabled=c.parent===undefined;down.disabled=!kids.length
+ compose.hidden=false;reading.replaceChildren();pending.replaceChildren();draft.value=c.draft
+ if(!c.turns.length&&c.quote){
+  const row=el('div','追问出处','return')
+  row.append(btn('返回原文',up.onclick));reading.append(row,el('p',c.quote))
+  const check=el('input','');check.type='checkbox';check.checked=c.selected
+  check.onchange=()=>{c.selected=check.checked;save();update()}
+  pending.append(check,btn('追问出处　'+c.quote,up.onclick))
+ }
+ for(const item of c.notes||[]){
+  const line=el('div',''),cb=el('input','')
+  cb.type='checkbox';cb.checked=item.selected;cb.onchange=()=>{item.selected=cb.checked;save();update()}
+  line.append(cb,btn(item.quote+'　'+item.note,()=>noteEdit(data.id,item)))
+  pending.append(line)
+ }
+ c.turns.forEach(({q,a,ref,notes},n)=>{
+  if(q)reading.append(el('p',q,'question'))
+  if(ref)reading.append(btn('追问出处　'+ref,up.onclick,'return'))
+  for(const item of notes||[])reading.append(btn(item.quote+'　'+item.note,()=>openChat(item.source),'return'))
+  reading.append(el('small','['+(n+1)+']　答复'))
+  const p=el('p','')
+  let cursor=0
+  for(const j of kids.filter(j=>chats[j].n===n).sort((x,y)=>chats[x].end-chats[y].end)){
+   const target=chats[j],go=btn('🗨️ '+target.title,()=>openChat(j),'link')
+   go.id='ref'+j;go.contentEditable=false
+   p.append(a.slice(cursor,target.end),go);cursor=target.end
+  }
+  p.append(a.slice(cursor))
+  chats.forEach((j,index)=>(j.notes||[]).forEach((item,k)=>{
+   if(item.source!==data.id||item.n!==n)return
+   const box=el('aside','','note')
+   box.append(btn(String(k+1),()=>{if(!item.note)noteEdit(index,item);else{item.hide=!item.hide;save();render()}}))
+   if(item.note&&!item.hide){
+    const chars=[...item.note]
+    box.append(btn(item.full?item.note:chars.slice(0,150).join(''),()=>noteEdit(index,item)))
+    if(chars.length>150)box.append(btn(item.full?'收起全文':'展开全文',()=>{item.full=!item.full;save();render()}))
+   }
+   reading.append(box)
+  }))
+  reading.append(p)
+  p.onmouseup=e=>{if(e.button===0&&pen!==null&&!getSelection().isCollapsed)p.oncontextmenu(e)}
+  p.oncontextmenu=e=>{
+   const sel=getSelection()
+   if(!sel.rangeCount||!p.contains(sel.anchorNode)||!p.contains(sel.focusNode))return
+   const r=sel.getRangeAt(0)
+   function raw(range){const f=range.cloneContents();f.querySelectorAll('.link').forEach(l=>l.remove());return f.textContent}
+   const before=r.cloneRange();before.selectNodeContents(p);before.setEnd(r.endContainer,r.endOffset)
+   const end=raw(before).length,quote=raw(r)
+   if(quote.length>40000)return
+   if(e.button===0&&pen!==null){annotate(pen,n,quote,end);return}
+   const dest=[data.id,...chats.map((_,j)=>j).filter(j=>j!==data.id)]
+   const options=dest.map(j=>btn(chats.length===1?'批注到当前会话':'批注到会话“'+[...chats[j].title].slice(0,5).join('')+'”',()=>annotate(j,n,quote,end)))
+   const fork=btn('开辟新会话',()=>take(n,quote,end));fork.disabled=!quote.trim()
+   e.preventDefault();show(e,options.concat(fork))
+  }
+ })
+ update()
+}
+function update(){send.disabled=!(draft.value.trim()||(!chat().turns.length&&chat().selected)||chat().notes?.some(n=>n.selected))}
+draft.oninput=()=>{chat().draft=draft.value;save();update()}
+compose.onsubmit=e=>{
+ e.preventDefault()
+ const c=chat()
+ const notes=(c.notes||[]).filter(n=>n.selected);c.notes=(c.notes||[]).filter(n=>!n.selected)
+ c.turns.push({q:c.draft,notes,ref:!c.turns.length&&c.selected?c.quote:null,a:'已在本地保存本轮。可返回上游继续阅读。'})
+ c.draft='';save();render()
+}
+map.onclick=()=>{
+ compose.hidden=true;reading.replaceChildren()
+ const panel=el('div','');panel.id='diagram';reading.append(panel)
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg')
+ const order=[],points=new Map()
+ function add(i,depth){
+  const c=chats[i],x=76+Math.min(depth,6)*42,y=order.length*78+27
+  const b=btn(c.title+(i===data.id?'　当前':''),()=>{},'node')
+  b.setAttribute('aria-current',i===data.id);b.style.marginLeft=x+'px'
+  b.ondblclick=()=>openChat(i)
+  b.onkeydown=e=>{
+   if(e.key==='Enter')openChat(i)
+   else if(['ArrowUp','ArrowDown'].includes(e.key)){
+    e.preventDefault();order[order.indexOf(b)+(e.key==='ArrowUp'?-1:1)]?.focus()
+   }
+  }
+  panel.append(b);points.set(i,{x,y});order.push(b)
+  if(depth){
+   const from=points.get(c.parent),path=document.createElementNS(svg.namespaceURI,'path')
+   path.setAttribute('d','M'+from.x+' '+from.y+' h-30 V'+y+' H'+x+' m-6 -4 l6 4 -6 4')
+   path.setAttribute('fill','none');path.setAttribute('stroke','currentColor');svg.append(path)
+  }
+  children(i).forEach(j=>add(j,depth+1))
+ }
+ add(0,0);svg.setAttribute('width',630);svg.setAttribute('height',order.length*78);panel.prepend(svg)
+ order.find(b=>b.getAttribute('aria-current')==='true').focus()
+}
+render()
+</script>
+</html>

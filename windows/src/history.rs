@@ -222,7 +222,7 @@ impl Workspace {
             self.load_profiles(cx)?
         }
         record.layout.remap(|k| {
-            if matches!(k, Key::History | Key::Settings) {
+            if matches!(k, Key::History | Key::Relations | Key::Settings) {
                 return Some(k);
             }
             if let Key::Chat(old) = k {

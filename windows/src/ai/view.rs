@@ -530,6 +530,13 @@ impl Workspace {
                 d.children(
                     array(&turn["SentAnnotations"])
                         .iter()
+                        .enumerate()
+                        .filter(|(_, e)| e["AnswerAnchor"].is_object())
+                        .map(|(idx, e)| self.excerpt_row(i, Some(n), idx, e, cx)),
+                )
+                .children(
+                    array(&turn["SentAnnotations"])
+                        .iter()
                         .flat_map(paths)
                         .map(|name| {
                             div()
@@ -712,6 +719,13 @@ impl Workspace {
                 div()
                     .id(("chat", i))
                     .track_focus(&chat.viewport.focus)
+                    .when(self.marking(i), |d| {
+                        d.on_mouse_down_out(cx.listener(move |ws, _, _, cx| {
+                            if ws.marking(i) && !ws.ai.has_popup() {
+                                ws.stop_marking(cx);
+                            }
+                        }))
+                    })
                     .capture_action(cx.listener(|this, _: &gpui_base::input::Copy, w, cx| {
                         let text = gpui_base::TextSelection::selected_text(w, cx);
                         if let Some(value) = this.math_selection(text.trim()) {
@@ -742,7 +756,10 @@ impl Workspace {
                             chat.viewport.focus.focus(w, cx);
                         }
                     }))
-                    .child(reading)
+                    .child(
+                        self.branch_preview(i, cx)
+                            .unwrap_or_else(|| reading.into_any_element()),
+                    )
                     .child(chat.viewport.tracker(i, chat.pending.is_none(), cx))
                     .child(gpui_component::scroll::Scrollbar::vertical(
                         &chat.viewport.list,
@@ -800,6 +817,9 @@ impl Workspace {
                                 })),
                         );
                         let mut names = v_flex().flex_1().min_w_0();
+                        if e["AnswerAnchor"].is_object() {
+                            return row.child(self.excerpt_row(i, None, idx, e, cx));
+                        }
                         if array(&e["Files"]).is_empty() {
                             names = names.child(text(&e["Title"]).to_owned())
                         }

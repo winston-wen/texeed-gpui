@@ -1,9 +1,13 @@
+mod annotation;
 mod attachments;
+mod branch;
+mod branch_links;
 mod decision;
 mod equations;
 mod folding;
 mod form;
 mod grading;
+mod graph;
 mod library;
 mod marks;
 mod models;
@@ -31,6 +35,8 @@ pub struct Session {
     preview: Option<math::Preview>,
     jump: Option<math::Location>,
     fold_press: Option<folding::Press>,
+    graph: graph::Selection,
+    notes: annotation::Notes,
     book: Option<Book>,
     library: Option<library::Library>,
     popup: Option<view::Menu>,
@@ -42,6 +48,7 @@ pub struct Session {
 }
 struct Chat {
     marks: marks::Shelf,
+    links: Option<std::sync::Arc<branch_links::Links>>,
     composer: Entity<EditorState>,
     _subscription: Subscription,
     rows: Vec<Row>,
@@ -136,13 +143,19 @@ impl Session {
             .focus(w, cx)
     }
     pub fn close(&mut self, i: usize) {
+        self.notes.close(i);
         if self.chats[&i].pending.is_none() {
             self.chats.remove(&i);
         }
     }
 }
 fn selected(entry: &Value) -> bool {
-    entry["AttachmentSelection"]
+    let key = if entry["AnswerAnchor"].is_object() {
+        "ReferenceSelection"
+    } else {
+        "AttachmentSelection"
+    };
+    entry[key]
         .as_bool()
         .or(entry["Selected"].as_bool())
         .unwrap_or(true)
@@ -337,6 +350,7 @@ impl Workspace {
             i,
             Chat {
                 marks: marks::Shelf::new(b, i, &rows),
+                links: branch_links::Links::build(b, i, &rows),
                 composer,
                 _subscription: sub,
                 rows,
@@ -441,7 +455,13 @@ impl Workspace {
     }
     fn toggle_attachment(&mut self, i: usize, idx: usize, on: bool, cx: &mut Context<Self>) {
         let b = self.ai.book.as_mut().unwrap();
-        b.edit_header(i)["Entries"][idx]["AttachmentSelection"] = json!(on);
+        let e = &mut b.edit_header(i)["Entries"][idx];
+        let key = if e["AnswerAnchor"].is_object() {
+            "ReferenceSelection"
+        } else {
+            "AttachmentSelection"
+        };
+        e[key] = json!(on);
         self.update_files(i, cx)
     }
     fn update_files(&mut self, i: usize, cx: &mut Context<Self>) {

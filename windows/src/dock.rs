@@ -14,13 +14,14 @@ pub enum Key {
     Preview(usize),
     Chat(usize),
     History,
+    Relations,
     Settings,
 }
 impl Key {
     pub fn index(self) -> usize {
         match self {
             Self::Source(i) | Self::Preview(i) | Self::Chat(i) => i,
-            Self::History | Self::Settings => 0,
+            Self::History | Self::Relations | Self::Settings => 0,
         }
     }
     pub fn preview(self) -> bool {
@@ -276,7 +277,7 @@ impl Layout {
     pub fn open(&mut self, key: Key) {
         if self.owner(key).is_none() {
             if let Some(root) = &self.root {
-                let target = if matches!(key, Key::Chat(_) | Key::History) {
+                let target = if matches!(key, Key::Chat(_) | Key::History | Key::Relations) {
                     self.focused
                         .and_then(|key| self.owner(key))
                         .or_else(|| root.find(&|_| true))

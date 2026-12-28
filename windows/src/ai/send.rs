@@ -189,8 +189,8 @@ impl Connection {
                 let b = workspace.ai.book.as_mut().unwrap();
                 let incoming = queue::handoff(b, i, n)?;
                 let catalog = (!incoming.is_empty()).then(|| {
-                    Arc::new(Catalog::with_guidance(
-                        &b.turns(i)[..=n],
+                    Arc::new(Catalog::from_history(
+                        b.inherited(i).iter().chain(&b.turns(i)[..=n]),
                         &b.header(i)[queue::KEY],
                     ))
                 });
@@ -382,6 +382,9 @@ pub(super) fn can_retry(turns: &[Value], n: usize) -> bool {
 }
 fn guidance_input(m: &Value) -> Value {
     let mut question = text(&m["Prompt"]).to_string();
+    for e in array(&m["Entries"]) {
+        branch::append_quote(&mut question, e);
+    }
     for name in array(&m["Entries"]).iter().flat_map(paths) {
         question.push_str(&format!("\n[所选附件，文件名仅供定位] {}", json!(name)))
     }
@@ -392,6 +395,7 @@ fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
     for t in turns {
         let mut question = text(&t["Question"]).to_string();
         for entry in array(&t["SentAnnotations"]) {
+            branch::append_quote(&mut question, entry);
             for name in paths(entry) {
                 question.push_str(&format!("\n[所选附件，文件名仅供定位] {}", json!(name)));
             }
@@ -734,7 +738,7 @@ impl Workspace {
             }
             b.edit_turns(i).push(next);
             let h = b.edit_header(i);
-            if n == 0 && !question.trim().is_empty() {
+            if n == 0 && h["ParentConversationId"].is_null() && !question.trim().is_empty() {
                 h["Title"] = json!(
                     question
                         .trim()
@@ -763,10 +767,11 @@ impl Workspace {
             }
             return Err(e);
         }
-        let mut input = history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]);
+        let mut input = history_input(b.inherited(i), &Value::Null);
+        input.extend(history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]));
         let allowed = grading::manifest(&b.turns(i)[..=n], &mut input);
-        let catalog = Arc::new(Catalog::with_guidance(
-            &b.turns(i)[..=n],
+        let catalog = Arc::new(Catalog::from_history(
+            b.inherited(i).iter().chain(&b.turns(i)[..=n]),
             &b.header(i)[queue::KEY],
         ));
         if catalog.enabled() {
@@ -778,7 +783,13 @@ impl Workspace {
                 self.rebuild_row(i, idx, w, cx)
             }
         }
+        let excerpts = array(&self.ai.book.as_ref().unwrap().turns(i)[n]["SentAnnotations"])
+            .iter()
+            .any(|e| e["AnswerAnchor"].is_object());
         self.rebuild_row(i, n, w, cx);
+        if excerpts {
+            self.ai.refresh_links()
+        }
         let token = uid();
         let chat = self.ai.chats.get_mut(&i).unwrap();
         chat.pending = Some((n, token.clone()));

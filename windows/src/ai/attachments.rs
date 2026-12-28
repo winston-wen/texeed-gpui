@@ -74,6 +74,9 @@ pub(super) fn take_selected(
 }
 
 pub(super) fn validate_entry(e: &Value) -> Result<()> {
+    if e["AnswerAnchor"].is_object() {
+        return branch::validate(e);
+    }
     ensure!(
         e["EntryKind"] == "attachment"
             && !array(&e["Files"]).is_empty()
@@ -337,7 +340,11 @@ impl Catalog {
     pub fn new(turns: &[Value]) -> Self {
         Self::with_guidance(turns, &Value::Null)
     }
+    #[cfg(test)]
     pub fn with_guidance(turns: &[Value], q: &Value) -> Self {
+        Self::from_history(turns.iter(), q)
+    }
+    pub fn from_history<'a>(turns: impl Iterator<Item = &'a Value>, q: &Value) -> Self {
         let mut seen = HashSet::new();
         let mut items = vec![];
         for turn in turns {

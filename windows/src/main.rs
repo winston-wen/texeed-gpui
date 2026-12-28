@@ -769,6 +769,7 @@ impl Render for Workspace {
                         })),
                 )
             })
+            .children(self.annotation_layer(cx))
             .children(self.ai.popup_layer())
             .children(self.ai.equation_layer(p, w, cx))
             .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))

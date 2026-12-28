@@ -181,6 +181,7 @@ impl Workspace {
         }
         l.matches.retain(|i| !l.selected.contains(i));
         l.selected.clear();
+        self.ai.refresh_links();
         self.refresh_history(false, w, cx)
     }
     fn rename_start(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
@@ -213,6 +214,7 @@ impl Workspace {
         }
         l.rename = None;
         l.status.clear();
+        self.ai.refresh_links();
         cx.notify();
         true
     }
@@ -245,6 +247,7 @@ impl Workspace {
                     let name = field.read(cx).value();
                     let result = view.update(cx, |workspace, cx| {
                         workspace.ai.book.as_mut().unwrap().rename(i, &name)?;
+                        workspace.ai.refresh_links();
                         workspace.refresh_history(false, w, cx);
                         cx.notify();
                         anyhow::Ok(())
