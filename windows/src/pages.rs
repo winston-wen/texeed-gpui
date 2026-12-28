@@ -4,11 +4,13 @@ use input::{Input, InputEvent, InputState};
 
 pub struct Navigation {
     pub scroll: ScrollHandle,
+    pub retained_width: Option<Pixels>,
+    pub settled_width: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     field: Entity<InputState>,
     pub focus: FocusHandle,
     pub temporary_inversion: bool,
     _events: Subscription,
-    current: usize,
+    pub current: usize,
     count: usize,
     displayed: String,
 }
@@ -53,6 +55,8 @@ impl Navigation {
         });
         Self {
             scroll: ScrollHandle::new(),
+            retained_width: None,
+            settled_width: Default::default(),
             field,
             focus: cx.focus_handle(),
             temporary_inversion: false,
@@ -64,6 +68,31 @@ impl Navigation {
     }
     pub fn focused(&self, w: &Window, cx: &App) -> bool {
         self.focus.is_focused(w) || self.field.read(cx).focus_handle(cx).is_focused(w)
+    }
+    pub fn key(&mut self, key: &str, w: &mut Window, cx: &mut Context<Workspace>) -> bool {
+        if !self.focus.is_focused(w) {
+            return false;
+        }
+        let mut pos = self.scroll.offset();
+        let step = self.scroll.bounds().size.height;
+        let max = self.scroll.max_offset();
+        match key {
+            "home" => pos.y = px(0.),
+            "end" => pos.y = -max.y,
+            "up" => pos.y += px(16.),
+            "down" => pos.y -= px(16.),
+            "left" => pos.x += px(16.),
+            "right" => pos.x -= px(16.),
+            "pageup" => pos.y += step,
+            "pagedown" => pos.y -= step,
+            _ => return false,
+        }
+        self.scroll.set_offset(point(
+            pos.x.clamp(-max.x, px(0.)),
+            pos.y.clamp(-max.y, px(0.)),
+        ));
+        self.refresh(w, cx);
+        true
     }
     fn commit(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {
         let text = self.field.read(cx).value();
@@ -86,6 +115,10 @@ impl Navigation {
         self.field.read(cx).value().as_ref() != self.displayed
     }
     pub fn reset_count(&mut self, count: usize, w: &mut Window, cx: &mut Context<Workspace>) {
+        if self.count == 0 && self.current > 1 && count > 0 {
+            self.scroll
+                .scroll_to_top_of_item(self.current.min(count) - 1)
+        }
         self.count = count;
         self.current = self.current.max(1).min(count);
         if !self.edited(cx) {

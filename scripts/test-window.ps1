@@ -1,8 +1,13 @@
-param([ValidateSet('welcome','document','light','narrow','keyboard','editing','pages','markdown')] [string]$Scene='welcome',[int]$WaitMs=1600)
+param([ValidateSet('welcome','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($LightTheme){$fixture+='-light'}
+if($Scene -eq 'measure'){
+    if($Probe -notin 'base','current'){throw 'Choose a measurement binary'}
+    $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
+}
 New-Item $fixture -ItemType Directory -Force | Out-Null
 Add-Type -AssemblyName System.Drawing.Common
 if (-not ('WindowCheck' -as [type])) {
@@ -39,6 +44,22 @@ function Send-WindowClick([int]$X,[int]$Y){
     [void][WindowCheck]::PostMessage($hwnd,0x202,0,$xy)
     Start-Sleep -Milliseconds 320
 }
+function Send-Pointer([int]$Msg,[int]$Button,[int]$X,[int]$Y){
+    $xy=([int]($X*$scale))+([int]($Y*$scale) -shl 16)
+    [void][WindowCheck]::PostMessage($hwnd,$Msg,$Button,$xy)
+    Start-Sleep -Milliseconds 100
+}
+function Send-Drag([int]$X,[int]$Y,[int]$ToX,[int]$ToY,[string]$Name,[switch]$Cancel){
+    Send-Pointer 0x200 0 $X $Y
+    Send-Pointer 0x201 1 $X $Y
+    Send-Pointer 0x200 1 ($X+18) $Y
+    Send-Pointer 0x200 1 $ToX $ToY
+    Save-Frame "$Name-cue"
+    if($Cancel){Send-WindowKey 27}
+    Send-Pointer 0x202 0 $ToX $ToY
+    Start-Sleep -Milliseconds 310
+    Save-Frame $Name
+}
 function Send-WindowKey([int]$Key){
     [void][WindowCheck]::PostMessage($hwnd,0x100,$Key,1)
     [void][WindowCheck]::PostMessage($hwnd,0x101,$Key,-1073741823)
@@ -46,23 +67,34 @@ function Send-WindowKey([int]$Key){
 }
 $before=[WindowCheck]::GetForegroundWindow()
 $old=[WindowCheck]::SetThreadDpiAwarenessContext(-4)
-$config=@{ThemeId=if($Scene -eq 'light'){'github-light-default'}else{'ristretto'};RecentProjects=@()}
+$light=$LightTheme -or $Scene -eq 'light'
+$config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
+if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','measure')){
     $file=Join-Path $fixture 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
     if($Scene -eq 'pages'){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
+    }
+    if($Scene -eq 'dock'){
+        (Get-Content $file -Raw).Replace('A New Beginning','Second Document').Replace('Introduction','Second Section') | Set-Content "$fixture/other.tex"
+        Set-Content "$fixture/note.md" '# Third note' -Encoding utf8NoBOM
+        if($Restore){$file=Join-Path $fixture 'note.md'}
     }
     if($Scene -eq 'markdown'){$file=Join-Path $fixture 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
     $config.RecentProjects=@("$fixture/main.tex","$fixture/notes/note.md")
 }
-$config | ConvertTo-Json | Set-Content "$fixture/settings.json" -Encoding utf8NoBOM
+$state=if($Restore){$Restore}else{Join-Path $fixture ("state-"+[Guid]::NewGuid().ToString('N'))}
+if(!$Restore){
+    New-Item $state -ItemType Directory | Out-Null
+    $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
+}
 $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
 $env:TEXEED_GPUI_TEST_BACKGROUND='1'
-$env:TEXEED_GPUI_HOME=$fixture
+$env:TEXEED_GPUI_HOME=$state
 $env:RUST_BACKTRACE='1'
 try{
     $proc=Start-Process -FilePath $exe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/errors.txt" -RedirectStandardOutput "$fixture/stdout.txt" @startArgs
@@ -74,12 +106,56 @@ try{
         Start-Sleep -Milliseconds 100
     }
     if($hwnd -eq 0){throw 'No window handle'}
+    Start-Sleep -Milliseconds 450
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     $width=if($Scene -eq 'narrow'){620}else{1200}
     [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](760*$scale),18)
+    Start-Sleep -Milliseconds 350
+    $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
+    [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](760*$scale),18)
     Start-Sleep -Milliseconds $WaitMs
-    Save-Frame 'initial'
-    if($Scene -eq 'pages'){
+    $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
+    if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'measure'){
+        for($i=0;$i -lt 22;$i++){
+            Send-WindowClick 20 94
+            if($i -eq 0){Save-Frame "$Probe-open"}
+            if($i -eq 1){Save-Frame "$Probe-closed"}
+        }
+    }
+    if($Scene -eq 'dock' -and !$Restore){
+        Send-WindowClick 20 94
+        Save-Frame 'files'
+        Send-WindowClick 110 145
+        Start-Sleep -Milliseconds 4000
+        Save-Frame 'two'
+        Send-Drag 320 56 603 56 cancel -Cancel
+        Send-Drag 320 56 603 56 swap
+        Send-Drag 870 56 510 110 upper
+        Send-Drag 320 410 970 715 lower
+        Send-Drag 740 300 785 300 resize
+        Send-WindowClick 110 117
+        Save-Frame 'markdown'
+        Send-WindowClick 315 413
+        Save-Frame 'four'
+    }
+    if($Scene -eq 'dock' -and $Restore){
+        Send-Drag 320 56 970 210 merge
+        Send-WindowClick 368 56
+        Save-Frame 'eye'
+        Send-Pointer 0x204 2 820 55
+        Send-Pointer 0x205 0 820 55
+        Save-Frame 'menu'
+        Send-WindowKey 35
+        Save-Frame 'menu-end'
+        Send-WindowKey 27
+        Send-Pointer 0x207 16 920 56
+        Send-Pointer 0x208 0 920 56
+        Save-Frame 'closed'
+        Send-WindowClick 864 412
+        Save-Frame 'reopened'
+    }
+    if($Scene -eq 'pages' -and !$Restore){
         Send-WindowClick 787 739
         [void][WindowCheck]::PostMessage($hwnd,0x102,51,1)
         Start-Sleep -Milliseconds 220
@@ -92,6 +168,35 @@ try{
         Send-WindowClick 477 135
         Start-Sleep -Milliseconds 350
         Save-Frame 'blur'
+        Send-WindowClick 900 250
+        Send-WindowKey 35
+        Save-Frame 'end'
+        Send-WindowKey 36
+        Save-Frame 'home'
+        Send-WindowClick 787 739
+        [void][WindowCheck]::PostMessage($hwnd,0x102,50,1)
+        Start-Sleep -Milliseconds 200
+        Send-WindowKey 13
+        Send-WindowClick 476 154
+        Save-Frame 'before-close'
+    }
+    if($Scene -eq 'draft'){
+        Send-WindowClick 20 94
+        Send-WindowClick 357 84
+        Send-WindowKey 36
+        [void][WindowCheck]::PostMessage($hwnd,0x102,32,1)
+        Start-Sleep -Milliseconds 180
+        Save-Frame 'unsaved'
+        Send-Pointer 0x207 16 315 56
+        Send-Pointer 0x208 0 315 56
+        Start-Sleep -Milliseconds 200
+        Save-Frame 'hidden'
+        Send-WindowClick 110 90
+        Save-Frame 'returned'
+        $early=(Get-Content $file -First 1).StartsWith(' ')
+        Start-Sleep -Milliseconds 6100
+        Save-Frame 'saved'
+        if($early -or !(Get-Content $file -First 1).StartsWith(' ')){throw 'Expected a pending draft followed by live save'}
     }
     if($Scene -eq 'narrow'){Send-WindowClick 540 730;Save-Frame 'next'}
     if($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
@@ -108,17 +213,17 @@ try{
     Get-Content "$fixture/errors.txt" -Tail 16 -ErrorAction SilentlyContinue
 }
 if($proc.ExitCode -ne 0){throw "TeXeed exited $($proc.ExitCode)"}
-$settings=Get-Content "$fixture/settings.json" -Raw | ConvertFrom-Json
+$settings=Get-Content "$state/settings.json" -Raw | ConvertFrom-Json
 if($Scene -eq 'keyboard' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme did not change'}
 if($Scene -eq 'light' -and $settings.RecentProjects.Count -ne 0){throw 'Recent items not removed'}
 
 # Compare the actual PDF viewport rather than the page field or the scrollbar.
-function Get-PreviewPixels([string]$Name){
+function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[double]$W=0.337,[double]$H=0.82){
     $image=[Drawing.Bitmap]::new("$fixture/$Name.png")
     try{
-        $left=[int]($image.Width*0.638)
-        $top=[int]($image.Height*0.12)
-        $region=[Drawing.Rectangle]::new($left,$top,[int]($image.Width*0.337),[int]($image.Height*0.82))
+        $left=[int]($image.Width*$X)
+        $top=[int]($image.Height*$Y)
+        $region=[Drawing.Rectangle]::new($left,$top,[int]($image.Width*$W),[int]($image.Height*$H))
         $crop=$image.Clone($region,$image.PixelFormat)
         $stream=[IO.MemoryStream]::new()
         try{
@@ -133,4 +238,53 @@ if($Scene -eq 'pages'){
 }
 if($Scene -eq 'editing' -and (Get-PreviewPixels 'initial') -ne (Get-PreviewPixels 'failure')){
     throw 'The last successfully rendered PDF changed after a compilation error'
+}
+
+function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]$W,[double]$H,[bool]$Equal=$true){
+    $first=Get-PreviewPixels $From $X $Y $W $H
+    $last=Get-PreviewPixels $To $X $Y $W $H
+    if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -in 'dock','pages' -and !$Restore){
+    $layout=Get-ChildItem "$state/layouts" -Filter '*.json' | Select-Object -First 1
+    if(!$layout){throw "Layout missing"}
+    Copy-Item $layout.FullName "$fixture/before-close.json" -Force
+    $saved=Get-Content $layout.FullName -Raw | ConvertFrom-Json
+    if($Scene -eq 'dock'){
+        $split=$saved.layout.root.kind.Split
+        if($split.rows -or $split.share -lt 0.54 -or $split.share -gt 0.56){throw "Splitter did not resize"}
+        $a=$split.children[0].kind.Split
+        $b=$split.children[1].kind.Split
+        if(!$a.rows -or !$b.rows -or $a.children[0].kind.Leaf.active.Preview -ne 1 -or $b.children[0].kind.Leaf.active.Preview -ne 0 -or
+           $a.children[1].kind.Leaf.active.Source -ne 0 -or $b.children[1].kind.Leaf.active.Source -ne 1){throw "Wrong pane contents"}
+        Compare-Region two cancel 0.26 0.056 0.19 0.034
+        Compare-Region cancel swap 0.26 0.056 0.19 0.034 $false
+        Compare-Region markdown four 0.27 0.59 0.28 0.3 $false
+    }else{
+        if($saved.documents[0].page -ne 2 -or $saved.documents[0].caret[0] -eq 0){throw 'Editor or PDF position missing'}
+        Compare-Region initial home 0.66 0.12 0.28 0.75
+        Compare-Region end home 0.66 0.12 0.28 0.75 $false
+    }
+    & $PSCommandPath -Scene $Scene -WaitMs 8000 -Restore $state -LightTheme:$LightTheme
+    if($Scene -eq 'dock'){
+        Compare-Region four restored 0.26 0.06 0.715 0.42
+        Compare-Region four restored 0.26 0.53 0.715 0.042
+        Compare-Region four restored 0.268 0.595 0.025 0.32
+        Compare-Region four restored 0.68 0.595 0.27 0.32
+        Compare-Region merge eye 0.69 0.13 0.27 0.31 $false
+        Compare-Region eye menu 0.69 0.13 0.27 0.31 $false
+        Compare-Region menu menu-end 0.69 0.13 0.14 0.15 $false
+        Compare-Region closed reopened 0.69 0.13 0.27 0.31 $false
+        $after=Get-Content $layout.FullName -Raw | ConvertFrom-Json
+        $right=$after.layout.root.kind.Split.children[1].kind.Split.children[0].kind.Leaf
+        if($right.keys.Count -ne 2 -or $after.documents[$right.active.Preview].file -ne 'other.tex'){throw 'Eye did not reopen second PDF'}
+    }else{
+        Compare-Region before-close restored 0.66 0.12 0.28 0.75
+        $after=Get-Content $layout.FullName -Raw | ConvertFrom-Json
+        if(($after.documents[0].caret -join '/') -ne ($saved.documents[0].caret -join '/')){throw 'Caret restoration failed'}
+    }
+}
+if($Scene -eq 'draft'){
+    Compare-Region unsaved hidden 0.34 0.10 0.18 0.13 $false
+    Compare-Region unsaved returned 0.34 0.10 0.18 0.13
 }

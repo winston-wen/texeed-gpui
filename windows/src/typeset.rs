@@ -53,9 +53,6 @@ impl Pending {
     pub fn cancel_auto(&mut self) {
         self.0.retain(|(_, manual)| *manual)
     }
-    pub fn forget(&mut self, path: &Path) {
-        self.0.retain(|(p, _)| p != path)
-    }
     fn debounce(&mut self, path: &Path) {
         self.0.retain(|(p, manual)| p != path || *manual)
     }

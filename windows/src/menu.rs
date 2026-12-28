@@ -59,8 +59,8 @@ pub enum Cmd {
     Remove,
     Panel(Panel),
     Export(usize),
-    Tab(usize),
-    Close(usize),
+    Tab(Key),
+    Close(Key, Scope),
     Side(usize),
     Jump(u32),
     Back,
@@ -340,7 +340,13 @@ impl Workspace {
         let m = event.keystroke.modifiers;
         let k = event.keystroke.key.as_str();
         let mut cmd = None;
-        if !m.modified()
+        if k == "escape" && (self.gesture.is_some() || self.tab_menu.is_some()) {
+            self.cancel_pointer();
+        } else if self.tab_menu.is_some() {
+            if !event.is_held || matches!(k, "up" | "down") {
+                self.popup_key(k, w, cx)
+            }
+        } else if !m.modified()
             && (self.nav.group.is_some()
                 || self.nav.panel.is_some()
                 || (self.nav.revealed && k == "escape"))
@@ -362,24 +368,34 @@ impl Workspace {
                 ("s", false) => Cmd::Save,
                 ("enter", false) => Cmd::Build,
                 ("j", false) => Cmd::Sync,
-                ("i", false)
-                    if self
-                        .current()
-                        .is_some_and(|t| t.show_pdf && t.pages.focused(w, cx)) =>
-                {
+                ("i", false) if self.current().is_some_and(|t| t.pages.focused(w, cx)) => {
                     Cmd::Invert
                 }
                 ("p", _) => Cmd::Print,
                 ("h", false) => Cmd::Replace,
                 ("f", true) => Cmd::Format,
                 ("b", false) if !self.markdown_focused(w, cx) => Cmd::Sidebar,
-                ("f4", false) => Cmd::Close(self.active),
-                ("tab", reverse) if !self.tabs.is_empty() => {
-                    let n = self.tabs.len();
-                    Cmd::Tab((self.active + if reverse { n - 1 } else { 1 }) % n)
+                ("f4", false) => {
+                    let Some(key) = self.layout.focused else {
+                        return;
+                    };
+                    Cmd::Close(key, Scope::One)
+                }
+                ("tab", reverse) => {
+                    let Some(key) = self.layout.cycle(reverse) else {
+                        return;
+                    };
+                    Cmd::Tab(key)
                 }
                 _ => return,
             });
+        } else if !m.modified()
+            && self
+                .tabs
+                .get_mut(self.active)
+                .is_some_and(|t| t.pages.key(k, w, cx))
+        {
+            // The PDF handles repeated navigation keys while its viewport owns focus.
         } else if k == "f11" && !m.modified() {
             cmd = Some(Cmd::Fullscreen)
         } else {

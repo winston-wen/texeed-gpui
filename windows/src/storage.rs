@@ -75,7 +75,7 @@ impl Settings {
             .retain(|p| !selection.iter().any(|s| same(s, p)));
     }
 }
-fn replace(path: &Path, data: &[u8]) -> Result<()> {
+pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
     let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
     temp.write_all(data)?;
     temp.as_file().sync_all()?;

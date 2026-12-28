@@ -22,7 +22,7 @@ impl Project {
         })
     }
 }
-fn icon(name: IconName) -> Svg {
+pub fn icon(name: IconName) -> Svg {
     svg().path(name.path()).size(px(16.))
 }
 #[derive(Clone, Debug, PartialEq)]
@@ -115,6 +115,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.message.clear();
         let path = std::path::absolute(path)?;
         let dir = path
             .parent()
@@ -128,7 +129,7 @@ impl Workspace {
                 .iter()
                 .position(|t| storage::same(&t.doc.path, &path))
         {
-            self.activate(i, w, cx);
+            self.activate(Key::Source(i), w, cx);
             return Ok(());
         }
         let doc = Document::load(&path)?;
@@ -144,7 +145,37 @@ impl Workspace {
             self.message = format!("{e:#}")
         }
         self.selected.clear();
-        let md = storage::markdown(&path);
+        let i = self.attach(doc, w, cx);
+        if !same_root {
+            self.layout = Default::default();
+            self.history_writable = true;
+            if let Err(e) = self.restore_layout(w, cx) {
+                self.history_writable = false;
+                self.message = format!("无法恢复分栏，已保留原记录。{e:#}")
+            }
+        }
+        let fresh = self.layout.root.is_none();
+        if (fresh || same_root) && !storage::markdown(&path) {
+            self.layout.open(Key::Preview(i))
+        }
+        if !same_root && !fresh && self.layout.owner(Key::Source(i)).is_some() {
+            self.focus_view(w, cx)
+        } else {
+            self.activate(Key::Source(i), w, cx);
+        }
+        if self.settings.live_preview {
+            for idx in i..self.tabs.len() {
+                if !storage::markdown(&self.tabs[idx].doc.path)
+                    && (idx == i || self.layout.owner(Key::Preview(idx)).is_some())
+                {
+                    self.queue_build(idx, w, cx)?
+                }
+            }
+        }
+        Ok(())
+    }
+    pub fn attach(&mut self, doc: Document, w: &mut Window, cx: &mut Context<Self>) -> usize {
+        let md = storage::markdown(&doc.path);
         let editor = cx.new(|cx| {
             EditorState::new(w, cx)
                 .line_number(true)
@@ -181,56 +212,13 @@ impl Workspace {
             revision: 0,
             dirty: false,
             pdf: None,
-            show_pdf: !md,
             failed: false,
             log: String::new(),
             show_log: false,
             items,
             pages: pages::Navigation::new(w, cx),
         });
-        self.activate(self.tabs.len() - 1, w, cx);
-        if !md && self.settings.live_preview {
-            self.queue_build(self.active, w, cx)?
-        }
-        Ok(())
-    }
-    pub fn activate(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(t) = self.tabs.get(index) {
-            self.active = index;
-            t.editor.read(cx).focus_handle(cx).focus(w, cx);
-            w.set_window_title(&self.caption());
-            cx.notify()
-        }
-    }
-    pub fn close_tab(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
-        let Some(tab) = self.tabs.get_mut(i) else {
-            return Ok(());
-        };
-        if !confirm(std::slice::from_mut(tab), cx)? {
-            return Ok(());
-        }
-        self.pending.forget(&tab.doc.path);
-        if self
-            .building
-            .as_ref()
-            .is_some_and(|b| b.path == tab.doc.path)
-        {
-            self.stop_build()
-        }
-        self.tabs.remove(i);
-        if self.tabs.is_empty() {
-            self.active = 0;
-            w.focus(&self.focus, cx);
-            w.set_window_title("TeXeed")
-        } else {
-            let next = if i < self.active {
-                self.active - 1
-            } else {
-                self.active.min(self.tabs.len() - 1)
-            };
-            self.activate(next, w, cx)
-        }
-        Ok(())
+        self.tabs.len() - 1
     }
     fn rail(&self, cx: &mut Context<Self>) -> Div {
         use IconName::*;
@@ -363,77 +351,8 @@ impl Workspace {
         panel.child(rows)
     }
 
-    fn strip(&self, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.p;
-        div()
-            .id("tabs")
-            .flex()
-            .flex_shrink_0()
-            .overflow_x_scroll()
-            .h(px(32.))
-            .w_full()
-            .bg(p.panel)
-            .children(self.tabs.iter().enumerate().map(|(i, t)| {
-                div()
-                    .id(("tab", i))
-                    .flex()
-                    .flex_shrink_0()
-                    .items_center()
-                    .gap_2()
-                    .px_2()
-                    .h_full()
-                    .border_r_1()
-                    .border_color(p.line)
-                    .text_size(px(13.))
-                    .text_color(p.muted)
-                    .when(i == self.active, |d| d.bg(p.bg).text_color(p.ink))
-                    .hover(move |d| d.text_color(p.ink))
-                    .child(t.name())
-                    .when(!storage::markdown(&t.doc.path), |d| {
-                        d.child(
-                            div()
-                                .id(("eye", i))
-                                .rounded_sm()
-                                .hover(move |d| d.bg(p.hover))
-                                .child(
-                                    icon(if t.show_pdf {
-                                        IconName::Eye
-                                    } else {
-                                        IconName::EyeOff
-                                    })
-                                    .size(px(14.))
-                                    .text_color(p.muted),
-                                )
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    cx.stop_propagation();
-                                    this.activate(i, w, cx);
-                                    this.run(Cmd::Preview, w, cx)
-                                })),
-                        )
-                    })
-                    .child(
-                        div()
-                            .id(("close", i))
-                            .size(px(18.))
-                            .rounded_sm()
-                            .flex()
-                            .justify_center()
-                            .items_center()
-                            .hover(move |d| d.bg(p.hover))
-                            .child(if t.dirty { "●" } else { "×" })
-                            .on_click(cx.listener(move |this, _, w, cx| {
-                                cx.stop_propagation();
-                                this.run(Cmd::Close(i), w, cx)
-                            })),
-                    )
-                    .on_mouse_down(
-                        MouseButton::Middle,
-                        cx.listener(move |this, _, w, cx| this.run(Cmd::Close(i), w, cx)),
-                    )
-                    .on_click(cx.listener(move |this, _, w, cx| this.run(Cmd::Tab(i), w, cx)))
-            }))
-    }
-    fn source(&self, tab: &Tab, cx: &mut Context<Self>) -> Div {
+    pub fn source(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let tab = &self.tabs[i];
         let p = self.p;
         let pos = tab.editor.read(cx).cursor_position();
         let md = storage::markdown(&tab.doc.path);
@@ -452,27 +371,20 @@ impl Workspace {
         } else {
             ""
         };
-        let mut source = div()
-            .flex()
-            .flex_col()
-            .min_w_0()
-            .flex_1()
-            .h_full()
-            .child(self.strip(cx))
-            .child(
-                div()
-                    .flex_1()
-                    .min_h_0()
-                    .overflow_hidden()
-                    .text_color(p.editor)
-                    .child(
-                        Editor::new(&tab.editor)
-                            .h(relative(1.))
-                            .appearance(false)
-                            .bordered(false)
-                            .aria_label("源码"),
-                    ),
-            );
+        let mut source = div().flex().flex_col().min_w_0().flex_1().min_h_0().child(
+            div()
+                .flex_1()
+                .min_h_0()
+                .overflow_hidden()
+                .text_color(p.editor)
+                .child(
+                    Editor::new(&tab.editor)
+                        .h(relative(1.))
+                        .appearance(false)
+                        .bordered(false)
+                        .aria_label("源码"),
+                ),
+        );
         if tab.show_log {
             source = source.child(
                 div()
@@ -526,8 +438,8 @@ impl Workspace {
                             } else {
                                 ""
                             }))
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                let t = &mut this.tabs[this.active];
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                let t = &mut this.tabs[i];
                                 t.show_log = !t.show_log;
                                 cx.notify()
                             })),
@@ -540,7 +452,8 @@ impl Workspace {
                 .child(format!("行 {}，列 {}", pos.line + 1, pos.character + 1)),
         )
     }
-    fn preview(&self, tab: &Tab, cx: &mut Context<Self>) -> Div {
+    pub fn preview(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let tab = &self.tabs[i];
         let p = self.p;
         let pages = tab.pdf.as_ref().map_or(&[][..], |pdf| pdf.pages.as_slice());
         let mut preview = div()
@@ -548,59 +461,61 @@ impl Workspace {
             .flex_col()
             .flex_1()
             .min_w_0()
-            .h_full()
-            .border_l_1()
-            .border_color(p.line)
+            .min_h_0()
             .bg(p.preview)
-            .child(
-                div()
-                    .flex()
-                    .flex_shrink_0()
-                    .h(px(32.))
-                    .items_center()
-                    .px_3()
-                    .gap_3()
-                    .bg(p.panel)
-                    .text_size(px(13.))
-                    .child(
-                        tab.doc
-                            .path
-                            .with_extension("pdf")
-                            .file_name()
-                            .unwrap()
-                            .to_string_lossy()
-                            .into_owned(),
+            .when(tab.pages.retained_width.is_some(), |d| {
+                let settled = tab.pages.settled_width.clone();
+                let weak = cx.weak_entity();
+                let id = tab.editor.entity_id();
+                d.relative().child(
+                    canvas(
+                        move |b, window, _| {
+                            let width = b.size.width;
+                            if width <= px(65.) {
+                                return;
+                            }
+                            // A tab drop keeps its scale until the newly arranged pane changes width.
+                            if settled
+                                .replace(Some(width))
+                                .is_some_and(|old| (old - width).abs() > px(0.1))
+                            {
+                                window.on_next_frame(move |_, cx| {
+                                    let _ = weak.update(cx, |this, cx| {
+                                        if let Some(t) = this.tabs.get_mut(i)
+                                            && t.editor.entity_id() == id
+                                            && t.pages.settled_width.get() == Some(width)
+                                        {
+                                            t.pages.retained_width = None;
+                                            cx.notify()
+                                        }
+                                    });
+                                })
+                            }
+                        },
+                        |_, _, _, _| {},
                     )
-                    .child(
-                        div()
-                            .id("close-preview")
-                            .cursor_pointer()
-                            .child("×")
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.tabs[this.active].show_pdf = false;
-                                this.tabs[this.active].pages.temporary_inversion = false;
-                                cx.notify()
-                            })),
-                    ),
-            );
+                    .absolute()
+                    .size_full(),
+                )
+            });
         preview = preview.child(
             div()
-                .id(("pages", self.active))
+                .id(("pages", i))
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .overflow_scroll()
                 .track_scroll(&tab.pages.scroll)
                 .track_focus(&tab.pages.focus)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(|this, _, w, cx| {
-                        if let Some(tab) = this.current() {
+                    cx.listener(move |this, _, w, cx| {
+                        if let Some(tab) = this.tabs.get(i) {
                             tab.pages.focus.focus(w, cx)
                         }
                     }),
                 )
-                .on_scroll(cx.listener(|this, _, w, cx| {
-                    let Some(t) = this.current() else { return };
+                .on_scroll(cx.listener(move |this, _, w, cx| {
+                    let Some(t) = this.tabs.get(i) else { return };
                     let id = t.editor.entity_id();
                     let weak = cx.weak_entity();
                     w.on_next_frame(move |w, cx| {
@@ -614,15 +529,18 @@ impl Workspace {
                     });
                 }))
                 .children(pages.iter().map(|page| {
-                    div().p_2().child(
-                        div().w_full().aspect_ratio(page.ratio).child(
-                            pages::raster(
-                                page.path.clone(),
-                                self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
-                            )
-                            .size_full(),
-                        ),
-                    )
+                    div()
+                        .p_2()
+                        .when_some(tab.pages.retained_width, |d, width| d.w(width))
+                        .child(
+                            div().w_full().aspect_ratio(page.ratio).child(
+                                pages::raster(
+                                    page.path.clone(),
+                                    self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
+                                )
+                                .size_full(),
+                            ),
+                        )
                 })),
         );
         preview.child(
@@ -648,8 +566,17 @@ impl Workspace {
             .when(self.sidebar && width >= 545., |d| {
                 d.child(self.side_panel(t, cx))
             })
-            .child(self.source(t, cx))
-            .when(t.show_pdf, |d| d.child(self.preview(t, cx)))
+            .child(
+                div()
+                    .flex()
+                    .flex_1()
+                    .h_full()
+                    .min_w_0()
+                    .overflow_hidden()
+                    .when_some(self.layout.root.as_ref(), |d, n| {
+                        d.child(self.node_view(n, cx))
+                    }),
+            )
     }
 }
 #[::core::prelude::v1::test]

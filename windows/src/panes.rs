@@ -1,0 +1,641 @@
+use super::*;
+use dock::{Drop, Edge, Group, Kind, Node};
+use editor::icon;
+use gpui_kit_assets::IconName;
+type Pos = Point<Pixels>;
+type Rect = Bounds<Pixels>;
+#[derive(Clone, Copy)]
+pub enum Gesture {
+    Tab {
+        key: Key,
+        start: Pos,
+        drag: Option<(Pos, bool)>,
+    },
+    Middle(Key),
+    Resize(usize),
+}
+#[derive(Clone, Copy)]
+pub struct Popup {
+    key: Key,
+    pos: Pos,
+    selected: Option<usize>,
+}
+struct Target {
+    id: usize,
+    action: Drop,
+    cue: Rect,
+}
+
+fn edge(b: Rect, pos: Pos, band: f32) -> Option<Edge> {
+    if b.size.width <= px(0.) || b.size.height <= px(0.) {
+        return None;
+    }
+    Edge::nearest(
+        (pos.x - b.left()) / b.size.width,
+        (pos.y - b.top()) / b.size.height,
+        band,
+    )
+}
+fn half(mut b: Rect, edge: Edge) -> Rect {
+    if edge.rows() {
+        let h = (b.size.height - px(4.)).max(px(0.)) / 2.;
+        if !edge.first() {
+            b.origin.y = b.bottom() - h
+        }
+        b.size.height = h;
+    } else {
+        let w = (b.size.width - px(4.)).max(px(0.)) / 2.;
+        if !edge.first() {
+            b.origin.x = b.right() - w
+        }
+        b.size.width = w;
+    }
+    b
+}
+fn insertion(g: &Group, pos: Pos) -> (usize, Rect) {
+    let strip = g.strip.bounds();
+    let mut marker = strip.left();
+    let mut index = 0;
+    for i in 0..g.keys.len() {
+        let Some(item) = g.strip.bounds_for_item(i) else {
+            break;
+        };
+        if pos.x < item.center().x + g.strip.offset().x {
+            break;
+        }
+        index = i + 1;
+        marker = item.right() + g.strip.offset().x;
+    }
+    (
+        index,
+        Bounds::new(
+            point(
+                (marker - px(1.))
+                    .max(strip.left())
+                    .min(strip.right() - px(2.)),
+                strip.top() + px(3.),
+            ),
+            size(px(2.), strip.size.height - px(6.)),
+        ),
+    )
+}
+impl Workspace {
+    fn target(&self, key: Key, pos: Pos, shift: bool) -> Option<Target> {
+        let root = self.layout.root.as_ref()?;
+        let bounds = root.region.bounds.get();
+        if !bounds.contains(&pos) {
+            return None;
+        }
+        let (owner, _) = self.layout.owner(key)?;
+        if key.preview()
+            && shift
+            && let Some(side) = edge(bounds, pos, 0.07)
+        {
+            return Some(Target {
+                id: root.region.id,
+                action: Drop::Outer(side),
+                cue: half(bounds, side),
+            });
+        }
+        let mut node = root;
+        while let Kind::Split { children, .. } = &node.kind {
+            node = children
+                .iter()
+                .find(|n| n.region.bounds.get().contains(&pos))?;
+        }
+        let Kind::Leaf(g) = &node.kind else {
+            return None;
+        };
+        let id = node.region.id;
+        let bounds = node.region.bounds.get();
+        let strip = g.strip.bounds();
+        if strip.contains(&pos) {
+            let (i, cue) = insertion(g, pos);
+            return Some(Target {
+                id,
+                action: Drop::Insert(i),
+                cue,
+            });
+        }
+        let body =
+            Bounds::from_corners(point(bounds.left(), strip.bottom()), bounds.bottom_right());
+        if let Some(side) = edge(body, pos, 0.24) {
+            if id == owner.id && g.keys.len() == 1 {
+                return None;
+            }
+            return Some(Target {
+                id,
+                action: Drop::Split(side),
+                cue: half(bounds, side),
+            });
+        }
+        (id != owner.id).then_some(Target {
+            id,
+            action: Drop::Merge,
+            cue: bounds,
+        })
+    }
+    pub fn cancel_pointer(&mut self) {
+        self.gesture = None;
+        self.tab_menu = None
+    }
+    fn over_tab(&self, key: Key, pos: Pos) -> bool {
+        self.layout.owner(key).is_some_and(|(_, g)| {
+            g.strip.bounds().contains(&pos)
+                && g.keys
+                    .iter()
+                    .position(|k| *k == key)
+                    .and_then(|i| g.strip.bounds_for_item(i))
+                    .is_some_and(|b| b.contains(&(pos - g.strip.offset())))
+        })
+    }
+    fn resize(&mut self, id: usize, pos: Pos) {
+        let Some(node) = self.layout.root.as_mut().and_then(|n| n.node(id)) else {
+            return;
+        };
+        let b = node.region.bounds.get();
+        if let Kind::Split { rows, share, .. } = &mut node.kind {
+            let (offset, len, min) = if *rows {
+                (pos.y - b.top(), b.size.height, 95.)
+            } else {
+                (pos.x - b.left(), b.size.width, 135.)
+            };
+            let space = f32::from(len) - 4.;
+            if space > 0. {
+                let minimum = (min / space).clamp(0.05, 0.45);
+                *share = ((f32::from(offset) - 2.) / space).clamp(minimum, 1. - minimum);
+            }
+        }
+    }
+    pub fn move_pointer(&mut self, e: &MouseMoveEvent, cx: &mut Context<Self>) {
+        let pos = e.position;
+        match self.gesture {
+            Some(Gesture::Middle(k)) if self.over_tab(k, pos) => return,
+            Some(Gesture::Resize(id)) if e.pressed_button == Some(MouseButton::Left) => {
+                self.resize(id, pos)
+            }
+            Some(Gesture::Tab { key, start, drag })
+                if e.pressed_button == Some(MouseButton::Left) =>
+            {
+                if drag.is_none()
+                    && (pos.x - start.x).abs() < px(4.)
+                    && (pos.y - start.y).abs() < px(4.)
+                {
+                    return;
+                }
+                self.gesture = Some(Gesture::Tab {
+                    key,
+                    start,
+                    drag: Some((pos, e.modifiers.shift)),
+                })
+            }
+            _ => self.gesture = None,
+        }
+        cx.notify()
+    }
+    pub fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(gesture) = self.gesture else { return };
+        if (e.button == MouseButton::Middle) != matches!(gesture, Gesture::Middle(_))
+            || e.button == MouseButton::Right
+        {
+            return;
+        }
+        self.gesture = None;
+        match gesture {
+            Gesture::Resize(id) => self.resize(id, e.position),
+            Gesture::Middle(k) => {
+                if self.over_tab(k, e.position) {
+                    self.run(Cmd::Close(k, Scope::One), w, cx)
+                }
+            }
+            Gesture::Tab {
+                key, drag: None, ..
+            } => {
+                if self.over_tab(key, e.position) {
+                    self.run(Cmd::Tab(key), w, cx)
+                }
+            }
+            Gesture::Tab {
+                key, drag: Some(_), ..
+            } => {
+                if let Some(target) = self.target(key, e.position, e.modifiers.shift) {
+                    if !matches!(target.action, Drop::Insert(_))
+                        || self
+                            .layout
+                            .owner(key)
+                            .is_some_and(|(r, _)| r.id != target.id)
+                    {
+                        for t in &mut self.tabs {
+                            let width = t.pages.scroll.bounds().size.width;
+                            if width > px(0.) {
+                                t.pages.retained_width.get_or_insert(width);
+                                t.pages.settled_width.set(None);
+                            }
+                        }
+                    }
+                    self.layout.relocate(key, target.id, target.action);
+                    self.focus_view(w, cx);
+                }
+                cx.stop_propagation()
+            }
+        }
+        cx.notify()
+    }
+    fn label(&self, key: Key) -> String {
+        let t = &self.tabs[key.index()];
+        if key.preview() {
+            t.doc
+                .path
+                .with_extension("pdf")
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .into_owned()
+        } else {
+            t.name()
+        }
+    }
+    pub fn drag_overlay(&self, w: &Window) -> Option<Div> {
+        let Gesture::Tab {
+            key,
+            drag: Some((pos, shift)),
+            ..
+        } = self.gesture?
+        else {
+            return None;
+        };
+        let p = self.p;
+        let mut layer = div().absolute().inset_0();
+        if let Some(t) = self.target(key, pos, shift) {
+            let insert = matches!(t.action, Drop::Insert(_));
+            let pad = px(if insert { 0. } else { 3. });
+            layer = layer.child(
+                div()
+                    .absolute()
+                    .top(t.cue.top() + pad)
+                    .left(t.cue.left() + pad)
+                    .w((t.cue.size.width - pad * 2.).max(px(0.)))
+                    .h((t.cue.size.height - pad * 2.).max(px(0.)))
+                    .bg(p.accent)
+                    .opacity(if insert { 0.95 } else { 0.23 }),
+            )
+        }
+        Some(
+            layer.child(
+                div()
+                    .absolute()
+                    .top((pos.y + px(16.)).min(w.viewport_size().height - px(32.)))
+                    .left((pos.x + px(14.)).min(w.viewport_size().width - px(160.)))
+                    .max_w(px(220.))
+                    .truncate()
+                    .rounded_md()
+                    .shadow_md()
+                    .bg(p.raised)
+                    .border_1()
+                    .border_color(p.line)
+                    .px_3()
+                    .py_1()
+                    .child(self.label(key)),
+            ),
+        )
+    }
+    pub fn activate(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
+        self.layout.open(key);
+        self.focus_view(w, cx)
+    }
+    pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.layout.focused {
+            self.active = key.index();
+            let t = &self.tabs[self.active];
+            if key.preview() {
+                t.pages.focus.focus(w, cx)
+            } else {
+                t.editor.read(cx).focus_handle(cx).focus(w, cx)
+            }
+        } else {
+            w.focus(&self.focus, cx)
+        }
+        w.set_window_title(&self.caption());
+        cx.notify()
+    }
+    pub fn close_views(&mut self, key: Key, scope: Scope, w: &mut Window, cx: &mut Context<Self>) {
+        if self.building.is_some() && self.tabs.iter().any(|t| t.pdf.is_some()) {
+            self.message = "请等待编译或预览切换完成。".into();
+            return;
+        }
+        for k in self.layout.close(key, scope) {
+            let t = &mut self.tabs[k.index()];
+            if k.preview() {
+                t.pages.temporary_inversion = false
+            } else if t.dirty {
+                self.message = "标签已关闭 · 未保存内容仍保留，重新打开可继续编辑".into()
+            }
+        }
+        self.focus_view(w, cx)
+    }
+    fn strip(&self, g: &Group, cx: &Context<Self>) -> impl IntoElement {
+        let p = self.p;
+        div()
+            .id("tabs")
+            .flex()
+            .flex_shrink_0()
+            .overflow_x_scroll()
+            .track_scroll(&g.strip)
+            .h(px(32.))
+            .w_full()
+            .bg(p.panel)
+            .children(g.keys.iter().map(|&key| {
+                let i = key.index();
+                let t = &self.tabs[i];
+                let id = i * 2 + usize::from(key.preview());
+                let eye = !key.preview() && !storage::markdown(&t.doc.path);
+                let selected = key == g.active;
+                div()
+                    .id(("tab", id))
+                    .flex()
+                    .flex_shrink_0()
+                    .items_center()
+                    .gap_2()
+                    .px_2()
+                    .h_full()
+                    .border_r_1()
+                    .border_color(p.line)
+                    .text_size(px(13.))
+                    .text_color(p.muted)
+                    .when(selected, |d| {
+                        d.relative().bg(p.bg).text_color(p.ink).child(
+                            div().absolute().top_0().left_0().w_full().h(px(2.)).bg(
+                                if self.layout.focused == Some(key) {
+                                    p.accent
+                                } else {
+                                    p.muted
+                                },
+                            ),
+                        )
+                    })
+                    .hover(move |d| d.text_color(p.ink))
+                    .child(div().max_w(px(220.)).truncate().child(self.label(key)))
+                    .when(eye, |d| {
+                        let opened = self.layout.owner(Key::Preview(i)).is_some();
+                        d.child(
+                            div()
+                                .id(("eye", i))
+                                .rounded_sm()
+                                .hover(move |d| d.bg(p.hover))
+                                .child(
+                                    icon(if opened {
+                                        IconName::Eye
+                                    } else {
+                                        IconName::EyeOff
+                                    })
+                                    .size(px(14.))
+                                    .text_color(p.muted),
+                                )
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    cx.stop_propagation();
+                                    this.run(Cmd::Tab(Key::Preview(i)), w, cx)
+                                })),
+                        )
+                    })
+                    .child(
+                        div()
+                            .id(("close", id))
+                            .size(px(18.))
+                            .rounded_sm()
+                            .flex()
+                            .justify_center()
+                            .items_center()
+                            .hover(move |d| d.bg(p.hover))
+                            .child(if !key.preview() && t.dirty {
+                                "●"
+                            } else {
+                                "×"
+                            })
+                            .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                cx.stop_propagation();
+                                this.run(Cmd::Close(key, Scope::One), w, cx)
+                            })),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, _, _| {
+                            this.gesture = Some(Gesture::Tab {
+                                key,
+                                start: e.position,
+                                drag: None,
+                            })
+                        }),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |this, _, _, _| this.gesture = Some(Gesture::Middle(key))),
+                    )
+                    .on_mouse_up(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                            this.nav.close();
+                            this.tab_menu = Some(Popup {
+                                key,
+                                pos: e.position,
+                                selected: None,
+                            });
+                            cx.notify()
+                        }),
+                    )
+            }))
+    }
+
+    pub fn node_view(&self, n: &Node, cx: &mut Context<Self>) -> AnyElement {
+        let bounds = n.region.bounds.clone();
+        let id = n.region.id;
+        let p = self.p;
+        let view = div()
+            .id(("pane", id))
+            .relative()
+            .flex()
+            .size_full()
+            .min_w_0()
+            .min_h_0()
+            .overflow_hidden()
+            .child(
+                canvas(move |b, _, _| bounds.set(b), |_, _, _, _| {})
+                    .absolute()
+                    .size_full(),
+            );
+        match &n.kind {
+            Kind::Leaf(g) => {
+                let key = g.active;
+                let body = match key {
+                    Key::Source(i) => self.source(i, cx),
+                    Key::Preview(i) => self.preview(i, cx),
+                };
+                view.flex_col()
+                    .child(self.strip(g, cx))
+                    .child(
+                        body.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                            if this.layout.focused != Some(key) {
+                                this.layout.focused = Some(key);
+                                this.active = key.index();
+                                cx.notify()
+                            }
+                        })),
+                    )
+                    .into_any_element()
+            }
+            Kind::Split {
+                rows,
+                share,
+                children,
+            } => {
+                let part = |weight: f32| {
+                    let mut cell = div().min_w_0().min_h_0().flex_basis(px(0.));
+                    cell.style().flex_grow = Some(weight);
+                    cell
+                };
+                let split = div()
+                    .id(("split", id))
+                    .flex_shrink_0()
+                    .bg(p.line)
+                    .hover(move |d| d.bg(p.accent))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.gesture = Some(Gesture::Resize(id));
+                            cx.stop_propagation()
+                        }),
+                    );
+                let split = if *rows {
+                    split.h(px(4.)).w_full().cursor_row_resize()
+                } else {
+                    split.w(px(4.)).h_full().cursor_col_resize()
+                };
+                view.when(*rows, |d| d.flex_col())
+                    .child(part(*share).child(self.node_view(&children[0], cx)))
+                    .child(split)
+                    .child(part(1. - share).child(self.node_view(&children[1], cx)))
+                    .into_any_element()
+            }
+        }
+    }
+    fn popup_rows(&self, key: Key) -> Vec<(&'static str, Cmd, bool)> {
+        let mut rows = vec![];
+        if key.preview() {
+            let t = &self.tabs[key.index()];
+            rows.push((
+                if t.pdf.is_none() {
+                    "导出 PDF（无 PDF）"
+                } else if t.failed {
+                    "导出 PDF（上次成功版本）"
+                } else {
+                    "导出 PDF"
+                },
+                Cmd::Export(key.index()),
+                t.pdf.is_some(),
+            ))
+        }
+        if let Some((_, g)) = self.layout.owner(key) {
+            for (name, scope) in [
+                ("全部关闭", Scope::All),
+                ("关闭其他标签", Scope::Others),
+                ("关闭左侧标签", Scope::Left),
+                ("关闭右侧标签", Scope::Right),
+            ] {
+                rows.push((
+                    name,
+                    Cmd::Close(key, scope),
+                    !g.range(key, scope).is_empty(),
+                ))
+            }
+        }
+        rows
+    }
+    pub fn popup_key(&mut self, k: &str, w: &mut Window, cx: &mut Context<Self>) {
+        let Some(mut popup) = self.tab_menu else {
+            return;
+        };
+        let rows = self.popup_rows(popup.key);
+        let enabled: Vec<_> = rows
+            .iter()
+            .enumerate()
+            .filter_map(|(i, row)| row.2.then_some(i))
+            .collect();
+        let index = enabled.iter().position(|&i| popup.selected == Some(i));
+        let n = enabled.len();
+        if n == 0 {
+            return;
+        }
+        popup.selected = match k {
+            "home" => enabled.first().copied(),
+            "end" => enabled.last().copied(),
+            "down" => Some(enabled[index.map_or(0, |i| (i + 1) % n)]),
+            "up" => Some(enabled[index.map_or(n - 1, |i| (i + n - 1) % n)]),
+            "enter" | "space" => {
+                if let Some(i) = index {
+                    self.run(rows[enabled[i]].1.clone(), w, cx)
+                }
+                return;
+            }
+            _ => return,
+        };
+        self.tab_menu = Some(popup);
+    }
+    pub fn tab_popup(&self, popup: Popup, w: &Window, cx: &Context<Self>) -> impl IntoElement {
+        let Popup { pos, key, selected } = popup;
+        let p = self.p;
+        let rows = self.popup_rows(key);
+        let size = w.viewport_size();
+        div()
+            .absolute()
+            .occlude()
+            .id("tab-popup")
+            .w(px(212.))
+            .left(pos.x.min(size.width - px(216.)).max(px(0.)))
+            .top(
+                pos.y
+                    .min(size.height - px(rows.len() as f32 * 28. + 12.))
+                    .max(px(0.)),
+            )
+            .bg(p.raised)
+            .rounded_md()
+            .border_1()
+            .border_color(p.line)
+            .shadow_md()
+            .p_1()
+            .on_mouse_down_out(cx.listener(|this, _, _, cx| {
+                this.tab_menu = None;
+                cx.notify()
+            }))
+            .children(
+                rows.into_iter()
+                    .enumerate()
+                    .map(|(i, (name, cmd, enabled))| {
+                        div()
+                            .id(("tab-action", i))
+                            .flex()
+                            .items_center()
+                            .h(px(28.))
+                            .rounded_sm()
+                            .px_2()
+                            .text_size(px(13.))
+                            .child(name)
+                            .when(!enabled, |d| d.text_color(p.disabled))
+                            .when(enabled, |d| {
+                                d.when(selected == Some(i), |d| d.bg(p.hover))
+                                    .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                        if let Some(menu) = &mut this.tab_menu
+                                            && menu.selected != Some(i)
+                                        {
+                                            menu.selected = Some(i);
+                                            cx.notify()
+                                        }
+                                    }))
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        this.run(cmd.clone(), w, cx)
+                                    }))
+                            })
+                    }),
+            )
+    }
+}

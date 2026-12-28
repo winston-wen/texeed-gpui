@@ -1,5 +1,9 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod dock;
+mod history;
+mod panes;
+use dock::{Key, Scope};
 mod editor;
 mod encoding;
 mod menu;
@@ -73,6 +77,7 @@ fn main() {
         })
         .detach();
         let window = cx.open_window(options, move |w, cx| {
+            w.set_window_title("TeXeed");
             let view = cx.new(|cx| {
                 let mut state = Workspace {
                     p,
@@ -91,6 +96,10 @@ fn main() {
                     nav: Navigation::default(),
                     tabs: vec![],
                     active: 0,
+                    layout: Default::default(),
+                    gesture: None,
+                    tab_menu: None,
+                    history_writable: true,
                     project: editor::Project::default(),
                     sidebar: true,
                     side: 0,
@@ -100,6 +109,7 @@ fn main() {
                 cx.observe_window_activation(w, |this: &mut Workspace, w, cx| {
                     if !w.is_window_active() {
                         this.nav.close();
+                        this.cancel_pointer();
                         cx.notify()
                     }
                 })
@@ -118,7 +128,6 @@ fn main() {
             w.on_window_should_close(cx, move |_, cx| {
                 weak.update(cx, |this, cx| this.finish(cx)).unwrap_or(true)
             });
-            w.set_window_title("TeXeed");
             cx.new(|cx| Root::new(view, w, cx))
         });
         cx.spawn(async move |cx| {
@@ -139,7 +148,7 @@ struct Tab {
     revision: u64,
     dirty: bool,
     pdf: Option<typeset::Pdf>,
-    show_pdf: bool,
+
     failed: bool,
     log: String,
     show_log: bool,
@@ -197,6 +206,10 @@ struct Workspace {
     message: String,
     tabs: Vec<Tab>,
     active: usize,
+    layout: dock::Layout,
+    gesture: Option<panes::Gesture>,
+    tab_menu: Option<panes::Popup>,
+    history_writable: bool,
     sidebar: bool,
     side: usize,
     building: Option<typeset::Running>,
@@ -242,6 +255,13 @@ impl Workspace {
             }
             Ok(true) => {}
         }
+        if let Err(e) = self.save_layout(cx) {
+            self.history_writable = false;
+            self.message = format!("保存分栏失败。{e:#} 再次退出将跳过布局保存。");
+            cx.notify();
+            return false;
+        }
+        self.cancel_pointer();
         self.stop_build();
         true
     }
@@ -254,6 +274,7 @@ impl Workspace {
         Ok(())
     }
     fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {
+        self.tab_menu = None;
         if let Cmd::Panel(panel) = cmd {
             self.nav.show(panel)
         } else if cmd == Cmd::Back {
@@ -357,8 +378,8 @@ impl Workspace {
                 }
             }
             Cmd::Visit(path) => self.open(&path, true, w, cx)?,
-            Cmd::Tab(i) => self.activate(i, w, cx),
-            Cmd::Close(i) => self.close_tab(i, w, cx)?,
+            Cmd::Tab(key) => self.activate(key, w, cx),
+            Cmd::Close(key, scope) => self.close_views(key, scope, w, cx),
             Cmd::Exit => {
                 if self.finish(cx) {
                     w.remove_window()
@@ -401,8 +422,11 @@ impl Workspace {
                 }
             }
             Cmd::Preview => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
-                    t.show_pdf = true
+                if let Some(t) = self.current() {
+                    if storage::markdown(&t.doc.path) {
+                        anyhow::bail!("Markdown 文档在编辑区实时排版。")
+                    }
+                    self.activate(Key::Preview(self.active), w, cx)
                 }
             }
             Cmd::Jump(line) => {
@@ -511,7 +535,20 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(Self::modifiers))
             .capture_any_mouse_down(cx.listener(|this, _, _, _| this.nav.alt = false))
+            .capture_any_mouse_up(cx.listener(Self::release_pointer))
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _, _, cx| {
+                    if this.gesture.take().is_some() {
+                        cx.notify()
+                    }
+                }),
+            )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if this.gesture.is_some() {
+                    this.move_pointer(e, cx);
+                    return;
+                }
                 if w.is_fullscreen()
                     && !this.nav.revealed
                     && e.pressed_button.is_none()
@@ -556,5 +593,9 @@ impl Render for Workspace {
                 )
             })
             .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))
+            .when_some(self.tab_menu, |d, popup| {
+                d.child(self.tab_popup(popup, w, cx))
+            })
+            .when_some(self.drag_overlay(w), |d, layer| d.child(layer))
     }
 }
