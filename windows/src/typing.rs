@@ -223,7 +223,11 @@ fn pair(
     let before = rope.slice(pos - rope.offset_to_point(pos).column..pos);
     let after: String = rope.chars_at(pos).take(2).collect();
     let fresh = seq.0.get() == Some((Kind::Slash, pos));
-    let code = geometry.and_then(|g| g.code_action(range.clone(), text.chars().next().unwrap()));
+    let code = geometry.and_then(|g| {
+        let key = text.chars().next()?;
+        g.code_action(range.clone(), key)
+            .or_else(|| g.prose_action(range.clone(), key).map(Some))
+    });
     let Some(action) = code.unwrap_or_else(|| {
         delimiter(
             syntax,

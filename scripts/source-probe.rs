@@ -1,4 +1,10 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f8"|"f4"|"f2") && std::path::Path::new("prose-test").is_file(){
+    let key=match k {"f8"=>"ctrl-k","f4"=>"shift-left",_=>"shift-right"};
+    w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});
+    cx.stop_propagation();
+    return
+}
 if k=="f8" && std::path::Path::new("find-test").is_file(){
     w.defer(cx,move|w,cx|{
         w.dispatch_keystroke(Keystroke::parse("ctrl-f").unwrap(),cx);

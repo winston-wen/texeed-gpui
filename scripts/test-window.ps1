@@ -1,4 +1,4 @@
-param([ValidateSet('ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -165,7 +165,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -306,6 +306,22 @@ if($Scene -in @('document','editing','pages','print','markdown','celltools','cel
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'gaps'){
+        $file=Join-Path $project 'gaps.md'
+        $nl=[string][char]10
+        $base='甲'+$nl*5+'乙'+$nl+$nl+'丙'+$nl+$nl+'- [x] 导读'+$nl+'- [ ] 下文'+$nl+$nl+'- $abc$'
+        [IO.File]::WriteAllText($file,$base.Replace($nl,[Environment]::NewLine))
+    }
+    if($Scene -eq 'prose'){
+        $file=Join-Path $project 'prose.md'
+        $nl=[string][char]10
+        $ticks=[string][char]96
+        $second=$nl+$nl+'链接'+$nl+$nl
+        $third='行内 '+$ticks+'beta'+$ticks+' 和其他内容'
+        $base='第一段'+$second+$third
+        Set-Content "$fixture/prose-test" 'prose'
+        [IO.File]::WriteAllText($file,$base)
     }
     if($Scene -eq 'ink'){
         $file=Join-Path $project 'ink.md'
@@ -906,6 +922,116 @@ try{
             Send-Pointer 0x205 0 $x $b
             Save-Frame "$Probe-$dir-idle"
         }
+    }
+    if($Scene -eq 'gaps'){
+        function Test-Gap([string]$name,[int]$at,[string]$want=$base){
+            Save-Frame $name
+            Send-WindowKey 123
+            $v=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $v|ConvertTo-Json -Depth 5|Set-Content "$fixture/$name.json"
+            if($v.text -cne $want -or $at -ne $v.cursor){throw "Gap $name at $($v.cursor) expected $at in $($v.text)"}
+        }
+        Send-WindowClick 349 111
+        Send-WindowKey 35
+        Send-WindowKey 39
+        Test-Gap first 5
+        Send-WindowKey 39
+        Test-Gap second 6
+        Send-WindowKey 118
+        Test-Gap source 6
+        Send-WindowKey 39
+        Test-Gap last 7
+        Send-WindowKey 118
+        Test-Gap snap 8
+        Send-WindowKey 37
+        Test-Gap backwards 6
+        Send-WindowClick 351 161
+        Test-Gap click 5
+        Send-ChatText '新'
+        Test-Gap typing 8 ('甲'+$nl+$nl+'新'+$nl*3+$base.Substring(6))
+        Send-WindowKey 116
+        Send-WindowClick 349 111
+        Send-WindowKey 35
+        Send-WindowKey 46
+        Test-Gap delete 3 ('甲'+$nl*4+$base.Substring(6))
+        Send-WindowKey 46
+        Test-Gap single 3 ('甲'+$nl*2+$base.Substring(6))
+        Send-WindowKey 13
+        Test-Gap created 5 ('甲'+$nl*4+$base.Substring(6))
+        Send-WindowKey 8
+        Test-Gap removed 3 ('甲'+$nl*2+$base.Substring(6))
+        Send-WindowKey 46
+        $joined='甲'+$base.Substring(6)
+        Test-Gap joined 3 $joined
+        Send-WindowClick 395 215
+        Send-WindowKey 35
+        Send-WindowKey 46
+        $tasks=$joined.Replace(('导读'+$nl+'- [ ] 下文'),'导读下文')
+        Test-Gap tasks ([Text.Encoding]::UTF8.GetByteCount($tasks.Split('下文')[0])) $tasks
+        Send-WindowClick 379 263
+        Send-WindowKey 35
+        Send-WindowKey 37
+        Send-WindowKey 37
+        Send-WindowKey 9
+        $final=$tasks.Replace('abc',('ab'+[string][char]9+'c'))
+        Test-Gap math ([Text.Encoding]::UTF8.GetByteCount($final)-2) $final
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 650
+        if([IO.File]::ReadAllText($file) -cne $final.Replace($nl,[Environment]::NewLine)){throw 'Saved source lost CRLF'}
+        $sourceSaved=$true
+    }
+    if($Scene -eq 'prose'){
+        function Test-Prose([string]$name,[string]$want,[string]$left){
+            Save-Frame $name
+            Send-WindowKey 123
+            $v=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $v|ConvertTo-Json -Depth 5|Set-Content "$fixture/$name.json"
+            if($v.text -cne $want -or ($left -and $v.cursor -ne [Text.Encoding]::UTF8.GetByteCount($left))){throw "Bad source at $name. $($v.text) at $($v.cursor)"}
+        }
+        Send-WindowClick 349 111
+        Send-WindowKey 35
+        Send-ChatText '('
+        Test-Prose paired $base.Replace('第一段','第一段()') '第一段('
+        Send-WindowKey 8
+        Test-Prose empty $base '第一段'
+        $first='第一段((x)) [x](x)'
+        Send-ChatText '((x)) [x](x)'
+        Test-Prose rapid ($first+$second+$third) $first
+        Send-WindowClick 351 162
+        Send-WindowKey 35
+        Send-WindowKey 115
+        Send-WindowKey 115
+        Send-ChatText '['
+        $prefix=$first+$nl+$nl
+        Test-Prose wrapped ($prefix+'[链接]'+$nl+$nl+$third) ($prefix+'[')
+        Send-WindowKey 116
+        Test-Prose back ($first+$second+$third)
+        Send-WindowClick 351 162
+        Send-WindowKey 35
+        Send-WindowKey 115
+        Send-WindowKey 115
+        Send-WindowKey 119
+        $suffix=$nl+$nl+$third
+        Test-Prose link ($prefix+'[链接]()'+$suffix) ($prefix+'[链接](')
+        Send-ChatText 'note.md'
+        Test-Prose address ($prefix+'[链接](note.md)'+$suffix) ($prefix+'[链接](note.md')
+        Send-WindowKey 36
+        Send-WindowKey 39
+        Send-WindowKey 39
+        Send-WindowKey 13
+        $parts=$prefix+'[链](note.md)'+$nl+$nl+'[接](note.md)'
+        Test-Prose separate ($parts+$suffix) ($prefix+'[链](note.md)'+$nl+$nl+'[')
+        Send-WindowClick 351 265
+        Send-WindowKey 36
+        foreach($j in 1..6){Send-WindowKey 39}
+        Send-WindowKey 13
+        $left=$parts+$nl+$nl+'行内 '+$ticks+'be'+$ticks+$nl+$nl+$ticks
+        $final=$left+'ta'+$ticks+' 和其他内容'
+        Test-Prose inline $final $left
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 500
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $final){throw 'Saved source differs'}
+        $sourceSaved=$true
     }
     if($Scene -eq 'ink' -and $Probe -eq 'keys'){
         function Test-Ink([string]$name,[string]$expected){
@@ -3269,7 +3395,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'source','command','reload','batch','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'source','command','reload','batch','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

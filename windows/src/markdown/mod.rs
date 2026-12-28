@@ -14,7 +14,10 @@ mod indent;
 pub(crate) mod ink;
 pub(crate) use grid::Target as GridTarget;
 mod links;
+mod paragraph;
 mod picture;
+mod prose;
+mod split;
 pub(crate) use grid::cell_input;
 mod table;
 mod view;
@@ -386,11 +389,20 @@ impl Workspace {
         if page.instant {
             page.focused = true;
             page.refresh(e.value());
-            page.reveal(e.cursor())
+            let at = e.cursor();
+            let dest = if e.selected_range().is_empty() {
+                page.doc.snap(&page.text, at)
+            } else {
+                at
+            };
+            if dest != at {
+                page.select(&tab.editor, dest, dest, w, cx);
+            }
+            page.reveal(dest)
         } else {
             page.blink = None
         }
-        e.focus_handle(cx).focus(w, cx);
+        tab.editor.read(cx).focus_handle(cx).focus(w, cx);
         cx.notify()
     }
     pub fn markdown_caret(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {

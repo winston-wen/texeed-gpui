@@ -18,7 +18,7 @@ pub(super) fn change(range: Range<usize>, text: impl Into<String>) -> Edit {
         cell: false,
     }
 }
-fn next_number(marker: &str) -> String {
+pub(super) fn next_number(marker: &str) -> String {
     if marker.len() == 1 {
         return marker.into();
     }
@@ -94,6 +94,11 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
         }
         let indent = &s[..s.len() - s.trim_start().len()];
         return change(selection, format!("\n{indent}"));
+    }
+    if matches!(doc.block(n), Some(Block::Line(_)))
+        && let Some(op) = split::formatted(text, &r, &selection, soft)
+    {
+        return op;
     }
     if soft
         || (matches!(doc.block(n), Some(Block::Equation { .. }))
@@ -268,6 +273,16 @@ impl Page {
         }
         let row = &self.doc.lines[n];
         if key.modifiers.control {
+            if k == "k"
+                && !key.modifiers.shift
+                && self.cell.is_none()
+                && !matches!(self.doc.block(n), Some(Block::Code(_)))
+            {
+                if let Some(op) = self.link_edit(selected) {
+                    edit(editor, op, w, cx)
+                }
+                return true;
+            }
             if k == "a"
                 && self.geometry.outside.get().is_none()
                 && !key.modifiers.shift
@@ -314,7 +329,14 @@ impl Page {
             return false;
         }
         match k {
-            "tab" if LIST.is_match(&self.text[row.clone()]) => {
+            "tab" if !key.modifiers.shift && self.doc.math_selection(&selected) => {
+                edit(editor, change(selected, "\t"), w, cx);
+                true
+            }
+            "tab"
+                if !matches!(self.doc.block(n), Some(Block::Code(_)))
+                    && LIST.is_match(&self.text[row.clone()]) =>
+            {
                 if let Some(change) =
                     indent(&self.doc, &self.text, n, selected, key.modifiers.shift)
                 {
@@ -332,7 +354,7 @@ impl Page {
                 let back = k == "backspace";
                 if back
                     && !key.modifiers.shift
-                    && let Some(op) = self.empty_pair(at)
+                    && let Some(op) = self.empty_pair(at).or_else(|| self.remove_pair(at))
                 {
                     edit(editor, op, w, cx);
                     return true;
@@ -340,19 +362,12 @@ impl Page {
                 if matches!(self.doc.block(n), Some(Block::Code(_))) {
                     return false;
                 }
-                let edge = if back { row.start } else { row.end };
-                if at != edge {
-                    return false;
-                }
-                let r = if back && self.text[..at].ends_with("\n\n") {
-                    at - 2..at
-                } else if !back && self.text[at..].starts_with("\n\n") {
-                    at..at + 2
+                if let Some(op) = self.doc.join(&self.text, at, back) {
+                    edit(editor, op, w, cx);
+                    true
                 } else {
-                    return false;
-                };
-                edit(editor, change(r, ""), w, cx);
-                true
+                    false
+                }
             }
             "up" | "down" | "home" | "end" | "left" | "right" => {
                 let target = if matches!(k, "left" | "right") {
@@ -432,6 +447,19 @@ impl Workspace {
             let tab = &mut self.tabs[i];
             let page = tab.markdown.as_mut().unwrap();
             let editor = tab.editor.read(cx);
+            if editor.is_editable()
+                && let Some(text) = item.text()
+                && let Some(op) = page
+                    .doc
+                    .paste_inline(&page.text, editor.selected_range(), &text)
+            {
+                tab.sequence.stop(&tab.editor, cx);
+                if !op.range.is_empty() || !op.text.is_empty() {
+                    edit(&tab.editor, op, w, cx)
+                }
+                cx.notify();
+                return true;
+            }
             if editor.is_editable()
                 && grid::has_table()
                 && let Some(text) = item.text()
