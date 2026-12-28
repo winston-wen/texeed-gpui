@@ -9,6 +9,7 @@ mod markdown;
 mod pan;
 mod panes;
 mod pdfium;
+mod printing;
 mod project;
 mod rail;
 mod rename;
@@ -555,7 +556,8 @@ impl Workspace {
             Cmd::Help => self.message =
                 "Ctrl+O 打开文档    Ctrl+N 新建文档    Ctrl+S 保存    Ctrl+Enter 编译    F11 全屏"
                     .into(),
-            _ => anyhow::bail!("该功能尚未移植到 GPUI。"),
+            Cmd::Print => self.print_dialog(w, cx)?,
+            Cmd::Panel(_) | Cmd::Back => unreachable!("navigation handled in run"),
         }
         Ok(())
     }

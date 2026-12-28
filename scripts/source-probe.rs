@@ -1,4 +1,11 @@
 // Inject only in the temporary keyboard test executable.
+if k=="f2" && std::path::Path::new("print-test").is_file(){
+    w.defer(cx,move|w,cx|{
+        w.dispatch_keystroke(Keystroke::parse("ctrl-p").unwrap(),cx);
+    });
+    cx.stop_propagation();
+    return
+}
 if k=="f8" && (std::path::Path::new("follow-test").is_file()||std::path::Path::new("code-test").is_file()){
     w.defer(cx,move|w,cx|{
         let position=w.mouse_position();

@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -151,7 +151,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -190,7 +190,11 @@ if($Scene -in @('document','editing','pages','markdown','instant','pan','table',
         Set-Content $file @('\documentclass{article}','\begin{document}','Page one.\newpage','\input{part}','\newpage Page three.','\end{document}') -Encoding utf8NoBOM
         Set-Content "$project/part.tex" @('% child','Second page.') -Encoding utf8NoBOM
     }
-    if($Scene -eq 'pages' -or ($Scene -eq 'pan' -and $Probe -eq 'pdf')){
+    if($Scene -eq 'print' -and $Probe -eq 'keys'){
+        $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+        Set-Content "$fixture/print-test" 'Printing with Ctrl+P'
+    }
+    if($Scene -in 'pages','print' -or ($Scene -eq 'pan' -and $Probe -eq 'pdf')){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
     }
     if($Scene -eq 'dock'){
@@ -290,6 +294,56 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'print'){
+        if($Probe -eq 'keys'){
+            Send-WindowKey 113
+        }else{
+            Send-WindowClick 61 22
+            Save-Frame 'file'
+            Send-WindowClick 143 261
+        }
+        Start-Sleep -Milliseconds 1650
+        Save-Frame 'print'
+        function Show-PrintOption([int]$x,[int]$y,[string]$name){
+            Send-WindowClick $x $y
+            Start-Sleep -Milliseconds 650
+            Save-Frame $name
+        }
+        Show-PrintOption 663 76 'next'
+        Show-PrintOption 544 76 'previous'
+        Show-PrintOption 233 310 'multiple'
+        Show-PrintOption 345 310 'booklet'
+        Show-PrintOption 463 310 'poster'
+        Show-PrintOption 125 310 'single'
+        Show-PrintOption 329 177 'region'
+        Show-PrintOption 82 177 'all'
+        Show-PrintOption 120 668 'setup'
+        Show-PrintOption 136 112 'a3'
+        Show-PrintOption 1045 668 'cancel-setup'
+        Show-PrintOption 212 668 'advanced'
+        Show-PrintOption 1045 668 'cancel-advanced'
+        Show-PrintOption 296 668 'large'
+        Show-PrintOption 1105 76 'zoomed'
+        Send-WindowKey 27
+        Start-Sleep -Milliseconds 750
+        Save-Frame 'returned'
+        Send-WindowKey 116
+        Start-Sleep -Milliseconds 800
+        Save-Frame 'refreshed'
+        Show-PrintOption 409 366 'actual'
+        $pt=New-Object WindowCheck+Rect
+        if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+        $xy=(([int](409*$scale)+$pt.Left) -band 0xffff) -bor (([int](366*$scale)+$pt.Top) -shl 16)
+        [void][WindowCheck]::PostMessage($hwnd,0x20a,(120 -shl 16),$xy)
+        Start-Sleep -Milliseconds 1100
+        Save-Frame 'wheel'
+        Send-WindowKey 116
+        Start-Sleep -Milliseconds 900
+        Save-Frame 'keep'
+        Send-WindowKey 27
+        Start-Sleep -Milliseconds 520
+        Save-Frame 'closed'
+    }
     if($Scene -eq 'rail'){
         $orderFile=Join-Path $project '.texeed/sidebar-order.json'
         if(!$Restore){
@@ -1419,6 +1473,21 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'print'){
+    foreach($frame in 'previous','single','all','cancel-setup','cancel-advanced','returned','refreshed'){
+        Compare-Region print $frame 0.539 0.14 0.316 0.62
+    }
+    foreach($frame in 'next','multiple','booklet','poster','region','large','closed'){
+        Compare-Region print $frame 0.539 0.14 0.316 0.62 $false
+    }
+    Compare-Region actual wheel 0.539 0.14 0.316 0.62 $false
+    Compare-Region wheel keep 0.539 0.14 0.316 0.62
+    Compare-Region refreshed actual 0.34 0.433 0.015 0.023 $false
+    Compare-Region actual wheel 0.34 0.433 0.015 0.023
+    Compare-Region large zoomed 0.31 0.15 0.38 0.58 $false
+    Compare-Region setup a3 0.06 0.11 0.33 0.40 $false
+    Compare-Region print advanced 0.06 0.11 0.33 0.40 $false
 }
 if($Scene -eq 'options' -and !$Restore){
     Compare-Region initial cancelled 0.75 0.11 0.23 0.73

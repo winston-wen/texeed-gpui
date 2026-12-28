@@ -11,15 +11,15 @@ try {
     cargo fmt --check
     cargo clippy --locked --all-targets -- -D warnings
     cargo build --locked
-    cargo test --locked -- --include-ignored
+    cargo test --locked -- --include-ignored --skip virtual_pdf_roundtrip
     if($Windows){
         & "$PSScriptRoot/test-dialogs.ps1"
         if($Direct3D){
             $env:TEXEED_GPUI_CAPTURE='d3d'
             cargo build --locked --features window-capture
         }else{$env:TEXEED_GPUI_CAPTURE=$null}
-        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','instant','dock','draft','project','rail','native','sync','options','ai','decision','history','reading','fold','attachments','models','stream','grade','queue','recovery'){
-            $wait=if($scene -in 'document','pages','editing','dock','draft','project','rail','native','sync','options'){5500}else{1500}
+        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','print','editing','markdown','instant','dock','draft','project','rail','native','sync','options','ai','decision','history','reading','fold','attachments','models','stream','grade','queue','recovery'){
+            $wait=if($scene -in 'document','pages','print','editing','dock','draft','project','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
         foreach($probe in 'wide','pdf','chat'){

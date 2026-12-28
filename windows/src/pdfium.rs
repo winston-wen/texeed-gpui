@@ -58,6 +58,8 @@ api! {
     FPDFPage_CountObjects(Handle)->i32;
     FPDFPage_GetObject(Handle,i32)->Handle;
     FPDFPageObj_GetType(Handle)->i32;
+    FPDFPageObj_GetIsActive(Handle,*mut i32)->i32;
+    FPDFPageObj_SetIsActive(Handle,i32)->i32;
     FPDFPageObj_GetBounds(Handle,*mut f32,*mut f32,*mut f32,*mut f32)->i32;
     FPDF_PageToDevice(Handle,i32,i32,i32,i32,i32,f64,f64,*mut i32,*mut i32)->i32;
     FPDFBitmap_CreateEx(i32,i32,i32,Handle,i32)->Handle;
@@ -313,5 +315,97 @@ impl Page<'_> {
             }
         }
         Ok(bytes)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PrintContent {
+    All,
+    Document,
+    Annotations,
+}
+
+impl Document {
+    /// The caller passes a tightly packed clip of the destination. PDFium
+    /// rasterizes this clip directly at output resolution, even on posters.
+    pub fn print_clip(
+        &self,
+        n: usize,
+        content: PrintContent,
+        origin: [f64; 2],
+        scale: f64,
+        size: [usize; 2],
+    ) -> Result<Vec<u8>> {
+        self.page(n, |p| {
+            let [w, h] = size;
+            ensure!(
+                w > 0 && h > 0 && w.checked_mul(h).is_some_and(|s| s <= 32 * 1024 * 1024),
+                "打印区域过大。"
+            );
+            let [pw, ph] = p.paper.map(|v| f64::from(v) * scale);
+            ensure!(
+                [pw, ph, origin[0].abs(), origin[1].abs()]
+                    .iter()
+                    .all(|&v| v.is_finite() && v < 1e9),
+                "打印倍率过大。"
+            );
+            let mut data = vec![255; w * h * 4];
+            let mut hidden = Vec::new();
+            // SAFETY: page and object handles stay under the PDFium gate.
+            // The bitmap borrows only data and is released before returning.
+            unsafe {
+                let mut run = || -> Result<()> {
+                    if content == PrintContent::Annotations {
+                        for index in 0..(p.api.FPDFPage_CountObjects)(p.native) {
+                            let o = (p.api.FPDFPage_GetObject)(p.native, index);
+                            let mut active = 0;
+                            ensure!(
+                                !o.is_null()
+                                    && (p.api.FPDFPageObj_GetIsActive)(o, &mut active) != 0,
+                                "无法读取 PDF 内容状态。"
+                            );
+                            if active != 0 {
+                                ensure!(
+                                    (p.api.FPDFPageObj_SetIsActive)(o, 0) != 0,
+                                    "无法分离 PDF 批注。"
+                                );
+                                hidden.push(o)
+                            }
+                        }
+                    }
+                    let bitmap = (p.api.FPDFBitmap_CreateEx)(
+                        w as i32,
+                        h as i32,
+                        4,
+                        data.as_mut_ptr().cast(),
+                        (w * 4) as i32,
+                    );
+                    ensure!(!bitmap.is_null(), "无法创建打印图像。");
+                    let flags = if content == PrintContent::Document {
+                        0x800
+                    } else {
+                        0x801
+                    };
+                    (p.api.FPDF_RenderPageBitmap)(
+                        bitmap,
+                        p.native,
+                        origin[0].round() as i32,
+                        origin[1].round() as i32,
+                        pw.round().max(1.) as i32,
+                        ph.round().max(1.) as i32,
+                        0,
+                        flags,
+                    );
+                    (p.api.FPDFBitmap_Destroy)(bitmap);
+                    Ok(())
+                };
+                let result = run();
+                for o in hidden {
+                    (p.api.FPDFPageObj_SetIsActive)(o, 1);
+                }
+                result?;
+            }
+            Ok(data)
+        })
     }
 }
