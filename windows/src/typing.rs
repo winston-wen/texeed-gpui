@@ -494,6 +494,9 @@ impl Workspace {
             return;
         };
         t.sequence.stop(&t.editor, cx);
+        if t.editor.read(cx).completion_menu_state().open && k == "tab" {
+            return;
+        }
         if k == "backspace" && !m.modified() && backspace(t, w, cx)
             || k == "tab"
                 && !m.control

@@ -116,6 +116,7 @@ enum Event {
 struct Parsed {
     headings: Vec<Row>,
     labels: Vec<Row>,
+    citations: Vec<Row>,
     todos: Vec<Row>,
     events: Vec<Event>,
     inputs: Vec<(String, Kind)>,
@@ -159,6 +160,9 @@ fn parse(file: &Arc<PathBuf>, relative: &str, text: &str) -> Parsed {
         };
         let value = arg.trim();
         match cmd {
+            "bibitem" if !value.is_empty() => {
+                out.citations.push(Row::new(file, n, value, "bibitem"))
+            }
             "label" if !value.is_empty() => {
                 let detail = if heading.is_empty() {
                     relative.to_string()
@@ -197,6 +201,12 @@ fn parse(file: &Arc<PathBuf>, relative: &str, text: &str) -> Parsed {
         }
     }
     out.todos.extend(comments);
+    if file
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("bib"))
+    {
+        bibliography(file, &code, line, &mut out.citations)
+    }
     out
 }
 
@@ -302,6 +312,30 @@ impl Catalog {
         }
         let marks = bookmarks(root, &files);
         Self { files, marks }
+    }
+    pub fn references(&self, path: &Path, live: &str, cite: bool) -> Vec<Row> {
+        let mut rows = vec![];
+        let mut current = false;
+        let extend = |rows: &mut Vec<Row>, data: &Parsed| {
+            rows.extend_from_slice(if cite { &data.citations } else { &data.labels })
+        };
+        for f in &self.files {
+            if storage::same(path, &f.path) {
+                current = true;
+                if f.text != live {
+                    extend(&mut rows, &parse(&f.path, &f.relative, live));
+                    continue;
+                }
+            }
+            extend(&mut rows, &f.parsed)
+        }
+        if !current {
+            extend(
+                &mut rows,
+                &parse(&Arc::new(path.to_owned()), &path.to_string_lossy(), live),
+            )
+        }
+        rows
     }
     pub fn rows(&self, side: usize, active: &Path, query: &str) -> Vec<Row> {
         let mut results = vec![];
@@ -416,6 +450,63 @@ fn bookmarks(root: &Path, files: &[Arc<File>]) -> Vec<Row> {
     results
 }
 
+// Advance over a whole entry before looking for the next '@'. Addresses and
+// brace-protected text inside a field are not additional bibliography keys.
+fn bibliography(file: &Arc<PathBuf>, code: &str, line: impl Fn(usize) -> u32, out: &mut Vec<Row>) {
+    static ENTRY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"@([a-zA-Z]+)\s*([\{\(])").unwrap());
+    static TITLE: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r#"(?i)\btitle\s*=\s*[\{"]([^}"\r\n]+)"#).unwrap());
+    let mut pos = 0;
+    while let Some(c) = ENTRY.captures_at(code, pos) {
+        let name = &c[1];
+        let start = c.get(0).unwrap();
+        let outer = i32::from(&c[2] == "{");
+        let mut depth = outer;
+        let (mut escape, mut quote) = (false, false);
+        let mut end = code.len();
+        for (n, ch) in code[start.end()..].char_indices() {
+            if escape {
+                escape = false;
+                continue;
+            }
+            match ch {
+                '\\' => escape = true,
+                '"' => {
+                    if depth == outer {
+                        quote = !quote
+                    }
+                }
+                '{' => depth += 1,
+                '}' => depth -= 1,
+                ')' if outer == 0 && !quote && depth == 0 => depth = -1,
+                _ => {}
+            }
+            if depth < outer {
+                end = start.end() + n;
+                break;
+            }
+        }
+        pos = (end + 1).min(code.len());
+        if matches!(
+            name.to_ascii_lowercase().as_str(),
+            "string" | "comment" | "preamble"
+        ) {
+            continue;
+        }
+        let Some((key, fields)) = code[start.end()..end].split_once(',') else {
+            continue;
+        };
+        let key = key.trim();
+        if key.is_empty() || key.contains(char::is_whitespace) || key.contains(['{', '}', '=']) {
+            continue;
+        }
+        let detail = TITLE
+            .captures(fields)
+            .map_or_else(|| name.into(), |m| readable(&m[1]));
+        out.push(Row::new(file, line(start.start()), key, &detail))
+    }
+}
 #[cfg(test)]
 mod tests {
     use super::*;

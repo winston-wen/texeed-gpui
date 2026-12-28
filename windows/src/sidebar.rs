@@ -216,6 +216,9 @@ impl Index {
             ..Self::default()
         }
     }
+    pub fn catalog(&self) -> &Catalog {
+        &self.data
+    }
     pub fn focus_query(&self, w: &mut Window, cx: &mut App) {
         if let Some(fields) = &self.inputs {
             fields[0].read(cx).focus_handle(cx).focus(w, cx)
@@ -234,10 +237,11 @@ impl Index {
 }
 impl Workspace {
     pub fn refresh_index(&mut self, cx: &mut Context<Self>) {
-        if self.side == 1 || !self.sidebar || self.tabs.is_empty() {
+        if self.tabs.is_empty() || (!self.project.index.dirty && (self.side == 1 || !self.sidebar))
+        {
             return;
         }
-        let side = self.side;
+        let side = if self.sidebar { self.side } else { 1 };
         let active = &self.tabs[self.active].doc.path;
         let mode = (
             side,

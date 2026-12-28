@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','command','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop','follow','table','code'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop','follow','table','code','command'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -151,12 +151,19 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','command','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
     $file=Join-Path $project 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
+    if($Scene -eq 'command'){
+        $config.LivePreview=$false
+        Set-Content "$fixture/command-test" 'keyboard'
+        Set-Content $file @('\documentclass{article}','\begin{document}','  ','\input{child}','\bibliography{src}','\label{main:key}','% comment','\end{document}')
+        Set-Content "$project/child.tex" '\label{other:key}'
+        Set-Content "$project/src.bib" @('@book{foo,title={First book}}','@article{bar,title={Second}}')
+    }
     if($Scene -eq 'index'){
         $config.LivePreview=$false
         Set-Content $file @"
@@ -315,6 +322,78 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'help'){
+        Send-WindowClick 351 20
+        Save-Frame 'menu'
+        Send-WindowClick 378 57
+        Start-Sleep -Milliseconds 670
+        Save-Frame 'shortcuts'
+        Send-WindowKey 27
+        Start-Sleep -Milliseconds 560
+        Save-Frame 'returned'
+        Send-WindowClick 351 20
+        Send-WindowClick 379 85
+        Start-Sleep -Milliseconds 670
+        Save-Frame 'about'
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 560
+        Save-Frame 'dismissed'
+    }
+    if($Scene -eq 'command'){
+        function Snapshot-Completion([string]$frame){
+            Start-Sleep -Milliseconds 510
+            Send-WindowKey 123
+            Copy-Item "$fixture/source.json" "$fixture/$frame.json" -Force
+            Save-Frame $frame
+        }
+        Send-WindowClick 403 136
+        Send-WindowKey 35
+        Send-WindowKey 119
+        Snapshot-Completion explicit
+        Send-WindowKey 27
+        Snapshot-Completion escaped
+        Send-ChatText '\ref'
+        Snapshot-Completion reference
+        Send-WindowKey 9
+        Snapshot-Completion chained
+        Send-ChatText 'other'
+        Snapshot-Completion narrowed
+        Send-WindowKey 13
+        Snapshot-Completion inserted
+        Send-WindowKey 35
+        Send-ChatText ' \cite'
+        Send-WindowKey 13
+        Snapshot-Completion cite
+        Send-WindowKey 13
+        Send-ChatText ','
+        Snapshot-Completion remaining
+        Send-WindowKey 9
+        Send-WindowKey 35
+        Send-ChatText ' \itemiz'
+        Send-WindowKey 13
+        Snapshot-Completion environment
+        Send-WindowKey 116
+        Snapshot-Completion undo
+        Send-WindowKey 117
+        Snapshot-Completion redo
+        Send-ChatText 'Example'
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 3900
+        $sourceSaved=$true
+        foreach($pair in @('explicit:81','escaped:0','reference:1','chained:2','narrowed:1','inserted:0','cite:2','remaining:1','environment:0')){
+            $name,$count=$pair.Split(':')
+            $snapshot=Get-Content "$fixture/$name.json" -Raw|ConvertFrom-Json
+            if($snapshot.menu -ne ([int]$count -gt 0) -or ($snapshot.menu -and $snapshot.labels.Count -ne [int]$count)){throw "Unexpected completion for $name"}
+        }
+        $remaining=Get-Content "$fixture/remaining.json" -Raw|ConvertFrom-Json
+        if($remaining.labels[0] -ne 'bar'){throw 'Repeated citation was offered'}
+        $envText=Get-Content "$fixture/environment.json" -Raw|ConvertFrom-Json
+        $undo=Get-Content "$fixture/undo.json" -Raw|ConvertFrom-Json
+        $redo=Get-Content "$fixture/redo.json" -Raw|ConvertFrom-Json
+        if(!$undo.text.Contains('\itemiz') -or $undo.text.Contains('\begin{itemize}') -or $redo.text -cne $envText.text){throw 'Undo/redo crossed the completion boundary'}
+        $lines=Get-Content $file
+        if($lines[2] -cne '  \ref{other:key} \cite{foo,bar} \begin{itemize}' -or $lines[3] -cne '    \item Example' -or $lines[4] -cne '  \end{itemize}'){throw 'Wrong replacement range, indentation or snippet caret'}
+    }
     if($Scene -eq 'index' -and !$Restore){
         function Snapshot-Index([string]$frame){
             Send-Pointer 0x200 0 180 452
@@ -1467,7 +1546,7 @@ try{
         Send-WindowClick 357 84
         Send-WindowKey 36
         [void][WindowCheck]::PostMessage($hwnd,0x102,32,1)
-        Start-Sleep -Milliseconds 180
+        Start-Sleep -Milliseconds 510
         Save-Frame 'unsaved'
         Send-Pointer 0x207 16 315 56
         Send-Pointer 0x208 0 315 56
@@ -1492,7 +1571,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -eq 'source' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'source','command' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
@@ -1567,6 +1646,12 @@ if($Scene -eq 'index' -and !$Restore){
     Compare-Region opened jump 0.28 0.10 0.30 0.13 $false
     Compare-Region results again 0.05 0.15 0.17 0.06
 }
+if($Scene -eq 'help'){
+    Compare-Region initial shortcuts 0.39 0.365 0.235 0.24 $false
+    Compare-Region initial about 0.39 0.365 0.235 0.24 $false
+    Compare-Region initial returned 0.39 0.365 0.235 0.24
+    Compare-Region initial dismissed 0.39 0.365 0.235 0.24
+}
 if($Scene -eq 'print'){
     foreach($frame in 'previous','single','all','cancel-setup','cancel-advanced','returned','refreshed'){
         Compare-Region print $frame 0.539 0.14 0.316 0.62
@@ -1637,6 +1722,7 @@ if($Scene -in 'dock','pages' -and !$Restore){
     }
 }
 if($Scene -eq 'draft'){
+    Compare-Region initial unsaved 0.34 0.10 0.18 0.13 $false
     Compare-Region unsaved hidden 0.34 0.10 0.18 0.13 $false
     Compare-Region unsaved returned 0.34 0.10 0.18 0.13
 }

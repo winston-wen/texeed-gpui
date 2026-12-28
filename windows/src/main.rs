@@ -17,6 +17,8 @@ mod sidebar;
 use dock::{Key, Scope};
 #[cfg(feature = "window-capture")]
 mod capture;
+mod commands;
+mod completion;
 mod dialogs;
 mod editor;
 mod encoding;
@@ -208,6 +210,7 @@ struct Tab {
     inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
     _changes: Subscription,
+    _completion: Subscription,
     _watch: Subscription,
     sequence: typing::Sequence,
     _blur: Subscription,
@@ -555,10 +558,7 @@ impl Workspace {
                 self.activate(Key::History, w, cx)
             }
             Cmd::Chat(i) => self.open_chat(i, w, cx)?,
-            Cmd::About => self.message = format!("TeXeed · GPUI {}", env!("CARGO_PKG_VERSION")),
-            Cmd::Help => self.message =
-                "Ctrl+O 打开文档    Ctrl+N 新建文档    Ctrl+S 保存    Ctrl+Enter 编译    F11 全屏"
-                    .into(),
+            Cmd::About | Cmd::Help => self.information(cmd == Cmd::About, w, cx),
             Cmd::Print => self.print_dialog(w, cx)?,
             Cmd::Panel(_) | Cmd::Back => unreachable!("navigation handled in run"),
         }

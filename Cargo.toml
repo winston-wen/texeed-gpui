@@ -10,6 +10,7 @@ path = "windows/src/main.rs"
 
 [dependencies]
 libloading="0.8.9"
+lsp-types = "0.97"
 raw-window-handle = "0.6"
 base64 = "0.22"
 futures-channel = "0.3"

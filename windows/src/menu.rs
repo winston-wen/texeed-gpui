@@ -424,6 +424,13 @@ impl Workspace {
             if !event.is_held {
                 self.submit(i, None, w, cx)
             }
+        } else if m.control
+            && !m.alt
+            && !m.shift
+            && !m.platform
+            && k == "space"
+            && self.complete_command(w, cx)
+        {
         } else if m.control && !m.alt && !m.platform {
             cmd = Some(match (k, m.shift) {
                 ("t", false)

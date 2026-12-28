@@ -92,8 +92,10 @@ impl Workspace {
                 .soft_wrap(self.settings.word_wrap)
                 .default_value(doc.text.clone());
             syntax::install(&mut state, &doc.path, theme, cx);
+            state.lsp_mut().completion_menu.max_width = px(360.);
             state
         });
+        let completion = self.completion_watch(&editor, w, cx);
         let changes = cx.subscribe_in(
             &editor,
             w,
@@ -208,6 +210,7 @@ impl Workspace {
             inputs: None,
             editor,
             _changes: changes,
+            _completion: completion,
             _watch: watch,
             timer: None,
             revision: 0,

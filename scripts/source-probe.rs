@@ -58,13 +58,14 @@ if k == "f2" {
 }
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
-    let sample = serde_json::json!({"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range()});
+    let sample = serde_json::json!({"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return;
 }
 if let Some(shortcut) = match k {
     "f3"=>Some("ctrl-j"),
+    "f8" if std::path::Path::new("command-test").is_file()=>Some("ctrl-space"),
     "f5" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-home"),
     "f6" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-end"),
     "f5"=>Some("ctrl-z"), "f6"=>Some("ctrl-y"), "f7"=>Some("ctrl-/"),

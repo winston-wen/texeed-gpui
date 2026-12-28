@@ -6165,6 +6165,7 @@ dependencies = [
  "gpui_platform",
  "image",
  "libloading",
+ "lsp-types",
  "markdown",
  "raw-window-handle",
  "regex",
