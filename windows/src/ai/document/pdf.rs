@@ -420,13 +420,8 @@ impl Workspace {
         let hit = t.hit(pos);
         let point = pos - t.pages.scroll.offset();
         let has_pdf = t.pdf.is_some();
-        let label = if !has_pdf {
-            "导出 PDF（无 PDF）"
-        } else if t.failed {
-            "导出 PDF（上次成功版本）"
-        } else {
-            "导出 PDF"
-        };
+        let version = t.export_version();
+        let label = crate::export::label(version);
         let active = self.marking_document(Key::Preview(i));
         let selection = self.ai.notes.pdf.drag.is_some_and(|d| {
             d.slot == i && d.valid(t) && d.rect().is_some_and(|r| r.contains(&point))
@@ -487,9 +482,11 @@ impl Workspace {
             }
             menu.item(
                 PopupMenuItem::new(label)
-                    .disabled(!has_pdf)
+                    .disabled(version.is_none())
                     .on_click(move |_, w, cx| {
-                        let _ = owner.update(cx, |ws, cx| ws.run(Cmd::Export(i), w, cx));
+                        let _ = owner.update(cx, |ws, cx| {
+                            ws.run(Cmd::Export(i, version.map(std::sync::Arc::new)), w, cx)
+                        });
                     }),
             )
         });

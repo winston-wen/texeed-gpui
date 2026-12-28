@@ -25,6 +25,7 @@ pub enum Subject {
 #[derive(Clone, Copy)]
 pub struct Popup {
     key: Subject,
+    version: Option<export::Version>,
     pos: Pos,
     selected: Option<usize>,
 }
@@ -667,6 +668,11 @@ impl Workspace {
                             this.nav.close();
                             this.tab_menu = Some(Popup {
                                 key: Subject::Tab(key),
+                                version: if let Key::Preview(i) = key {
+                                    this.tabs.get(i).and_then(Tab::export_version)
+                                } else {
+                                    None
+                                },
                                 pos: e.position,
                                 selected: None,
                             });
@@ -824,29 +830,27 @@ impl Workspace {
         self.nav.close();
         self.tab_menu = Some(Popup {
             key: Subject::File(index),
+            version: None,
             pos,
             selected: None,
         });
         cx.notify()
     }
-    fn popup_rows(&self, subject: Subject) -> Vec<(&'static str, Cmd, bool)> {
+    fn popup_rows(
+        &self,
+        subject: Subject,
+        version: Option<export::Version>,
+    ) -> Vec<(&'static str, Cmd, bool)> {
         let key = match subject {
             Subject::Tab(k) => k,
             Subject::File(i) => return self.file_commands(i),
         };
         let mut rows = vec![];
         if key.preview() {
-            let t = &self.tabs[key.index()];
             rows.push((
-                if t.pdf.is_none() {
-                    "导出 PDF（无 PDF）"
-                } else if t.failed {
-                    "导出 PDF（上次成功版本）"
-                } else {
-                    "导出 PDF"
-                },
-                Cmd::Export(key.index()),
-                t.pdf.is_some(),
+                export::label(version),
+                Cmd::Export(key.index(), version.map(std::sync::Arc::new)),
+                version.is_some(),
             ))
         }
 
@@ -870,7 +874,7 @@ impl Workspace {
         let Some(mut popup) = self.tab_menu else {
             return;
         };
-        let rows = self.popup_rows(popup.key);
+        let rows = self.popup_rows(popup.key, popup.version);
         let enabled: Vec<_> = rows
             .iter()
             .enumerate()
@@ -897,9 +901,14 @@ impl Workspace {
         self.tab_menu = Some(popup);
     }
     pub fn tab_popup(&self, popup: Popup, w: &Window, cx: &Context<Self>) -> impl IntoElement {
-        let Popup { pos, key, selected } = popup;
+        let Popup {
+            pos,
+            key,
+            selected,
+            version,
+        } = popup;
         let p = self.p;
-        let rows = self.popup_rows(key);
+        let rows = self.popup_rows(key, version);
         let size = w.viewport_size();
         div()
             .absolute()

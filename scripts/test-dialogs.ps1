@@ -1,6 +1,6 @@
 # Run the real modal pickers on a private desktop. Never switch desktops or
 # inject keyboard input into another application.
-param([switch]$PlacementOnly)
+param([switch]$PlacementOnly,[switch]$ExportOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=(Resolve-Path "$root/target/debug/texeed-gpui.exe").Path
@@ -98,6 +98,61 @@ function Wait-PickerWindow([string]$Title){
 }
 try{
     $env:TEXEED_GPUI_HOME=$dir
+    if($ExportOnly){
+        $project=Join-Path $dir 'export'
+        New-Item -ItemType Directory $project | Out-Null
+        $file=Join-Path $project 'paper.tex'
+        $dest=Join-Path $project 'paper.pdf'
+        $source='\documentclass{article}\begin{document}Version one\end{document}'
+        Set-Content $file $source -Encoding utf8NoBOM
+        $proc=[Diagnostics.Process]::GetProcessById([PickerTest]::Start($name,$exe,$dir,$file))
+        [void]$proc.Handle
+        $main=Wait-PickerWindow 'export — TeXeed'
+        $scale=[PickerTest]::GetDpiForWindow($main)/96
+        function Send-PickerKey([int]$vk){
+            [void][PickerTest]::PostMessage($main,256,$vk,1)
+            [void][PickerTest]::PostMessage($main,257,$vk,-1073741823)
+            Start-Sleep -Milliseconds 310
+        }
+        function Wait-Build([string]$previous){
+            for($n=0;$n -lt 140;$n++){
+                Start-Sleep -Milliseconds 200
+                $item=Get-ChildItem $project -Recurse -Force -Filter 'preview.pdf'|Select-Object -First 1
+                if(!$item){continue}
+                $value=(Get-FileHash -LiteralPath $item.FullName -Algorithm SHA256).Hash
+                if($value -ne $previous){Start-Sleep -Milliseconds 900;return $value}
+            }
+            throw "No completed build in $project"
+        }
+        $hash=Wait-Build ''
+        foreach($action in 'cancel','change','save'){
+            $point=[int](64*$scale)+([int](20*$scale) -shl 16)
+            foreach($msg in 512,513,514){
+                [void][PickerTest]::PostMessage($main,$msg,[int]($msg -eq 513),$point)
+            }
+            Start-Sleep -Milliseconds 550
+            # End is Exit, then Print and Export. Enter the only enabled PDF.
+            foreach($vk in 35,38,38,39,36,13){Send-PickerKey $vk}
+            $dialog=Wait-PickerWindow '导出 PDF · paper.tex'
+            if([PickerTest]::IsWindowEnabled($main)){throw 'Export dialog is not modal'}
+            if($action -eq 'change'){
+                Set-Content $file $source.Replace('Version one','Version two') -Encoding utf8NoBOM
+                $hash=Wait-Build $hash
+            }
+            if($action -eq 'cancel'){[void][PickerTest]::PostMessage($dialog,16,0,0)}
+            else{[void][PickerTest]::PostMessage($dialog,273,1,0)}
+            for($n=0;$n -lt 80 -and ![PickerTest]::IsWindowEnabled($main);$n++){Start-Sleep -Milliseconds 100}
+            if(![PickerTest]::IsWindowEnabled($main)){throw "Export picker did not close on $action"}
+            Start-Sleep -Milliseconds 900
+            if($action -eq 'save'){
+                if((Get-FileHash -LiteralPath $dest -Algorithm SHA256).Hash -ne $hash){throw 'Wrong PDF output'}
+            }elseif(Test-Path $dest){throw "Unexpected export on $action"}
+            "Verified export $action"
+        }
+        [void][PickerTest]::PostMessage($main,16,0,0)
+        if(!$proc.WaitForExit(6000) -or $proc.ExitCode -ne 0){throw 'Failed to close export fixture'}
+        return
+    }
     if($PlacementOnly){
         $dpictx=[PickerTest]::SetThreadDpiAwarenessContext(-4)
         try{

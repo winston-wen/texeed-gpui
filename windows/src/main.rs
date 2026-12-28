@@ -25,6 +25,7 @@ mod dialogs;
 mod editor;
 mod encoding;
 mod engine;
+mod export;
 mod menu;
 mod options;
 mod pages;
@@ -598,7 +599,11 @@ impl Workspace {
                 self.stop_build();
                 self.message = "编译已取消".into()
             }
-            Cmd::Export(i) => self.choose_export(i, w, cx),
+            Cmd::Export(i, version) => {
+                if let Some(v) = version {
+                    self.choose_export(i, *v, w, cx)
+                }
+            }
             Cmd::Invert => {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     tab.pages.temporary_inversion = !tab.pages.temporary_inversion

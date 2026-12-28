@@ -154,6 +154,13 @@ if k=="f12"&&std::path::Path::new("drop-test").is_file(){
     cx.stop_propagation();
     return
 }
+if k=="f12" && std::path::Path::new("exports-test").is_file(){
+    let labels=self.nav.panel.map(|panel|self.rows(panel,w.is_fullscreen(),cx).into_iter().map(|r|(r.label,r.enabled)).collect::<Vec<_>>());
+    let sample=serde_json::json!({"panel": format!("{:?}",self.nav.panel),"labels":labels,"active":self.nav.row,"entries":self.tabs.iter().map(|t|(t.doc.path.display().to_string(),t.is_entry(),t.failed,t.pdf.is_some())).collect::<Vec<_>>()});
+    std::fs::write("exports.json",sample.to_string()).unwrap();
+    cx.stop_propagation();
+    return
+}
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
     let caret=self.current().unwrap().markdown.as_ref().and_then(|p| p.geometry()).and_then(|g| g.caret.get()).map(|b| [f32::from(b.left()),f32::from(b.top())]);

@@ -68,7 +68,7 @@ pub enum Cmd {
     Clear,
     Remove,
     Panel(Panel),
-    Export(usize),
+    Export(usize, Option<std::sync::Arc<export::Version>>),
     Tab(Key),
     Close(Key, Scope),
     Side(usize),
@@ -85,6 +85,7 @@ pub struct Navigation {
     pub row: Option<usize>,
     pub parent_row: Option<usize>,
     scroll: [ScrollHandle; 2],
+    exports: std::cell::OnceCell<Vec<Row>>,
     themes: std::cell::OnceCell<Vec<(String, String)>>,
 }
 impl Navigation {
@@ -106,6 +107,9 @@ impl Navigation {
             self.group = Some(i)
         }
         if self.panel != Some(panel) {
+            if panel == Panel::Export {
+                self.exports.take();
+            }
             if panel == Panel::Themes {
                 self.themes.take();
             }
@@ -176,6 +180,7 @@ impl Sheet {
         }
     }
 }
+#[derive(Clone)]
 struct Row {
     label: String,
     key: &'static str,
@@ -233,10 +238,17 @@ impl Workspace {
                 r("作为独立项目打开…", "", Separate),
                 r("最近打开", "", Panel(P::Recent)).enabled(!s.recent_projects.is_empty()),
                 Row::rule(),
-                r(if md { "保存" } else { "保存并编译" }, "Ctrl+S", Save),
+                r(
+                    if md || (!self.tabs.is_empty() && self.primary_entry().is_none()) {
+                        "保存"
+                    } else {
+                        "保存并编译"
+                    },
+                    "Ctrl+S",
+                    Save,
+                ),
                 r("重新加载项目", "", Refresh),
-                r("导出 PDF", "", Panel(P::Export))
-                    .enabled(self.tabs.iter().any(super::Tab::is_entry)),
+                r("导出 PDF", "", Panel(P::Export)).enabled(self.primary_entry().is_some()),
                 r("打印与预览…", "Ctrl+P", Print),
                 Row::rule(),
                 r("退出", "", Exit),
@@ -332,27 +344,38 @@ impl Workspace {
                 .map(|p| Row::new(p.display().to_string(), "", Visit(p.clone())))
                 .collect(),
             P::Export => self
-                .tabs
-                .iter()
-                .enumerate()
-                .filter(|(_, t)| t.is_entry())
-                .map(|(i, t)| {
-                    let suffix = if t.pdf.is_none() {
-                        "（无 PDF）"
-                    } else if t.failed {
-                        "（上次成功版本）"
-                    } else {
-                        ""
-                    };
-                    let relative = t
-                        .doc
-                        .path
-                        .strip_prefix(&self.project.root)
-                        .unwrap_or(&t.doc.path);
-                    Row::new(format!("{}{suffix}", relative.display()), "", Export(i))
-                        .enabled(t.pdf.is_some())
+                .nav
+                .exports
+                .get_or_init(|| {
+                    let mut entries = self
+                        .tabs
+                        .iter()
+                        .enumerate()
+                        .filter(|(_, t)| t.is_entry())
+                        .map(|(i, t)| {
+                            let relative = t
+                                .doc
+                                .path
+                                .strip_prefix(&self.project.root)
+                                .unwrap_or(&t.doc.path)
+                                .display()
+                                .to_string();
+                            let version = t.export_version();
+                            (
+                                relative.to_lowercase(),
+                                Row::new(
+                                    export::entry_label(&relative, version),
+                                    "",
+                                    Export(i, version.map(std::sync::Arc::new)),
+                                )
+                                .enabled(version.is_some()),
+                            )
+                        })
+                        .collect::<Vec<_>>();
+                    entries.sort_by(|a, b| a.0.cmp(&b.0));
+                    entries.into_iter().map(|(_, r)| r).collect()
                 })
-                .collect(),
+                .clone(),
         }
     }
 
@@ -415,7 +438,7 @@ impl Workspace {
             "right" if matches!(action, Some(Cmd::Panel(_))) => {
                 if let Some(Cmd::Panel(p)) = action {
                     self.nav.show(p);
-                    self.nav.row = Some(0)
+                    self.nav.row = self.rows(p, full, cx).iter().position(|row| row.enabled)
                 }
             }
             "left"

@@ -101,7 +101,7 @@ pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
     temp.as_file().sync_all()?;
     persist(temp, path)
 }
-fn persist(temp: NamedTempFile, path: &Path) -> Result<()> {
+pub(crate) fn persist(temp: NamedTempFile, path: &Path) -> Result<()> {
     // MoveFileExW also needs the extended path when the parent is short
     // but the final filename (e.g. a reading position) crosses MAX_PATH.
     #[cfg(windows)]

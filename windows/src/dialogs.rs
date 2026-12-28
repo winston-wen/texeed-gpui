@@ -65,35 +65,6 @@ impl Workspace {
         })
         .detach()
     }
-
-    pub fn choose_export(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(t) = self.tabs.get(i) else { return };
-        let Some(pdf) = &t.pdf else { return };
-        let name = t.doc.path.with_extension("pdf");
-        let dialog = FileDialog::new()
-            .set_parent(w)
-            .add_filter("PDF", &["pdf"])
-            .set_file_name(name.file_name().unwrap().to_string_lossy());
-        let (path, lease) = pdf.export_source();
-        cx.spawn_in(w, async move |this, cx| {
-            let Some(dest) = dialog.save_file().await else {
-                return;
-            };
-            let copied = cx
-                .background_spawn(async move {
-                    let _lease = lease;
-                    std::fs::copy(path, dest.path())
-                })
-                .await;
-            if let Err(err) = copied {
-                let _ = this.update(cx, |this, cx| {
-                    this.message = format!("导出 PDF 失败。{err}");
-                    cx.notify()
-                });
-            }
-        })
-        .detach()
-    }
 }
 
 impl Workspace {

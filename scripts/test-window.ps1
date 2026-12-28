@@ -1,4 +1,4 @@
-param([ValidateSet('flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -431,6 +431,34 @@ if(!$Restore){
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
 }
 if($Scene -eq 'mention'){Set-Content "$state/mention-test" 'mention'}
+if($Scene -eq 'exports'){
+    Set-Content "$fixture/exports-test" 'exports'
+    $config.LivePreview=$false
+    $config.AutoCropPdf=$false
+    $config|ConvertTo-Json|Set-Content "$state/settings.json" -Encoding utf8NoBOM
+    & "$PSScriptRoot/legacy-fixture.ps1" -State $state
+    $item=Get-ChildItem "$state/reading-history" -Filter *.json|Select-Object -First 1
+    $data=Get-Content $item.FullName -Raw|ConvertFrom-Json -AsHashtable
+    $formerRoot=Split-Path $data.Entry
+    $project=Join-Path $state 'renamed'
+    New-Item "$project/a","$project/z" -ItemType Directory|Out-Null
+    Set-Content "$project/chapter.tex" 'Chapter'
+    Set-Content "$project/main.tex" '\documentclass{article}\begin{document}\input{chapter}\end{document}'
+    foreach($name in 'z','a'){
+        Set-Content "$project/$name/main.tex" ("\documentclass{article}\begin{document}"+$name+"\end{document}")
+    }
+    Copy-Item "$project/main.pdf" "$project/z/main.pdf"
+    $data.MainEntries=@("$formerRoot\main.tex","$formerRoot\z\main.tex","$formerRoot\a\main.tex")
+    $data.LeftTabs=@($data.Entry,"$formerRoot\chapter.tex")
+    $data.RightTabs=@($data.MainEntries|ForEach-Object{"@texeed:preview:$_"})
+    $data.PreviewPositions=@{}
+    $data.PreviewDocks=@()
+    $data.DockLayout=$null
+    $data.Sidebar='outline'
+    $data|ConvertTo-Json -Depth 20 |Set-Content $item.FullName -Encoding utf8NoBOM
+    $file=Join-Path $project 'main.tex'
+    $startArgs.ArgumentList='"'+$file+'"'
+}
 if($Scene -eq 'corners'){
     if(!$Restore){
         $config.LivePreview=$false
@@ -3247,6 +3275,31 @@ try{
         Send-Pointer 0x205 0 100 298
         Send-WindowClick 145 345
         Save-Frame 'priority'
+    }
+    if($Scene -eq 'exports'){
+        Send-WindowClick 60 20
+        foreach($vk in 35,38,38,39){Send-WindowKey $vk}
+        Save-Frame menu
+        Send-WindowKey 123
+        $info=Get-Content "$fixture/exports.json" -Raw|ConvertFrom-Json
+        if($info.panel -ne 'Some(Export)' -or $info.active -ne 1 -or $info.labels.Count -ne 3){throw "Export menu state $($info|ConvertTo-Json -Depth 6)"}
+        $want=@('a\main.tex（无 PDF）','main.tex（上次成功版本）…','z\main.tex（上次成功版本）…')
+        foreach($i in 0..2){
+            if($info.labels[$i][0] -cne $want[$i] -or $info.labels[$i][1] -ne ($i -gt 0)){throw "Wrong export labels $($info|ConvertTo-Json -Depth 6)"}
+        }
+        Send-WindowKey 40
+        Send-WindowKey 123
+        if((Get-Content "$fixture/exports.json" -Raw|ConvertFrom-Json).active -ne 2){throw "Could not select inactive preview"}
+        Send-WindowKey 27
+        Send-WindowKey 27
+        Send-Pointer 0x204 2 788 55
+        Send-Pointer 0x205 0 788 55
+        Save-Frame tab
+        Send-WindowKey 27
+        Send-Pointer 0x204 2 985 335
+        Send-Pointer 0x205 0 985 335
+        Save-Frame body
+        Send-WindowKey 27
     }
     if($Scene -eq 'corners' -and !$Restore){
         Send-Drag 788 55 8 48 northwest

@@ -15,6 +15,7 @@ try {
     if($Windows){
         & "$PSScriptRoot/test-dialogs.ps1"
         & "$PSScriptRoot/test-dialogs.ps1" -PlacementOnly
+        & "$PSScriptRoot/test-dialogs.ps1" -ExportOnly
         if($Direct3D){
             $env:TEXEED_GPUI_CAPTURE='d3d'
             cargo build --locked --features window-capture
