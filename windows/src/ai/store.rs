@@ -13,8 +13,12 @@ use std::{
 pub fn uid() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
+pub fn instant(raw: &str) -> Option<time::OffsetDateTime> {
+    time::OffsetDateTime::parse(raw, &time::format_description::well_known::Rfc3339).ok()
+}
 pub fn now() -> String {
-    time::OffsetDateTime::now_utc()
+    time::OffsetDateTime::now_local()
+        .unwrap_or_else(|_| time::OffsetDateTime::now_utc())
         .format(&time::format_description::well_known::Rfc3339)
         .unwrap()
 }
@@ -100,10 +104,10 @@ impl Book {
         let mut indices = (0..self.rows().len())
             .filter(|&i| !self.rows()[i].is_null())
             .collect::<Vec<_>>();
-        indices.sort_by_key(|&i| {
+        indices.sort_by_cached_key(|&i| {
             std::cmp::Reverse((
-                text(&self.rows()[i]["Body"]["LastSend"]),
-                text(&self.header(i)["UpdatedAt"]),
+                instant(text(&self.rows()[i]["Body"]["LastSend"])),
+                instant(text(&self.header(i)["UpdatedAt"])),
             ))
         });
         indices
@@ -302,7 +306,7 @@ impl Book {
             .iter()
             .filter_map(|t| t["SentAt"].as_str().or(t["CreatedAt"].as_str()))
             .chain(self.header(i)["LastSentAt"].as_str())
-            .max();
+            .max_by_key(|s| instant(s));
         let ids = turns.iter().map(|t| &t["Id"]).collect::<Vec<_>>();
         let revised = turns
             .iter()

@@ -635,6 +635,7 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(Self::modifiers))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.ai.end_press();
                 this.navigation = None;
                 this.nav.alt = false;
                 if let Some(t) = this.current() {
@@ -659,6 +660,7 @@ impl Render for Workspace {
                 }),
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                this.move_fold(e, w, cx);
                 if this.pan.grabbing() {
                     this.pan_move(e.position, w, cx);
                     return;

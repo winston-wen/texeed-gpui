@@ -34,6 +34,7 @@ pub(super) struct Reading {
     pub focus: FocusHandle,
     wheel: Wheel,
     pub list: ListState,
+    pub items: Rc<Vec<folding::Item>>,
     path: PathBuf,
     width: Rc<Cell<Pixels>>,
     seen: Rc<Cell<Option<Anchor>>>,
@@ -56,7 +57,8 @@ impl Reading {
         let path = book.position_path(i);
         // Keep the adjacent viewport measured so a reverse wheel burst or
         // two-button drag can cross an unseen turn without losing distance.
-        let list = ListState::new(turns.len(), ListAlignment::Top, px(1200.));
+        let items = Rc::new(folding::items(turns));
+        let list = ListState::new(items.len(), ListAlignment::Top, px(1200.));
         let mark = if path.try_exists()? {
             serde_json::from_slice::<Value>(&std::fs::read(&path)?)
                 .ok()
@@ -68,15 +70,16 @@ impl Reading {
                 turns,
             )
         };
-        if let Some((item_ix, offset_in_item)) = mark {
+        if let Some((n, offset_in_item)) = mark {
             list.scroll_to(ListOffset {
-                item_ix,
+                item_ix: folding::visible(&items, n),
                 offset_in_item,
             })
         }
         Ok(Self {
             focus: cx.focus_handle(),
             wheel: Wheel::default(),
+            items,
             list,
             path,
             width: Rc::new(Cell::new(px(0.))),
@@ -167,6 +170,7 @@ impl Reading {
         cx: &Context<Workspace>,
     ) -> impl IntoElement + use<> {
         let list = self.list.clone();
+        let items = self.items.clone();
         let seen = self.seen.clone();
         let width = self.width.clone();
         let weak = cx.weak_entity();
@@ -187,7 +191,10 @@ impl Reading {
                 if width.replace(size.width) != size.width {
                     let _ = list.clone().with_uniform_item_height(size.height);
                 }
-                let anchor = (p.item_ix, p.offset_in_item.max(px(0.)));
+                let Some(row) = items.get(p.item_ix) else {
+                    return;
+                };
+                let anchor = (row.n, p.offset_in_item.max(px(0.)));
                 if seen.replace(Some(anchor)) == Some(anchor) {
                     return;
                 }

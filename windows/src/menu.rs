@@ -374,6 +374,7 @@ impl Workspace {
         true
     }
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.ai.end_press();
         self.nav.alt = false;
         if self.ai.has_popup() {
             return;

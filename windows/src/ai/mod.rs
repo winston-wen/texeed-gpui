@@ -1,5 +1,6 @@
 mod attachments;
 mod decision;
+mod folding;
 mod form;
 mod grading;
 mod library;
@@ -23,6 +24,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const ORIGIN: &str = "__texeed_form_attachment_origin_v1";
 #[derive(Default)]
 pub struct Session {
+    fold_press: Option<folding::Press>,
     book: Option<Book>,
     library: Option<library::Library>,
     popup: Option<view::Menu>,
@@ -48,6 +50,7 @@ struct Chat {
 struct Row {
     form: Schema,
     retry: Option<FocusHandle>,
+    fold: [FocusHandle; 2],
     fields: HashMap<(usize, usize), (Field, Subscription)>,
 }
 enum Field {
@@ -90,7 +93,9 @@ impl Session {
         let mut indices = (0..b.rows().len())
             .filter(|&i| b.rows()[i]["Body"]["LastSend"].is_string())
             .collect::<Vec<_>>();
-        indices.sort_by_key(|&i| std::cmp::Reverse(text(&b.rows()[i]["Body"]["LastSend"])));
+        indices.sort_by_cached_key(|&i| {
+            std::cmp::Reverse(store::instant(text(&b.rows()[i]["Body"]["LastSend"])))
+        });
         indices
     }
     pub fn title(&self, i: usize) -> String {
@@ -205,6 +210,7 @@ impl Row {
         Self {
             form,
             fields,
+            fold: [cx.focus_handle(), cx.focus_handle()],
             retry,
         }
     }
@@ -370,10 +376,13 @@ impl Workspace {
         chat.unlock = None;
         let row = Row::new(i, n, self.ai.book.as_ref().unwrap(), w, cx);
         if n == chat.rows.len() {
-            chat.viewport.list.splice(n..n, 1);
+            let count = chat.viewport.items.len();
+            std::rc::Rc::make_mut(&mut chat.viewport.items).push(folding::Item::single(n));
+            chat.viewport.list.splice(count..count, 1);
             chat.rows.push(row)
         } else {
-            chat.viewport.list.remeasure_items(n..n + 1);
+            let ix = folding::visible(&chat.viewport.items, n);
+            chat.viewport.list.remeasure_items(ix..ix + 1);
             chat.rows[n] = row
         }
         cx.notify()

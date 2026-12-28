@@ -143,6 +143,7 @@ impl Workspace {
         })
     }
     pub fn cancel_pointer(&mut self) {
+        self.ai.end_press();
         self.pan = Default::default();
         self.gesture = None;
         self.tab_menu = None
@@ -206,6 +207,7 @@ impl Workspace {
         cx.notify()
     }
     pub fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
+        self.ai.end_press();
         if self.pan.release(e.button) {
             cx.stop_propagation();
             w.prevent_default();

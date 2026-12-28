@@ -352,17 +352,86 @@ impl Section<'_> {
     }
 }
 impl Workspace {
-    fn reading_turn(&self, i: usize, n: usize, cx: &Context<Self>) -> AnyElement {
+    fn reading_turn(&self, i: usize, ix: usize, cx: &Context<Self>) -> AnyElement {
         let p = self.p;
         let Some(chat) = self.ai.chats.get(&i) else {
             return Empty.into_any_element();
         };
+        let Some(&item) = chat.viewport.items.get(ix) else {
+            return Empty.into_any_element();
+        };
+        let n = item.n;
         let Some(row) = chat.rows.get(n) else {
             return Empty.into_any_element();
         };
         let turns = self.ai.book.as_ref().unwrap().turns(i);
         let turn = &turns[n];
         let collapsed = turn["Collapsed"] == true;
+        let stamp = folding::stamp(
+            turn.get("SentAt")
+                .filter(|v| v.is_string())
+                .unwrap_or(&turn["CreatedAt"]),
+        );
+        let tip = if item.compact {
+            "双击或按 Enter、空格展开为逐条折叠"
+        } else if collapsed {
+            "双击或按 Enter、空格展开这一轮"
+        } else {
+            "双击或按 Enter、空格收起本轮回答"
+        };
+        let line = || div().flex_1().min_w_0().h(px(1.)).bg(p.line);
+        let mut bar = self
+            .fold_action(i, item, false, cx)
+            .flex()
+            .items_center()
+            .w_full()
+            .h(px(if collapsed { 28. } else { 32. }))
+            .gap_2()
+            .overflow_hidden()
+            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
+            .child(div().flex_none().text_color(p.heading).child(item.label()));
+        if collapsed {
+            if let Some(label) = item.hint() {
+                bar = bar
+                    .child(div().flex_initial().w(px(72.)).h(px(1.)).bg(p.line))
+                    .child(
+                        self.fold_action(i, item, true, cx)
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(if item.compact {
+                                    "双击或长按后左右轻抖，展开为逐条折叠"
+                                } else {
+                                    "双击或长按后左右轻抖，收纳这段连续折叠"
+                                })
+                                .build(w, cx)
+                            })
+                            .text_color(p.muted)
+                            .text_size(px(12.8))
+                            .px_1()
+                            .hover(move |s| s.text_color(p.ink))
+                            .child(label),
+                    );
+            }
+            bar = bar.child(line())
+        } else {
+            bar = bar
+                .child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .truncate()
+                        .child(format!("{stamp} 发送")),
+                )
+                .child(line());
+            if turn["AnsweredAt"].is_string() && turn["EndReason"].is_null() {
+                bar = bar.child(
+                    div()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .truncate()
+                        .child(format!("{} 答复", folding::stamp(&turn["AnsweredAt"]))),
+                )
+            }
+        }
         let mut block = v_flex()
             .id(("turn", n))
             .w_full()
@@ -389,22 +458,7 @@ impl Workspace {
                         }),
                 )
             })
-            .child(
-                h_flex()
-                    .gap_2()
-                    .child(
-                        Button::new("number")
-                            .ghost()
-                            .label(format!("[{}]", n + 1))
-                            .tooltip(if collapsed { "展开" } else { "折叠" })
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.ai.book.as_mut().unwrap().edit_turns(i)[n]["Collapsed"] =
-                                    json!(!collapsed);
-                                this.save_chat_later(cx)
-                            })),
-                    )
-                    .child(div().flex_1().h(px(1.)).bg(p.line)),
-            );
+            .child(bar);
         if !collapsed {
             for (s, segment) in row.form.segments.iter().enumerate() {
                 block = block.child(
@@ -526,12 +580,19 @@ impl Workspace {
             .w_full()
             .px_4()
             .on_scroll(cx.listener(move |this, e, _, cx| {
+                this.ai.end_press();
                 if let Some(chat) = this.ai.chats.get_mut(&i) {
                     chat.viewport.wheel(e, cx)
                 }
             }))
-            .pt(if n == 0 { px(12.) } else { px(16.) })
-            .when(n + 1 == turns.len(), |d| d.pb_3())
+            .pt(if n == 0 {
+                px(12.)
+            } else if collapsed && item.first < n {
+                px(0.)
+            } else {
+                px(16.)
+            })
+            .when(ix + 1 == chat.viewport.items.len(), |d| d.pb_3())
             .text_size(px(18.))
             .line_height(px(28.125))
             .child(block)
