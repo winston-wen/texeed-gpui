@@ -1,4 +1,5 @@
-param([switch]$Windows)
+param([switch]$Windows,[switch]$Direct3D)
+$oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Push-Location (Split-Path $PSScriptRoot)
@@ -12,10 +13,19 @@ try {
     cargo build --locked
     cargo test --locked -- --include-ignored
     if($Windows){
-        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','dock','draft','project','rail','native','sync','options','ai','decision','history','attachments','models','stream','grade','queue','recovery'){
+        & "$PSScriptRoot/test-dialogs.ps1"
+        if($Direct3D){
+            $env:TEXEED_GPUI_CAPTURE='d3d'
+            cargo build --locked --features window-capture
+        }else{$env:TEXEED_GPUI_CAPTURE=$null}
+        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','instant','dock','draft','project','rail','native','sync','options','ai','decision','history','attachments','models','stream','grade','queue','recovery'){
             $wait=if($scene -in 'document','pages','editing','dock','draft','project','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        foreach($probe in 'wide','pdf','chat'){
+            $wait=if($probe -eq 'pdf'){5500}else{1500}
+            & "$PSScriptRoot/test-window.ps1" -Scene pan -Probe $probe -WaitMs $wait|Format-List
+        }
         & "$PSScriptRoot/test-source.ps1" | Format-List
     }
-} finally {Pop-Location}
+} finally {$env:TEXEED_GPUI_CAPTURE=$oldCapture; Pop-Location}

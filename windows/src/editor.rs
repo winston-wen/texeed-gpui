@@ -118,7 +118,7 @@ impl Workspace {
             return Ok(());
         }
         let doc = Document::load(&path)?;
-        if !self.finish(cx) {
+        if !self.finish(Some((path.clone(), separate)), w, cx) {
             return Ok(());
         }
         let session = ai::Session::open(dir)?;
@@ -169,6 +169,7 @@ impl Workspace {
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(w, cx)
                 .line_number(true)
+                .searchable(true)
                 .auto_close(false)
                 .soft_wrap(self.settings.word_wrap)
                 .default_value(doc.text.clone());
@@ -187,6 +188,11 @@ impl Workspace {
                 };
                 let t = &mut this.tabs[i];
                 let text = editor.read(cx).value();
+                if let Some(page) = &mut t.markdown
+                    && page.instant
+                {
+                    page.refresh(text.clone())
+                }
                 t.revision += 1;
                 t.dirty = text.as_ref() != t.doc.text;
                 t.items = index(&text, storage::markdown(&t.doc.path));
@@ -203,15 +209,49 @@ impl Workspace {
         let items = index(&doc.text, storage::markdown(&doc.path));
         let sequence = typing::Sequence::default();
         let blur = sequence.track(&editor, w, cx);
-        let mut last = (editor.read(cx).cursor(), editor.read(cx).scroll_y_f64());
+        let mut last = (
+            editor.read(cx).cursor(),
+            editor.read(cx).scroll_y_f64(),
+            false,
+            false,
+            editor.read(cx).selected_range(),
+            None,
+        );
         let watch = cx.observe_in(&editor, w, move |this, editor, w, cx| {
             let e = editor.read(cx);
-            let current = (e.cursor(), e.scroll_y_f64());
+            let search = e.search_session();
+            let current = (
+                e.cursor(),
+                e.scroll_y_f64(),
+                search.open,
+                search.replace_mode,
+                e.selected_range(),
+                markdown::current_match(e),
+            );
             if current == last {
                 return;
             }
-            let previous = std::mem::replace(&mut last, current);
+            let previous = std::mem::replace(&mut last, current.clone());
             if let Some(i) = this.tabs.iter().position(|t| t.editor == editor) {
+                if this.tabs[i].instant() {
+                    if previous.5 != current.5
+                        && let Some(found) = &current.5
+                        && let Some(page) = this.tabs[i].markdown.as_ref()
+                    {
+                        page.reveal(found.start)
+                    }
+                    if previous.2 != current.2
+                        || previous.3 != current.3
+                        || previous.4 != current.4
+                        || previous.5 != current.5
+                    {
+                        cx.notify()
+                    }
+                    if previous.0 != current.0 {
+                        this.markdown_caret(i, w, cx)
+                    }
+                    return;
+                }
                 this.source_changed(
                     i,
                     previous.0 != current.0,
@@ -221,7 +261,26 @@ impl Workspace {
                 )
             }
         });
+        let markdown = storage::markdown(&doc.path).then(|| {
+            let mut page = markdown::Page::new(&doc.text);
+            let target = editor.clone();
+            page.focus =
+                Some(
+                    cx.on_focus(&editor.read(cx).focus_handle(cx), w, move |this, w, cx| {
+                        if let Some(i) = this
+                            .tabs
+                            .iter()
+                            .position(|t| t.editor == target && t.instant())
+                        {
+                            this.tabs[i].markdown.as_mut().unwrap().focused = true;
+                            this.markdown_caret(i, w, cx)
+                        }
+                    }),
+                );
+            page
+        });
         self.tabs.push(Tab {
+            markdown,
             sequence,
             _blur: blur,
             doc,
@@ -413,15 +472,18 @@ impl Workspace {
                     .absolute()
                     .inset_0()
                 })
-                .child(
+                .child(if tab.instant() {
+                    self.instant_surface(i, cx).into_any_element()
+                } else {
                     Editor::new(&tab.editor)
                         .font(self.editor_font.clone())
                         .text_size(px(self.settings.font_size.clamp(10., 30.)))
                         .h(relative(1.))
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("源码"),
-                )
+                        .aria_label("源码")
+                        .into_any_element()
+                })
                 .child(typing::input_layer(
                     tab,
                     self.settings.replace_currency_symbols,
@@ -490,7 +552,16 @@ impl Workspace {
                 })
                 .child(div().flex_1())
                 .when(md, |d| {
-                    d.child(self.button("切换到即时编辑", Cmd::Mode, true, cx))
+                    d.child(self.button(
+                        if tab.instant() {
+                            "切换到源码"
+                        } else {
+                            "切换到即时编辑"
+                        },
+                        Cmd::Mode,
+                        true,
+                        cx,
+                    ))
                 })
                 .child(format!("行 {}，列 {}", pos.line + 1, pos.character + 1)),
         )
@@ -578,6 +649,9 @@ impl Workspace {
                 .min_h_0()
                 .overflow_scroll()
                 .track_scroll(&tab.pages.scroll)
+                .capture_any_mouse_down(
+                    cx.listener(move |this, e, w, cx| this.pan_press(Key::Preview(i), e, w, cx)),
+                )
                 .track_focus(&tab.pages.focus)
                 .on_mouse_down(
                     MouseButton::Left,

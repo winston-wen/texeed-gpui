@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop','follow'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop','follow','table','code'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -25,9 +25,16 @@ using System;
 using System.Runtime.InteropServices;
 public static class WindowCheck{
     [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
+    public static void ConvertPixels(byte[] pixels){
+        for(int i=0;i<pixels.Length;i+=4){
+            byte red=pixels[i];pixels[i]=pixels[i+2];pixels[i+2]=red;
+        }
+    }
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
+    [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
+    [DllImport("user32.dll")] public static extern bool ClientToScreen(IntPtr h,ref Rect r);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
     [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
@@ -59,6 +66,38 @@ function Get-TestBounds {
 function Save-Frame([string]$Name){
     $rect=Get-TestBounds
     $bmp=[Drawing.Bitmap]::new($rect.Right-$rect.Left,$rect.Bottom-$rect.Top)
+    if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+        # A background desktop can present only every 250 ms. Quick pointer
+        # and key sequences must remain quick, but sample after the redraw.
+        if($script:lastInput){
+            $remaining=310-$script:lastInput.ElapsedMilliseconds
+            if($remaining -gt 0){Start-Sleep -Milliseconds $remaining}
+        }
+        $raw=Join-Path $state capture.rgba
+        if(Test-Path $raw){Remove-Item -LiteralPath $raw}
+        [void]$frameRequest.Set()
+        for($tick=0;$tick -lt 100 -and !(Test-Path $raw);$tick++){Start-Sleep -Milliseconds 20}
+        try{
+            if(!(Test-Path $raw)){throw "No Direct3D capture for $Name. Build with --features window-capture."}
+            $data=[IO.File]::ReadAllBytes($raw)
+            $client=[WindowCheck+Rect]::new()
+            $origin=[WindowCheck+Rect]::new()
+            if(![WindowCheck]::GetClientRect($hwnd,[ref]$client) -or ![WindowCheck]::ClientToScreen($hwnd,[ref]$origin)){throw 'Client bounds unavailable'}
+            if($data.Length -ne $client.Right*$client.Bottom*4){throw "Unexpected frame size $($data.Length)"}
+            [WindowCheck]::ConvertPixels($data)
+            $bounds=[Drawing.Rectangle]::new(($origin.Left-$rect.Left),($origin.Top-$rect.Top),$client.Right,$client.Bottom)
+            $pixels=$bmp.LockBits($bounds,'WriteOnly','Format32bppArgb')
+            try{
+                $pitch=$client.Right*4
+                for($row=0;$row -lt $client.Bottom;$row++){
+                    [Runtime.InteropServices.Marshal]::Copy($data,$row*$pitch,[IntPtr]::Add($pixels.Scan0,$row*$pixels.Stride),$pitch)
+                }
+            }finally{$bmp.UnlockBits($pixels)}
+            $bmp.Save("$fixture/$Name.png",[Drawing.Imaging.ImageFormat]::Png)
+            Remove-Item -LiteralPath $raw
+        }finally{$bmp.Dispose()}
+        return
+    }
     $gfx=[Drawing.Graphics]::FromImage($bmp)
     $dc=$gfx.GetHdc()
     try{
@@ -77,7 +116,10 @@ function Send-WindowClick([int]$X,[int]$Y){
 function Send-Pointer([int]$Msg,[int]$Button,[int]$X,[int]$Y){
     $xy=([int]($X*$scale))+([int]($Y*$scale) -shl 16)
     [void][WindowCheck]::PostMessage($hwnd,$Msg,$Button,$xy)
-    Start-Sleep -Milliseconds 100
+    $script:lastInput=[Diagnostics.Stopwatch]::StartNew()
+    if($Msg -eq 0x205 -and $env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+        Start-Sleep -Milliseconds 310
+    }else{Start-Sleep -Milliseconds 100}
 }
 function Send-Drag([int]$X,[int]$Y,[int]$ToX,[int]$ToY,[string]$Name,[switch]$Cancel){
     Send-Pointer 0x200 0 $X $Y
@@ -94,6 +136,7 @@ function Send-WindowKey([int]$Key){
     [void](Get-TestBounds)
     [void][WindowCheck]::PostMessage($hwnd,0x100,$Key,1)
     [void][WindowCheck]::PostMessage($hwnd,0x101,$Key,-1073741823)
+    $script:lastInput=[Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 200
 }
 $before=[WindowCheck]::GetForegroundWindow()
@@ -102,10 +145,10 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 # Keep original full-page navigation and scaling scenarios. Crop tests exercise defaults separately.
-if($Scene -in 'zoom','options','sync','pages','dock','measure'){$config.AutoCropPdf=$false}
+if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -144,7 +187,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content $file @('\documentclass{article}','\begin{document}','Page one.\newpage','\input{part}','\newpage Page three.','\end{document}') -Encoding utf8NoBOM
         Set-Content "$project/part.tex" @('% child','Second page.') -Encoding utf8NoBOM
     }
-    if($Scene -eq 'pages'){
+    if($Scene -eq 'pages' -or ($Scene -eq 'pan' -and $Probe -eq 'pdf')){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
     }
     if($Scene -eq 'dock'){
@@ -152,7 +195,26 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision','history','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -eq 'pan' -and $Probe -eq 'wide'){
+        $file=Join-Path $project 'wide.md'
+        Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
+    }
+    if($Scene -eq 'code'){
+        $file=Join-Path $project 'code.md'
+        $rows=@('# 测试长代码片','','起点。','','```rust')+@(1..53|ForEach-Object {"let row_$_ = $_;"})+@('```','','终点。')
+        Set-Content $file $rows -Encoding utf8NoBOM
+        Set-Content "$fixture/code-test" 'code'
+    }
+    if($Scene -eq 'table'){
+        $file=Join-Path $project 'table.md'
+        [IO.File]::WriteAllText($file,'')
+        Set-Content "$fixture/table-test" 'table'
+    }
+    if($Scene -eq 'instant'){
+        $file=Join-Path $project 'instant.md'
+        if(!$Restore){Set-Content $file @('# 文件标题','','今天开始**写作**，这里有 `code`。','','| 名称 | 数值 |','| --- | --- |','| 甲 | 10 |','| 乙 | 第一行<br />第二行 |','','- 清单','','```rust','let a = 2;','```','','结尾。') -Encoding utf8NoBOM}
+    }
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     if($Scene -eq 'source'){
         $file=Join-Path $project "empty.$Probe"
@@ -180,6 +242,12 @@ if($Scene -eq 'rail'){
     $startArgs.ArgumentList='"'+(Join-Path $project $entry)+'"'
 }
 $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
+$previousCaptureId=$env:TEXEED_GPUI_CAPTURE_ID
+$frameRequest=$null
+if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+    $env:TEXEED_GPUI_CAPTURE_ID=[guid]::NewGuid().ToString('N')
+    $frameRequest=[Threading.EventWaitHandle]::new($false,'AutoReset',"Local\TeXeed-GPUI-$env:TEXEED_GPUI_CAPTURE_ID")
+}
 $env:TEXEED_GPUI_TEST_BACKGROUND='1'
 $env:TEXEED_GPUI_HOME=$state
 $env:RUST_BACKTRACE='1'
@@ -190,7 +258,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -245,6 +313,183 @@ try{
         Send-Pointer 0x200 0 480 410
         Save-Frame "outline-$Probe"
     }
+    if($Scene -eq 'pan' -and $Probe -eq 'wide'){
+        Send-Pointer 0x204 2 920 202
+        Send-Pointer 0x201 3 920 202
+        Send-Pointer 0x200 3 480 202
+        Send-Pointer 0x202 2 480 202
+        Send-Pointer 0x205 0 480 202
+        Save-Frame 'scrolled'
+    }elseif($Scene -eq 'pan'){
+        if($Probe -eq 'chat'){
+            Send-WindowClick 422 20
+            Send-WindowClick 418 57
+            Send-ChatText 'pan'
+            Send-WindowClick 1152 733
+            Start-Sleep -Milliseconds 1750
+            $x=630
+        }else{$x=937}
+        Save-Frame "$Probe-start"
+        foreach($dir in 'forward','return'){
+            $a=if($dir -eq 'forward'){505}else{233}
+            $b=738-$a
+            Send-Pointer 0x204 2 $x $a
+            Send-Pointer 0x201 3 $x $a
+            Send-Pointer 0x200 3 $x $b
+            Save-Frame "$Probe-$dir"
+            Send-Pointer 0x202 2 $x $b
+            Send-Pointer 0x205 0 $x $b
+            Save-Frame "$Probe-$dir-idle"
+        }
+    }
+    if($Scene -eq 'code'){
+        $unchanged=[IO.File]::ReadAllText($file).Replace([string][char]13,'')
+        Send-WindowKey 123
+        $panOrigin=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        Send-Pointer 0x201 1 525 532
+        Send-Pointer 0x204 3 525 532
+        Send-Pointer 0x200 3 525 348
+        Save-Frame 'pan'
+        Send-Pointer 0x205 1 525 348
+        Send-Pointer 0x202 0 525 348
+        Save-Frame 'idle'
+        Send-Pointer 0x204 2 525 348
+        Send-Pointer 0x201 3 525 348
+        Send-Pointer 0x200 3 525 532
+        Send-Pointer 0x202 2 525 532
+        Send-Pointer 0x205 0 525 532
+        Save-Frame 'at-top'
+        Send-WindowKey 123
+        $afterPan=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        if($panOrigin.cursor -ne $afterPan.cursor -or $panOrigin.text -ne $afterPan.text){throw 'Pan altered the selection or document'}
+        Send-WindowClick 416 199
+        Send-WindowKey 123
+        $beforeFence=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        Save-Frame 'beside'
+        if($beforeFence.text -ne $unchanged){throw 'Moving beside a code fence changed the buffer'}
+        Send-ChatText '插段'
+        Send-WindowKey 123
+        $typedFence=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+        Save-Frame 'paragraph'
+        $lf=[string][char]10
+        if(!$typedFence.Contains("起点。$($lf)$($lf)插段$lf$lf")){throw "Bad code gap $($typedFence.Substring(0,60))"}
+        Send-WindowKey 116
+        Send-WindowKey 123
+        if((Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text -ne $unchanged){throw 'Undo did not restore the source gaps'}
+        Send-Pointer 0x200 0 582 403
+        Send-WindowKey 119
+        Save-Frame 'middle'
+        Send-WindowClick 615 403
+        Save-Frame 'point'
+        Send-ChatText 'typed'
+        Save-Frame 'typed'
+        Send-WindowKey 123
+        Send-WindowKey 121
+        Send-WindowKey 119
+        Save-Frame 'lower'
+        Send-WindowKey 119
+        Save-Frame 'last'
+    }
+    if($Scene -eq 'table'){
+        Send-WindowClick 365 106
+        Send-WindowKey 114
+        Save-Frame 'picker'
+        Send-WindowKey 27
+        Send-WindowKey 123
+        if((Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text -ne ''){throw 'Cancel inserted a table'}
+        Send-WindowClick 365 106
+        Send-WindowKey 114
+        Send-Pointer 0x200 0 530 248
+        Save-Frame 'size'
+        if($Probe -eq 'grid'){Send-WindowClick 530 248}else{Send-WindowKey 13}
+        Save-Frame 'inserted'
+        Send-ChatText '表头'
+        Send-WindowKey 9
+        Send-ChatText '值'
+        Send-WindowKey 115
+        Send-WindowKey 35
+        Send-ChatText '标题'
+        Save-Frame 'previous'
+        Send-WindowKey 116
+        Save-Frame 'undo'
+        Send-WindowKey 123
+        $undo=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+        Send-WindowKey 117
+        Save-Frame 'redo'
+        if($Probe -ne 'grid'){
+            Send-WindowKey 124
+            Send-ChatText '标题'
+            Save-Frame 'find'
+            Send-WindowKey 13
+            Send-WindowKey 27
+            Send-WindowKey 125
+            Save-Frame 'replace'
+            Send-WindowClick 410 120
+            Send-ChatText '名称'
+            Send-WindowClick 985 120
+            Save-Frame 'replaced'
+            Send-WindowKey 123
+            $replaced=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            if(!$replaced.Contains('表头名称')){throw "Replace failed $replaced"}
+            Send-WindowKey 27
+            Send-WindowKey 116
+        }
+        if($Probe -eq 'grid'){
+            Send-WindowKey 9
+            Send-ChatText '改'
+            Send-WindowKey 112
+            Send-ChatText '测试'
+            Send-WindowKey 113
+            Send-WindowKey 119
+            Send-WindowKey 123
+            $moved=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            Save-Frame 'moved'
+            if($moved.Split([char]10)[3] -ne '|  | 测试 |' -or $moved.Split([char]10)[0] -ne '| 改 | 表头标题 |'){throw "Grid nav or reorder failed $moved"}
+            Send-WindowKey 122
+            Send-WindowKey 123
+            if((Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text.Contains('测试')){throw 'Delete row failed'}
+            Send-WindowKey 116
+            Send-WindowKey 123
+            if((Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text -ne $moved){throw 'Undo row deletion failed'}
+        }
+        Send-WindowKey 118
+        Save-Frame 'source'
+        Send-WindowKey 121
+        Send-WindowKey 123
+        $expect=if($Probe -eq 'grid'){'| 表头标题 | 值 |'}else{'| 表头标题 | 值 |  |'}
+        if($undo.Split([char]10)[0] -ne $expect.Replace('标题','') -or (Get-Content $file -First 1) -ne $(if($Probe -eq 'grid'){'| 改 | 表头标题 |'}else{$expect})){throw "Table, edit, undo or save mismatch $undo"}
+    }
+    if($Scene -eq 'instant' -and !$Restore){
+        Send-WindowClick 390 173
+        Send-ChatText '插入'
+        Save-Frame 'typing'
+        Send-WindowClick 765 266
+        Send-ChatText '7'
+        Save-Frame 'cell'
+        Send-WindowKey 9
+        Send-WindowKey 35
+        Send-ChatText '改'
+        Save-Frame 'next-cell'
+        Send-WindowKey 27
+        Save-Frame 'left-cell'
+        Send-WindowClick 1075 746
+        Save-Frame 'raw'
+        [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        Start-Sleep -Milliseconds 500
+        Save-Frame 'confirm'
+        Send-WindowKey 27
+        Save-Frame 'cancelled-close'
+        Send-WindowClick 1075 746
+        Send-WindowClick 632 544
+        Send-ChatText '继续'
+        Send-WindowKey 13
+        Send-ChatText '另起一段'
+        Save-Frame 'continued'
+        [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        Start-Sleep -Milliseconds 500
+        Save-Frame 'save-confirm'
+        Send-WindowClick 767 163
+    }
     if($Scene -eq 'source'){
         function Assert-Source([string]$Text,[int]$Cursor=-1){
             $sample="$fixture/source.json"
@@ -257,6 +502,7 @@ try{
                 throw "Expected <$Text> at $Cursor, got $($actual|ConvertTo-Json -Compress)"
             }
         }
+        if($Probe -eq 'md'){Send-WindowKey 118}
         Send-ChatText '甲￥€£'
         if($LightTheme){Assert-Source '甲$$$'}else{Assert-Source '甲￥€£'}
         Send-WindowKey 120
@@ -1041,16 +1287,28 @@ try{
     [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($before -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
 }finally{
 
+    if($frameRequest){$frameRequest.Dispose()}
+    $env:TEXEED_GPUI_CAPTURE_ID=$previousCaptureId
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
         if($Scene -eq 'source' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
-        if(!$proc.WaitForExit(5000)){throw "Test window did not close. PID $($proc.Id)"}
+        if(!$proc.WaitForExit(5000)){
+            if($Scene -in 'code','table' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
+            else{throw "Test window did not close. PID $($proc.Id)"}
+        }
     }
     [void][WindowCheck]::SetThreadDpiAwarenessContext($old)
     Get-Content "$fixture/errors.txt" -Tail 16 -ErrorAction SilentlyContinue
 }
 if($proc.ExitCode -ne 0){throw "TeXeed exited $($proc.ExitCode)"}
+if($Scene -eq 'instant'){
+    $actual=Get-Content $file -Raw
+    foreach($expected in '今天开插入始**写作**','| 甲 | 170 |','| 乙改 | 第一行<br />第二行 |','结尾。继续','另起一段'){
+        if(!$actual.Contains($expected)){throw "Missing Markdown edit $expected"}
+    }
+    if(!$actual.Replace([string][char]13,'').Contains("结尾。继续`n`n另起一段")){throw "Wrong paragraph separator"}
+}
 $settings=Get-Content "$state/settings.json" -Raw | ConvertFrom-Json
 if($Scene -eq 'keyboard' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme did not change'}
 if($Scene -eq 'light' -and $settings.RecentProjects.Count -ne 0){throw 'Recent items not removed'}
@@ -1274,6 +1532,24 @@ if($Scene -eq 'sync'){
     Compare-Region highlight jump 0.65 0.145 0.32 0.199
     Compare-Region jump stale 0.04 0.947 0.16 0.034 $false
     Compare-Region stale margin 0.65 0.41 0.14 0.062 $false
+}
+if($Scene -eq 'pan' -and $Probe -eq 'wide'){
+    Compare-Region initial scrolled 0.38 0.24 0.45 0.056 $false
+    Compare-Region initial scrolled 0.27 0.35 0.23 0.24
+}elseif($Scene -eq 'pan'){
+    $x=if($Probe -eq 'chat'){0.28}else{0.67}
+    Compare-Region "$Probe-forward" "$Probe-forward-idle" $x 0.14 0.27 0.50
+    Compare-Region "$Probe-return" "$Probe-return-idle" $x 0.14 0.27 0.50
+    Compare-Region "$Probe-forward-idle" "$Probe-return-idle" $x 0.14 0.27 0.50 $false
+}
+if($Scene -eq 'code'){
+    if((Get-Content $file|Select-String 'row_28 = 28;typed' -SimpleMatch).Count -ne 1){throw "Edited the wrong visible code line"}
+    Compare-Region initial pan 0.29 0.30 0.11 0.25 $false
+    Compare-Region pan idle 0.29 0.30 0.11 0.25
+    Compare-Region initial at-top 0.29 0.30 0.11 0.25
+    Compare-Region middle point 0.284 0.45 0.129 0.146
+    Compare-Region point typed 0.284 0.45 0.129 0.146
+    Compare-Region middle last 0.284 0.45 0.129 0.146 $false
 }
 if($Scene -eq 'zoom' -and !$Restore){
     Compare-Region fit smaller 0.65 0.15 0.316 0.55 $false

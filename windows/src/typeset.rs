@@ -72,9 +72,14 @@ pub struct Pdf {
     pub revision: u64,
     pub generation: u64,
     pub pages: Vec<Page>,
-    _dir: TempDir,
+    dir: Arc<TempDir>,
 }
 impl Pdf {
+    // Keep this exact successful build available across an asynchronous
+    // destination picker, even if live compilation publishes a newer PDF.
+    pub fn export_source(&self) -> (PathBuf, Arc<TempDir>) {
+        (self.file.clone(), self.dir.clone())
+    }
     pub fn set_style(&mut self, style: Display) {
         for page in &mut self.pages {
             page.set_style(style)
@@ -250,7 +255,7 @@ pub fn compile(
             revision: 0,
             generation,
             pages,
-            _dir: dir,
+            dir: Arc::new(dir),
         },
         log,
     ))

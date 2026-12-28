@@ -1,0 +1,601 @@
+use super::*;
+use block::{BREAK, HEADER, LIST};
+use gpui_component::{h_flex, v_flex};
+use regex::Regex;
+use std::sync::LazyLock;
+static INLINE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)(\*\*[^*]+\*\*|__[^_]+__|~~[^~]+~~|\x60[^\x60]+\x60|\*[^*]+\*|\[[^\]]+\]\([^)]*\)|<br\s*/?>|\\\|)").unwrap()
+});
+
+pub(super) struct Line {
+    pub range: Range<usize>,
+    pub layout: TextLayout,
+    map: Vec<usize>,
+    pub cell: bool,
+}
+impl Line {
+    pub fn offset(&self, p: Point<Pixels>) -> usize {
+        let idx = self.layout.index_for_position(p).unwrap_or_else(|at| at);
+        self.map[idx.min(self.map.len() - 1)]
+    }
+    pub fn index(&self, pos: usize) -> usize {
+        self.map.partition_point(|v| *v <= pos).saturating_sub(1)
+    }
+}
+impl Geometry {
+    pub fn nearest(&self, p: Point<Pixels>) -> Option<(usize, bool)> {
+        self.runs
+            .borrow()
+            .iter()
+            .min_by_key(|line| {
+                let b = line.layout.bounds();
+                let dy = (b.top() - p.y).max(p.y - b.bottom()).max(px(0.));
+                let dx = (b.left() - p.x).max(p.x - b.right()).max(px(0.));
+                ((f32::from(dy) * 80. + f32::from(dx)) * 4.) as u32
+            })
+            .map(|l| (l.offset(p), l.cell))
+    }
+}
+struct Display {
+    text: String,
+    map: Vec<usize>,
+    styles: Vec<(Range<usize>, HighlightStyle)>,
+}
+impl Display {
+    fn push(&mut self, s: &str, start: usize) {
+        self.map.pop();
+        self.map.extend(start..=start + s.len());
+        self.text.push_str(s)
+    }
+    fn project(
+        s: &str,
+        start: usize,
+        literal: bool,
+        cell: bool,
+        cursor: Option<usize>,
+        p: Palette,
+    ) -> Self {
+        let mut d = Self {
+            text: String::new(),
+            map: vec![start],
+            styles: vec![],
+        };
+        if literal {
+            d.push(s, start);
+            return d;
+        }
+        let mut at = 0;
+        for m in INLINE.find_iter(s) {
+            let raw = m.as_str();
+            d.push(&s[at..m.start()], start + at);
+            if cursor.is_some_and(|c| c >= start + m.start() && c <= start + m.end()) {
+                d.push(raw, start + m.start());
+                at = m.end();
+                continue;
+            }
+            let mut style = HighlightStyle::default();
+            let mut skip = 1;
+            let mut end = raw.len() - 1;
+            if raw.starts_with("**") || raw.starts_with("__") {
+                skip = 2;
+                end -= 1;
+                style.font_weight = Some(FontWeight::BOLD)
+            } else if raw.starts_with("~~") {
+                skip = 2;
+                end -= 1;
+                style.strikethrough = Some(StrikethroughStyle {
+                    thickness: px(1.),
+                    ..Default::default()
+                })
+            } else if raw.starts_with('\x60') {
+                style.background_color = Some(p.code)
+            } else if raw.starts_with('[') {
+                end = raw.find("](").unwrap_or(end);
+                style.color = Some(p.accent)
+            } else if raw.starts_with('*') {
+                style.font_style = Some(FontStyle::Italic)
+            } else if raw.starts_with('\\') {
+                end = raw.len()
+            } else if cell && BREAK.is_match(raw) {
+                let a = d.text.len();
+                d.text.push_str("↵\n");
+                d.map.extend([
+                    start + m.start(),
+                    start + m.start(),
+                    start + m.start(),
+                    start + m.end(),
+                ]);
+                d.styles.push((
+                    a..a + 3,
+                    HighlightStyle {
+                        color: Some(p.muted),
+                        ..Default::default()
+                    },
+                ));
+                at = m.end();
+                continue;
+            } else {
+                skip = 0;
+                end = raw.len()
+            }
+            let a = d.text.len();
+            d.push(&raw[skip..end], start + m.start() + skip);
+            d.styles.push((a..d.text.len(), style));
+            at = m.end()
+        }
+        d.push(&s[at..], start + at);
+        d
+    }
+}
+#[derive(Clone)]
+struct Surface {
+    p: Palette,
+    geometry: Geometry,
+    source: SharedString,
+    doc: Rc<Document>,
+    cursor: usize,
+    selection: Range<usize>,
+    focused: bool,
+    caret: bool,
+    cell: Option<usize>,
+    font: Font,
+    editor: Entity<EditorState>,
+}
+impl Surface {
+    fn line(&self, range: Range<usize>, size_px: f32, height: f32, cell: bool, code: bool) -> Div {
+        let in_range = |n| range.start <= n && n <= range.end;
+        let active =
+            self.focused && in_range(self.cursor) && (!cell || self.cell.is_some_and(in_range));
+        let s = &self.source[range.clone()];
+        let mut d = Display::project(
+            s,
+            range.start,
+            code || (cell && active),
+            cell,
+            active.then_some(self.cursor),
+            self.p,
+        );
+        if d.text.is_empty() {
+            d.text.push(' ')
+        }
+        if !self.selection.is_empty()
+            && self.selection.start < range.end
+            && self.selection.end > range.start
+        {
+            let start = d.map.partition_point(|&a| a < self.selection.start);
+            let end = d
+                .map
+                .partition_point(|&a| a < self.selection.end)
+                .min(d.text.len());
+            if end > start {
+                d.styles.retain(|(r, _)| r.end <= start || r.start >= end);
+                d.styles.push((
+                    start..end,
+                    HighlightStyle {
+                        background_color: Some(self.p.selected),
+                        ..Default::default()
+                    },
+                ));
+                d.styles.sort_by_key(|(r, _)| r.start)
+            }
+        }
+        let styled = StyledText::new(d.text).with_highlights(d.styles);
+        let line = Line {
+            layout: styled.layout().clone(),
+            range,
+            map: d.map,
+            cell,
+        };
+        let geo = self.geometry.clone();
+        let cursor = self.cursor;
+        let show = self.caret;
+        let color = self.p.caret;
+        div()
+            .relative()
+            .min_w(px(2.))
+            .min_h(px(height))
+            .text_size(px(size_px))
+            .line_height(px(height))
+            .child(styled)
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
+                        if active {
+                            let at = line
+                                .layout
+                                .position_for_index(line.index(cursor))
+                                .unwrap_or_else(|| line.layout.bounds().origin);
+                            let rect = Bounds::new(
+                                at + point(px(0.), px((height - size_px - 2.) / 2.)),
+                                size(px(3.), px(size_px + 2.)),
+                            );
+                            geo.caret.set(Some(rect));
+                            if show {
+                                w.paint_quad(fill(rect, color))
+                            }
+                        }
+                        geo.runs.borrow_mut().push(line);
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
+    }
+    fn prose(&self, n: usize) -> Div {
+        let mut r = self.doc.lines[n].clone();
+        let raw = &self.source[r.clone()];
+        let active = self.focused && r.start <= self.cursor && self.cursor <= r.end;
+        if let Some(c) = HEADER.captures(raw) {
+            let size = [30., 26., 23., 21., 19., 18.][c[1].len() - 1];
+            if !active {
+                r.start += c.get(0).unwrap().end()
+            }
+            return self
+                .line(r, size, size * 1.4, false, false)
+                .font_weight(FontWeight::SEMIBOLD);
+        }
+        if let Some(c) = LIST.captures(raw) {
+            let indent = px(c[1].len() as f32 * 10.);
+            if active && self.cursor < r.start + c.get(0).unwrap().end() {
+                return self.line(r, 18., 27., false, false);
+            }
+            let marker = if let Some(task) = c.get(3) {
+                if task.as_str() == " " { "☐" } else { "☑" }
+            } else if c[2].len() == 1 {
+                "•"
+            } else {
+                &c[2]
+            };
+            let task = c.get(3).map(|m| (r.start + m.start(), m.as_str() == " "));
+            let e = self.editor.clone();
+            let bullet = div()
+                .id(("marker", n))
+                .when_some(task, move |d, (offset, check)| {
+                    d.cursor_pointer()
+                        .on_mouse_down(MouseButton::Left, |_, w, cx| {
+                            cx.stop_propagation();
+                            w.prevent_default()
+                        })
+                        .on_click(move |_, w, cx| {
+                            e.update(cx, |editor, cx| {
+                                let content = editor.value();
+                                if editor.is_editable()
+                                    && content
+                                        .get(offset..offset + 1)
+                                        .is_some_and(|s| matches!(s, " " | "x" | "X"))
+                                {
+                                    editor.end_undo_group();
+                                    editor.replace_ranges(
+                                        [(offset..offset + 1, if check { "x" } else { " " })],
+                                        w,
+                                        cx,
+                                    );
+                                    editor.end_undo_group()
+                                }
+                            })
+                        })
+                })
+                .w(px(28.))
+                .flex_shrink_0()
+                .text_color(self.p.muted)
+                .text_size(px(18.))
+                .line_height(px(27.))
+                .child(marker.to_owned());
+            r.start += c.get(0).unwrap().end();
+
+            return h_flex().items_start().pl(indent).child(bullet).child(
+                div()
+                    .flex_1()
+                    .min_w_0()
+                    .child(self.line(r, 18., 27., false, false)),
+            );
+        }
+        if raw.starts_with("> ") && !active {
+            r.start += 2;
+            return div()
+                .pl_3()
+                .border_l_2()
+                .border_color(self.p.muted)
+                .text_color(self.p.muted)
+                .child(self.line(r, 18., 27., false, false));
+        }
+        self.line(r, 18., 27., false, false)
+    }
+    fn block(&self, index: usize) -> AnyElement {
+        let p = self.p;
+        let b = &self.doc.blocks[index];
+        let before = index.checked_sub(1).map(|i| &self.doc.blocks[i]);
+        let gap = match before {
+            None => 22.,
+            Some(_) if matches!(b,Block::Line(n) if self.doc.beside_fence(*n)) => 0.,
+            Some(prev) if prev.end() < b.start() => 24.,
+            Some(Block::Line(n)) if self.doc.lines[*n].is_empty() => 0.,
+            Some(Block::Line(_)) if matches!(b, Block::Line(_)) => 0.,
+            _ => 8.,
+        };
+        let mut wrap = v_flex()
+            .w_full()
+            .px(px(32.))
+            .pt(px(gap))
+            .when(index + 1 == self.doc.blocks.len(), |d| d.pb(px(80.)));
+        match b {
+            Block::Line(n) if self.doc.beside_fence(*n) => {
+                wrap = wrap.child(self.line(self.doc.lines[*n].clone(), 18., 24., false, false))
+            }
+            Block::Line(n) => wrap = wrap.child(self.prose(*n)),
+            Block::Code(lines) => {
+                let scroll = self
+                    .geometry
+                    .horizontal
+                    .borrow_mut()
+                    .entry(index)
+                    .or_default()
+                    .clone();
+                use gpui_component::scroll::{Scrollbar, ScrollbarMode};
+                let fence = |n: usize| {
+                    self.line(self.doc.lines[n].clone(), 15., 23., false, true)
+                        .ml(px(40.))
+                        .text_color(p.muted)
+                };
+                let mut numbers = v_flex()
+                    .flex_shrink_0()
+                    .w(px(40.))
+                    .text_size(px(12.))
+                    .line_height(px(23.))
+                    .text_color(p.muted);
+                let mut body = v_flex()
+                    .id(("code", index))
+                    .flex_1()
+                    .min_w_0()
+                    .overflow_x_scroll()
+                    .track_scroll(&scroll);
+                for n in lines.start + 1..lines.end - 1 {
+                    numbers = numbers.child(div().h(px(23.)).child((n - lines.start).to_string()));
+                    body = body.child(
+                        self.line(self.doc.lines[n].clone(), 15., 23., false, true)
+                            .whitespace_nowrap()
+                            .flex_shrink_0()
+                            .self_start()
+                            .text_color(p.editor),
+                    );
+                }
+                let footer = h_flex()
+                    .w_full()
+                    .items_center()
+                    .child(fence(lines.end - 1))
+                    .child(
+                        div().relative().flex_1().h(px(10.)).ml_3().child(
+                            Scrollbar::horizontal(&scroll)
+                                .viewport_from_layout()
+                                .id(("code-bar", index))
+                                .mode(ScrollbarMode::Always)
+                                .styles(|s| {
+                                    s.thumb(|t| t.width(px(4.)))
+                                        .thumb_hover(|t| t.width(px(6.)))
+                                }),
+                        ),
+                    );
+                wrap = wrap.child(
+                    v_flex()
+                        .w_full()
+                        .px_3()
+                        .py_2()
+                        .bg(p.code)
+                        .rounded_md()
+                        .font(self.font.clone())
+                        .child(fence(lines.start))
+                        .child(h_flex().w_full().items_start().child(numbers).child(body))
+                        .child(footer),
+                )
+            }
+            Block::Table { cells, .. } => {
+                let width = cells.iter().map(Vec::len).max().unwrap_or(1);
+                let mut table = v_flex()
+                    .min_w(px(width as f32 * 104.))
+                    .w_full()
+                    .border_l_1()
+                    .border_t_1()
+                    .border_color(p.line);
+                for (y, row) in cells.iter().enumerate() {
+                    let mut horizontal = h_flex()
+                        .items_stretch()
+                        .when(y == 0, |d| d.bg(p.code).font_weight(FontWeight::SEMIBOLD));
+                    for col in 0..width {
+                        let mut cell = div()
+                            .flex_1()
+                            .min_w_0()
+                            .px_2()
+                            .py_1()
+                            .border_r_1()
+                            .border_b_1()
+                            .border_color(p.line);
+                        if let Some(r) = row.get(col) {
+                            if self.cell.is_some_and(|a| a >= r.start && a <= r.end) {
+                                cell = cell.bg(p.raised).border_color(p.accent)
+                            }
+                            cell = cell.child(self.line(r.clone(), 17., 27., true, false));
+                        }
+                        horizontal = horizontal.child(cell)
+                    }
+                    table = table.child(horizontal)
+                }
+                let scroll = self
+                    .geometry
+                    .horizontal
+                    .borrow_mut()
+                    .entry(index)
+                    .or_default()
+                    .clone();
+                wrap = wrap.child(
+                    div()
+                        .w_full()
+                        .relative()
+                        .child(
+                            div()
+                                .id(("sheet", index))
+                                .track_scroll(&scroll)
+                                .overflow_x_scroll()
+                                .w_full()
+                                .child(table),
+                        )
+                        .child(gpui_component::scroll::Scrollbar::horizontal(&scroll)),
+                )
+            }
+        }
+        wrap.into_any_element()
+    }
+}
+
+impl Workspace {
+    pub fn instant_surface(&self, i: usize, cx: &mut Context<Self>) -> Div {
+        let tab = &self.tabs[i];
+        let page = tab.markdown.as_ref().unwrap();
+        let editor = tab.editor.read(cx);
+        let geometry = page.geometry.clone();
+        geometry.runs.borrow_mut().clear();
+        geometry.caret.set(None);
+        geometry.set_separator(&page.doc, &page.text, editor.cursor());
+        let surface = Surface {
+            p: self.p,
+            source: page.text.clone(),
+            doc: page.doc.clone(),
+            geometry,
+            cursor: editor.cursor(),
+            selection: current_match(editor).unwrap_or_else(|| editor.selected_range()),
+            focused: page.focused,
+            caret: page.show_caret && editor.selected_range().is_empty(),
+            cell: page.cell,
+            font: self.editor_font.clone(),
+            editor: tab.editor.clone(),
+        };
+        let state = page.list.clone();
+        let t = tab.editor.clone();
+        let search = editor.search_session();
+        // gpui-component's small inputs are 24 DIP, with 8 DIP vertical
+        // padding on both sides, a 1 DIP rule and a 4 DIP gap between rows.
+        let bar = if !search.open {
+            0.
+        } else if search.replace_mode {
+            69.
+        } else {
+            41.
+        };
+        v_flex()
+            .relative()
+            .size_full()
+            .overflow_hidden()
+            .text_color(self.p.ink)
+            .child(
+                // Keep the native editor's search controls, clipping only its source view.
+                div()
+                    .w_full()
+                    .h(px(bar))
+                    .flex_shrink_0()
+                    .overflow_hidden()
+                    .child(
+                        Editor::new(&t)
+                            .h(px(240.))
+                            .appearance(false)
+                            .bordered(false)
+                            .aria_label("Markdown 即时编辑"),
+                    ),
+            )
+            .child(
+                div()
+                    .w_full()
+                    .flex_1()
+                    .min_h_0()
+                    .cursor_text()
+                    .capture_any_mouse_down(
+                        cx.listener(move |this, e, w, cx| this.pan_press(Key::Source(i), e, w, cx)),
+                    )
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            let t = &mut this.tabs[i];
+                            let Some(page) = &mut t.markdown else { return };
+                            let Some((pos, cell)) = page.geometry.nearest(e.position) else {
+                                return;
+                            };
+                            t.sequence.stop(&t.editor, cx);
+                            page.cell = cell.then_some(pos);
+                            let mut anchor = if e.modifiers.shift {
+                                t.editor.read(cx).cursor()
+                            } else {
+                                pos
+                            };
+                            let mut end = pos;
+                            if e.click_count > 1 {
+                                let line = &page.doc.lines[page.doc.line_at(pos)];
+                                if e.click_count >= 3 {
+                                    anchor = line.start;
+                                    end = line.end
+                                } else {
+                                    use unicode_segmentation::UnicodeSegmentation;
+                                    if let Some((start, word)) = page.text[line.clone()]
+                                        .split_word_bound_indices()
+                                        .find(|(a, s)| line.start + a + s.len() > pos)
+                                    {
+                                        anchor = line.start + start;
+                                        end = anchor + word.len()
+                                    }
+                                }
+                            }
+                            page.drag = Some(anchor);
+                            page.focused = true;
+                            w.prevent_default();
+                            cx.stop_propagation();
+                            page.select(&t.editor, anchor, end, w, cx);
+                            this.markdown_caret(i, w, cx);
+                            cx.notify()
+                        }),
+                    )
+                    .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                        if !e.dragging() {
+                            return;
+                        }
+                        let t = &mut this.tabs[i];
+                        let Some(page) = &mut t.markdown else { return };
+                        if let Some(anchor) = page.drag
+                            && let Some((pos, _)) = page.geometry.nearest(e.position)
+                        {
+                            if page.cell.is_some()
+                                && page
+                                    .doc
+                                    .table(anchor)
+                                    .and_then(|table| {
+                                        table
+                                            .iter()
+                                            .flatten()
+                                            .find(|r| anchor >= r.start && anchor <= r.end)
+                                    })
+                                    .is_some_and(|r| pos < r.start || pos > r.end)
+                            {
+                                return;
+                            }
+                            page.select(&t.editor, anchor, pos, w, cx);
+                            cx.notify()
+                        }
+                    }))
+                    .on_mouse_up(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            if let Some(page) = &mut this.tabs[i].markdown {
+                                page.drag = None
+                            }
+                        }),
+                    )
+                    .on_mouse_up_out(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, _| {
+                            if let Some(page) = &mut this.tabs[i].markdown {
+                                page.drag = None
+                            }
+                        }),
+                    )
+                    .child(list(state.clone(), move |idx, _, _| surface.block(idx)).size_full()),
+            )
+            .child(gpui_component::scroll::Scrollbar::vertical(&state))
+    }
+}

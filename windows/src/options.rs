@@ -442,14 +442,18 @@ impl Render for Options {
                 .small()
                 .label("浏览…")
                 .on_click(move |_, w, cx| {
-                    if let Some(file) = FileDialog::new()
-                        .add_filter("可执行文件", &["exe"])
-                        .pick_file()
-                    {
-                        input.update(cx, |e, cx| {
-                            e.set_value(file.to_string_lossy().into_owned(), w, cx)
-                        });
-                    }
+                    let input = input.downgrade();
+                    let dialog = FileDialog::new()
+                        .set_parent(w)
+                        .add_filter("可执行文件", &["exe"]);
+                    w.spawn(cx, async move |cx| {
+                        if let Some(file) = dialog.pick_file().await {
+                            let _ = input.update_in(cx, |e, w, cx| {
+                                e.set_value(file.path().to_string_lossy().into_owned(), w, cx)
+                            });
+                        }
+                    })
+                    .detach()
                 })
         };
         let (detected, paths) = match &self.detected {

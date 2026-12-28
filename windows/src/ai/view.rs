@@ -33,8 +33,8 @@ fn file_menu(
         ] {
             let target = owner.clone();
             let field = origin.clone();
-            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                let _ = target.update(cx, |this, cx| this.pick(i, field.clone(), kind, cx));
+            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, w, cx| {
+                let _ = target.update(cx, |this, cx| this.pick(i, field.clone(), kind, w, cx));
             }));
         }
         if origin.is_none() {
@@ -542,6 +542,9 @@ impl Workspace {
                     .min_h_0()
                     .overflow_y_scroll()
                     .track_scroll(&chat.scroll)
+                    .capture_any_mouse_down(
+                        cx.listener(move |this, e, w, cx| this.pan_press(Key::Chat(i), e, w, cx)),
+                    )
                     .child(reading),
             );
         let notice = self.model_notice(header);

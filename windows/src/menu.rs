@@ -41,6 +41,7 @@ pub enum Cmd {
     Replace,
     Invert,
     Mode,
+    Table,
     Indent,
     Outdent,
     Format,
@@ -188,10 +189,17 @@ impl Workspace {
             ],
             P::Group(1) => {
                 let mut rows = vec![r("查找", "Ctrl+F", Find), r("替换", "Ctrl+H", Replace)];
+                if self.current().is_some_and(|t| t.instant()) {
+                    rows.push(r("插入表格", "Ctrl+T", Table))
+                }
                 rows.extend([
                     r(
                         if md {
-                            "切换到即时编辑"
+                            if self.current().is_some_and(|t| t.instant()) {
+                                "切换到源码"
+                            } else {
+                                "切换到即时编辑"
+                            }
                         } else {
                             "切换注释"
                         },
@@ -417,9 +425,16 @@ impl Workspace {
             }
         } else if m.control && !m.alt && !m.platform {
             cmd = Some(match (k, m.shift) {
+                ("t", false)
+                    if self.current().is_some_and(|t| t.instant())
+                        && self.markdown_focused(w, cx) =>
+                {
+                    Cmd::Table
+                }
                 ("o", false) => Cmd::Open,
                 ("n", false) => Cmd::New,
                 ("s", false) => Cmd::Save,
+                ("enter", false) if self.current().is_some_and(Tab::editing_cell) => return,
                 ("enter", false) => Cmd::Build,
                 ("j", false) => Cmd::Sync,
                 ("i", false) if self.current().is_some_and(|t| t.pages.focused(w, cx)) => {

@@ -781,18 +781,12 @@ impl Workspace {
         i: usize,
         origin: Option<(usize, String, String, String)>,
         kind: Kind,
+        w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let dialog = FileDialog::new().set_directory(&self.project.root);
-        let chosen = match kind {
-            Kind::Upload => dialog.set_title("选择要上传的文件").pick_files(),
-            Kind::File => dialog.set_title("选择要引用的文件").pick_files(),
-            Kind::Directory => dialog
-                .set_title("选择要引用的文件夹")
-                .pick_folder()
-                .map(|p| vec![p]),
-        };
-        let Some(chosen) = chosen else { return };
+        let dialog = FileDialog::new()
+            .set_parent(w)
+            .set_directory(&self.project.root);
         let b = self.ai.book.as_ref().unwrap();
         let mut entry = json!({"Id":uid(),"EntryKind":"attachment","Title":"附件","Question":"","Selected":true,"Files":[]});
         if let Some((n, id, label, seg)) = origin {
@@ -809,11 +803,22 @@ impl Workspace {
         let owner = chat.composer.entity_id();
         cx.notify();
         cx.spawn(async move |this, cx| {
+            let chosen = match kind {
+                Kind::Upload => dialog.set_title("选择要上传的文件").pick_files().await,
+                Kind::File => dialog.set_title("选择要引用的文件").pick_files().await,
+                Kind::Directory => dialog
+                    .set_title("选择要引用的文件夹")
+                    .pick_folder()
+                    .await
+                    .map(|p| vec![p]),
+            }
+            .unwrap_or_default();
             let (files, errors) = cx
                 .background_spawn(async move {
                     let mut files = vec![];
                     let mut errors = vec![];
-                    for path in chosen {
+                    for handle in chosen {
+                        let path = handle.path().to_owned();
                         match prepare(&root(), &path, kind) {
                             Ok(f) => files.push(f),
                             Err(e) => errors.push(format!("无法添加 {}。{e:#}", path.display())),

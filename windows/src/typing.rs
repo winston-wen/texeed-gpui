@@ -58,7 +58,18 @@ impl Sequence {
         let seq = self.clone();
         let handle = editor.read(cx).focus_handle(cx);
         let editor = editor.clone();
-        cx.on_blur(&handle, w, move |_, _, cx| seq.stop(&editor, cx))
+        cx.on_blur(&handle, w, move |this, _, cx| {
+            seq.stop(&editor, cx);
+            if let Some(page) = this
+                .tabs
+                .iter_mut()
+                .find(|t| t.editor == editor)
+                .and_then(|t| t.markdown.as_mut())
+            {
+                page.focused = false;
+                cx.notify()
+            }
+        })
     }
 }
 
@@ -76,6 +87,7 @@ struct Handler {
     sequence: Sequence,
     currency: bool,
     syntax: Syntax,
+    geometry: Option<markdown::Geometry>,
 }
 
 pub fn input_layer(tab: &Tab, currency: bool) -> impl IntoElement {
@@ -93,11 +105,23 @@ pub fn input_layer(tab: &Tab, currency: bool) -> impl IntoElement {
     } else {
         Syntax::Tex
     };
-    layer(editor, sequence, syntax, currency)
+    layer(
+        editor,
+        sequence,
+        syntax,
+        currency,
+        tab.markdown.as_ref().and_then(markdown::Page::geometry),
+    )
 }
 
 pub fn composer_layer(editor: &Entity<EditorState>) -> impl IntoElement {
-    layer(editor.clone(), Sequence::default(), Syntax::Composer, true)
+    layer(
+        editor.clone(),
+        Sequence::default(),
+        Syntax::Composer,
+        true,
+        None,
+    )
 }
 
 fn layer(
@@ -105,6 +129,7 @@ fn layer(
     sequence: Sequence,
     syntax: Syntax,
     currency: bool,
+    geometry: Option<markdown::Geometry>,
 ) -> impl IntoElement {
     // GPUI takes the last painted handler for the focused element.
     canvas(
@@ -120,6 +145,7 @@ fn layer(
                         sequence,
                         currency,
                         syntax,
+                        geometry,
                     },
                     cx,
                 );
@@ -249,9 +275,7 @@ impl InputHandler for Handler {
         selected_text_range(ignore:bool)->Option<UTF16Selection>;
         marked_text_range()->Option<Range<usize>>;
         text_for_range(range:Range<usize>,adjusted:&mut Option<Range<usize>>)->Option<String>;
-        bounds_for_range(range:Range<usize>)->Option<Bounds<Pixels>>;
-        selection_bounds_for_range(range:Range<usize>)->Vec<Bounds<Pixels>>;
-        character_index_for_point(point:Point<Pixels>)->Option<usize>;
+
         text_input_configuration()->TextInputConfiguration;
         text_length_utf16()->Option<usize>;
         text_input_editable_range()->Option<Range<usize>>;
@@ -259,6 +283,41 @@ impl InputHandler for Handler {
         accepts_text_input()->bool;
         prefers_ime_for_printable_keys()->bool;
         unmark_text()->();
+    }
+    fn bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Option<Bounds<Pixels>> {
+        if let Some(g) = &self.geometry {
+            return g.caret.get();
+        }
+        self.inner.bounds_for_range(range, w, cx)
+    }
+    fn selection_bounds_for_range(
+        &mut self,
+        range: Range<usize>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Vec<Bounds<Pixels>> {
+        if let Some(g) = &self.geometry {
+            return g.caret.get().into_iter().collect();
+        }
+        self.inner.selection_bounds_for_range(range, w, cx)
+    }
+    fn character_index_for_point(
+        &mut self,
+        point: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> Option<usize> {
+        if let Some(g) = &self.geometry {
+            return g
+                .nearest(point)
+                .map(|(at, _)| self.editor.read(cx).text().offset_to_offset_utf16(at));
+        }
+        self.inner.character_index_for_point(point, w, cx)
     }
     fn set_selected_text_range(&mut self, range: Range<usize>, w: &mut Window, cx: &mut App) {
         self.sequence.stop(&self.editor, cx);
@@ -288,12 +347,46 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) {
         let converted = convert_currency(text, self.currency);
-        let text = converted.as_ref();
+        let escaped;
+        let text = if self.geometry.as_ref().is_some_and(|g| g.in_cell)
+            && converted.contains(['|', '\r', '\n'])
+        {
+            let e = self.editor.read(cx);
+            let s = e.value();
+            escaped = markdown::cell_input(&converted, &s[..e.selected_range().start]);
+            &escaped
+        } else {
+            converted.as_ref()
+        };
         if self.syntax == Syntax::Composer {
             return self.inner.replace_text_in_range(range, text, w, cx);
         }
         let seq = &self.sequence;
         self.editor.update(cx, |state, cx| {
+            if range.is_none()
+                && !state.is_composing()
+                && state.is_editable()
+                && state.selections().len() == 1
+                && let Some((insert, at)) = self
+                    .geometry
+                    .as_ref()
+                    .and_then(|g| g.insert_paragraph(state.selected_range(), text))
+            {
+                seq.end(state);
+                state.begin_undo_group();
+                let r = state.selected_range();
+                state.replace_ranges([(r, insert)], w, cx);
+                state.set_selected_range(at..at, cx);
+                seq.0.set(Some((
+                    if text == "\\" {
+                        Kind::Slash
+                    } else {
+                        Kind::Text
+                    },
+                    at,
+                )));
+                return;
+            }
             if range.is_some()
                 || state.is_composing()
                 || !state.is_editable()
@@ -387,6 +480,11 @@ impl Workspace {
                     | "delete"
             ))
         {
+            return;
+        }
+        if self.markdown_key(&event.keystroke, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
             return;
         }
         let Some(t) = self

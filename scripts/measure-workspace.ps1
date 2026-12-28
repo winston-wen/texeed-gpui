@@ -1,9 +1,15 @@
-param([string]$Base='3a21bc8',[string]$Current)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D)
+$oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=Split-Path $PSScriptRoot
 Push-Location $root
 try{
+    $features=@()
+    if($Direct3D){
+        $env:TEXEED_GPUI_CAPTURE='d3d'
+        $features=@('--features','window-capture')
+    }
     $work=Join-Path $root ("artifacts/probes/"+[Guid]::NewGuid().ToString('N'))
     $capture=Join-Path $root 'artifacts/checks/measure'
     $run='    fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {'
@@ -18,6 +24,18 @@ try{
             tar -xf "$work/$variant.tar" -C $folder
         }else{
             Copy-Item Cargo.toml,Cargo.lock,windows,prompts $folder -Recurse
+        }
+        if($Direct3D -and !(Test-Path "$folder/windows/src/capture.rs")){
+            # Compare both sides with the same renderer features. Older trees
+            # can borrow this harness only when the normal manifest matches.
+            $plain=(Get-Content "$root/Cargo.toml" -Raw).Split('[features]')[0].Replace([string][char]13,'').Trim()
+            if((Get-Content "$folder/Cargo.toml" -Raw).Replace([string][char]13,'').Trim() -cne $plain){throw 'Baseline with different dependencies needs its own Direct3D probe'}
+            Copy-Item "$root/Cargo.toml","$root/Cargo.lock" $folder -Force
+            Copy-Item "$root/windows/src/capture.rs" "$folder/windows/src"
+            $p=Join-Path $folder 'windows/src/main.rs'
+            $hook='let id = w.window_handle();'
+            $code=(Get-Content $p -Raw).Replace($hook,'if background {capture::watch_frame_requests(w,cx);}'+$hook)
+            ($code+[Environment]::NewLine+'mod capture;')|Set-Content $p
         }
         foreach($name in 'Cargo.toml','Cargo.lock'){
             $p=Join-Path $folder $name
@@ -39,7 +57,7 @@ try{
             $code=$code.Replace('&& let Err(e) = book.save()', '&& let Err(e) = {let result=book.save(); crate::probe::saved();result}')
             Set-Content $ai $code -NoNewline
         }
-        cargo build --locked --target-dir "$root/target" --manifest-path "$folder/Cargo.toml"
+        cargo build --locked @features --target-dir "$root/target" --manifest-path "$folder/Cargo.toml"
     }
     foreach($variant in 'base','current'){
         & "$PSScriptRoot/test-window.ps1" -Scene measure -Probe $variant -WaitMs 5500 | Format-List
@@ -64,4 +82,4 @@ try{
         [pscustomobject]@{Checked=$frame[$i].Checked;FirstUs=$frame[$i].FirstUs;SecondUs=$frame[$i].SecondUs;AllocatedBytes=$frame[$i].AllocatedBytes;SavedUs=$end[$i].SavedUs;TotalBytes=$end[$i].TotalBytes}
     }
     $result|Export-Csv "$capture/forms.csv" -NoTypeInformation
-}finally{Pop-Location}
+}finally{$env:TEXEED_GPUI_CAPTURE=$oldCapture;Pop-Location}

@@ -5,12 +5,17 @@ mod crop;
 mod dock;
 mod history;
 mod latex;
+mod markdown;
+mod pan;
 mod panes;
 mod pdfium;
 mod project;
 mod rail;
 mod rename;
 use dock::{Key, Scope};
+#[cfg(feature = "window-capture")]
+mod capture;
+mod dialogs;
 mod editor;
 mod encoding;
 mod engine;
@@ -34,7 +39,7 @@ use gpui_component::{
 };
 use menu::{BAR, Cmd, NARROW, Navigation, Panel};
 use palette::Palette;
-use rfd::FileDialog;
+use rfd::AsyncFileDialog as FileDialog;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -125,7 +130,10 @@ fn main() {
                     active: 0,
                     layout: Default::default(),
                     gesture: None,
+                    pan: Default::default(),
                     tab_menu: None,
+                    confirming: false,
+                    discard: false,
                     history_writable: true,
                     project: project::Project::default(),
                     ai: Default::default(),
@@ -155,6 +163,10 @@ fn main() {
                 state
             });
             let weak = view.downgrade();
+            #[cfg(feature = "window-capture")]
+            if background && std::env::var("TEXEED_GPUI_CAPTURE").as_deref() == Ok("d3d") {
+                capture::watch_frame_requests(w, cx);
+            }
             let id = w.window_handle();
             cx.intercept_keystrokes(move |event, w, cx| {
                 if id == w.window_handle() {
@@ -172,8 +184,9 @@ fn main() {
             })
             .detach();
             let weak = view.downgrade();
-            w.on_window_should_close(cx, move |_, cx| {
-                weak.update(cx, |this, cx| this.finish(cx)).unwrap_or(true)
+            w.on_window_should_close(cx, move |w, cx| {
+                weak.update(cx, |this, cx| this.finish(None, w, cx))
+                    .unwrap_or(true)
             });
             cx.new(|cx| Root::new(view, w, cx))
         });
@@ -189,6 +202,7 @@ fn main() {
 
 struct Tab {
     doc: Document,
+    markdown: Option<markdown::Page>,
     inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
     _changes: Subscription,
@@ -225,27 +239,9 @@ impl Tab {
         Ok(())
     }
 }
-fn confirm(tabs: &mut [Tab], cx: &App) -> Result<bool> {
-    if !tabs.iter().any(|t| t.dirty) {
-        return Ok(true);
-    }
-    let response = rfd::MessageDialog::new()
-        .set_title("未保存的修改")
-        .set_description("保存当前工作区中的修改？")
-        .set_buttons(rfd::MessageButtons::YesNoCancel)
-        .show();
-    match response {
-        rfd::MessageDialogResult::No => Ok(true),
-        rfd::MessageDialogResult::Yes => {
-            for t in tabs.iter_mut().filter(|t| t.dirty) {
-                t.save(cx)?
-            }
-            Ok(true)
-        }
-        _ => Ok(false),
-    }
-}
 struct Workspace {
+    confirming: bool,
+    discard: bool,
     project: project::Project,
     ai: ai::Session,
     p: Palette,
@@ -264,6 +260,7 @@ struct Workspace {
     active: usize,
     layout: dock::Layout,
     gesture: Option<panes::Gesture>,
+    pan: pan::Pan,
     tab_menu: Option<panes::Popup>,
     history_writable: bool,
     sidebar: bool,
@@ -297,7 +294,77 @@ impl Workspace {
             storage::markdown(&t.doc.path) && t.editor.read(cx).focus_handle(cx).is_focused(w)
         })
     }
-    fn finish(&mut self, cx: &mut Context<Self>) -> bool {
+    // A synchronous Win32 dialog would pump nested GPUI tasks while the
+    // application is mutably borrowed (e.g. a blinking text cursor).
+    fn confirm_changes(
+        &mut self,
+        target: Option<(PathBuf, bool)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        use gpui_component::{
+            WindowExt,
+            button::{Button, ButtonVariants},
+            h_flex,
+        };
+        self.confirming = true;
+        let view = cx.weak_entity();
+        w.open_dialog(cx, move |d, _, _| {
+            let owner = view.clone();
+            let mut choices = h_flex().gap_2().justify_end();
+            for (idx, label) in ["取消", "不保存", "保存"].into_iter().enumerate() {
+                let view = view.clone();
+                let next = target.clone();
+                choices = choices.child(
+                    Button::new(label)
+                        .label(label)
+                        .when(idx == 2, |b| b.primary())
+                        .on_click(move |_, w, cx| {
+                            w.close_dialog(cx);
+                            let _ = view.update(cx, |this, cx| {
+                                this.confirming = false;
+                                if idx == 0 {
+                                    return;
+                                }
+                                if idx == 2 {
+                                    for t in this.tabs.iter_mut().filter(|t| t.dirty) {
+                                        if let Err(e) = t.save(cx) {
+                                            this.message = format!("无法保存。{e:#}");
+                                            cx.notify();
+                                            return;
+                                        }
+                                    }
+                                }
+                                this.discard = idx == 1;
+                                if let Some((path, separate)) = &next {
+                                    if let Err(e) = this.open(path, *separate, w, cx) {
+                                        this.message = format!("{e:#}")
+                                    }
+                                } else if this.finish(None, w, cx) {
+                                    w.remove_window()
+                                }
+                                this.discard = false;
+                                cx.notify()
+                            });
+                        }),
+                );
+            }
+            d.title("未保存的修改")
+                .width(px(420.))
+                .overlay_closable(false)
+                .child("保存当前工作区中的修改？")
+                .child(choices)
+                .on_close(move |_, _, cx| {
+                    let _ = owner.update(cx, |this, _| this.confirming = false);
+                })
+        });
+    }
+    fn finish(
+        &mut self,
+        target: Option<(PathBuf, bool)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> bool {
         if !self.finish_history_rename(cx) {
             return false;
         }
@@ -306,14 +373,11 @@ impl Workspace {
             cx.notify();
             return false;
         }
-        match confirm(&mut self.tabs, cx) {
-            Ok(false) => return false,
-            Err(e) => {
-                self.message = format!("无法保存。{e:#}");
-                cx.notify();
-                return false;
+        if !self.discard && self.tabs.iter().any(|t| t.dirty) {
+            if !self.confirming {
+                self.confirm_changes(target, w, cx)
             }
-            Ok(true) => {}
+            return false;
         }
         if let Err(e) = self.save_layout(cx) {
             self.history_writable = false;
@@ -403,47 +467,7 @@ impl Workspace {
                     self.live(self.active, w, cx)
                 }
             }
-            Cmd::New => {
-                let mut prompt = FileDialog::new()
-                    .set_title("新建文档")
-                    .set_file_name("main")
-                    .add_filter("LaTeX 文档", &["tex"])
-                    .add_filter("Markdown 文档", &["md"]);
-                if let Some(dir) = self.current().and_then(|t| t.doc.path.parent()) {
-                    prompt = prompt.set_directory(dir)
-                }
-                if let Some(mut path) = prompt.save_file() {
-                    if path.extension().is_none() {
-                        path.set_extension("tex");
-                    }
-                    let exists = path.try_exists()?;
-                    if !exists {
-                        storage::create(&path)?
-                    }
-                    self.open(&path, false, w, cx)?;
-                    if exists {
-                        self.message = "文件已存在，已保留原内容。".into()
-                    }
-                }
-            }
-            Cmd::Open | Cmd::Separate => {
-                let separate = cmd == Cmd::Separate;
-                let mut dialog = FileDialog::new()
-                    .set_title(if separate {
-                        "作为独立项目打开"
-                    } else {
-                        "打开文档"
-                    })
-                    .add_filter("支持的文档", &["tex", "md", "markdown"]);
-                if !separate {
-                    dialog = dialog
-                        .add_filter("LaTeX 文档", &["tex"])
-                        .add_filter("Markdown 文档", &["md", "markdown"])
-                }
-                if let Some(path) = dialog.pick_file() {
-                    self.open(&path, separate, w, cx)?
-                }
-            }
+            Cmd::New | Cmd::Open | Cmd::Separate => self.choose_document(cmd, w, cx),
             Cmd::Visit(path) => self.open(&path, true, w, cx)?,
             Cmd::File(path) => self.open_source(&path, w, cx)?,
             Cmd::Entry(path) => self.open(&path, false, w, cx)?,
@@ -454,7 +478,7 @@ impl Workspace {
             Cmd::Tab(key) => self.activate(key, w, cx),
             Cmd::Close(key, scope) => self.close_views(key, scope, w, cx),
             Cmd::Exit => {
-                if self.finish(cx) {
+                if self.finish(None, w, cx) {
                     w.remove_window()
                 }
             }
@@ -475,20 +499,7 @@ impl Workspace {
                 self.stop_build();
                 self.message = "编译已取消".into()
             }
-            Cmd::Export(i) => {
-                if let Some(t) = self.tabs.get(i)
-                    && let Some(pdf) = &t.pdf
-                {
-                    let name = t.doc.path.with_extension("pdf");
-                    if let Some(dest) = FileDialog::new()
-                        .add_filter("PDF", &["pdf"])
-                        .set_file_name(name.file_name().unwrap().to_string_lossy())
-                        .save_file()
-                    {
-                        std::fs::copy(&pdf.file, dest)?;
-                    }
-                }
-            }
+            Cmd::Export(i) => self.choose_export(i, w, cx),
             Cmd::Invert => {
                 if let Some(tab) = self.tabs.get_mut(self.active) {
                     tab.pages.temporary_inversion = !tab.pages.temporary_inversion
@@ -516,7 +527,8 @@ impl Workspace {
             Cmd::Find | Cmd::Replace | Cmd::Indent | Cmd::Outdent | Cmd::Mode | Cmd::Format => {
                 if let Some(t) = self.current() {
                     if cmd == Cmd::Mode && storage::markdown(&t.doc.path) {
-                        anyhow::bail!("Markdown 即时编辑尚未移植")
+                        self.toggle_markdown(self.active, w, cx);
+                        return Ok(());
                     }
                     t.editor.read(cx).focus_handle(cx).focus(w, cx);
                     match cmd {
@@ -529,6 +541,7 @@ impl Workspace {
                     }
                 }
             }
+            Cmd::Table => self.insert_table(w, cx),
             Cmd::Ai => self.new_chat(w, cx)?,
             Cmd::Settings => self.options(w, cx),
             Cmd::AiSettings => self.show_ai_settings(w, cx)?,
@@ -629,14 +642,26 @@ impl Render for Workspace {
             }))
             .capture_any_mouse_up(cx.listener(Self::release_pointer))
             .on_mouse_up_out(
+                MouseButton::Right,
+                cx.listener(|this, _, _, cx| {
+                    if this.pan.release(MouseButton::Right) {
+                        cx.notify()
+                    }
+                }),
+            )
+            .on_mouse_up_out(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.gesture.take().is_some() {
+                    if this.pan.release(MouseButton::Left) || this.gesture.take().is_some() {
                         cx.notify()
                     }
                 }),
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if this.pan.grabbing() {
+                    this.pan_move(e.position, w, cx);
+                    return;
+                }
                 if this.gesture.is_some() {
                     this.move_pointer(e, cx);
                     return;
@@ -690,5 +715,8 @@ impl Render for Workspace {
                 d.child(self.tab_popup(popup, w, cx))
             })
             .when_some(self.drag_overlay(w), |d, layer| d.child(layer))
+            .when(self.pan.grabbing(), |d| {
+                d.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand))
+            })
     }
 }

@@ -1,0 +1,335 @@
+//! The GPUI editor owns the source, selections, IME and undo stack in both
+//! modes. The reading surface projects source spans to measured glyphs.
+mod block;
+mod edit;
+mod grid;
+pub(crate) use grid::cell_input;
+mod table;
+mod view;
+use self::block::{Block, Document};
+use super::*;
+use std::{
+    cell::{Cell, RefCell},
+    ops::Range,
+    rc::Rc,
+};
+use view::Line;
+#[derive(Clone, Default)]
+pub(crate) struct Geometry {
+    runs: Rc<RefCell<Vec<Line>>>,
+    pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
+    pub in_cell: bool,
+    gap: Rc<Cell<Option<Separator>>>,
+    horizontal: Rc<RefCell<std::collections::HashMap<usize, ScrollHandle>>>,
+}
+#[derive(Clone, Copy)]
+struct Separator {
+    at: usize,
+    before: bool,
+    after: bool,
+}
+impl Geometry {
+    // No synthetic offsets. Until text is committed the only thing at this
+    // position is the original empty source line.
+    fn set_separator(&self, doc: &Document, text: &str, at: usize) {
+        let n = doc.line_at(at);
+        let content = |i: usize| {
+            doc.lines
+                .get(i)
+                .is_some_and(|r| !text[r.clone()].trim().is_empty())
+        };
+        self.gap.set(doc.beside_fence(n).then(|| Separator {
+            at: doc.lines[n].start,
+            before: n > 0 && content(n - 1),
+            after: content(n + 1),
+        }));
+    }
+    pub fn insert_paragraph(&self, sel: Range<usize>, text: &str) -> Option<(String, usize)> {
+        let gap = self.gap.get()?;
+        if text.is_empty() || !sel.is_empty() || sel.start != gap.at {
+            return None;
+        }
+        let text = text.replace("\r\n", "\n").replace('\r', "\n");
+        let prefix = if gap.before && !text.starts_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let suffix = if gap.after && !text.ends_with('\n') {
+            "\n"
+        } else {
+            ""
+        };
+        let at = gap.at + prefix.len() + text.len();
+        Some((format!("{prefix}{text}{suffix}"), at))
+    }
+}
+pub(crate) struct Page {
+    pub instant: bool,
+    pub focused: bool,
+    pub focus: Option<Subscription>,
+    text: SharedString,
+    doc: Rc<Document>,
+    list: ListState,
+    geometry: Geometry,
+    cell: Option<usize>,
+    drag: Option<usize>,
+    show_caret: bool,
+    blink: Option<Task<()>>,
+    panning: Option<ScrollHandle>,
+}
+impl Page {
+    pub fn new(text: &str) -> Self {
+        let doc = Document::parse(text);
+        Self {
+            list: ListState::new(doc.blocks.len(), ListAlignment::Top, px(350.)),
+            doc: Rc::new(doc),
+            text: text.to_owned().into(),
+            instant: true,
+            focused: false,
+            focus: None,
+            geometry: Geometry::default(),
+            cell: None,
+            drag: None,
+            show_caret: true,
+            blink: None,
+            panning: None,
+        }
+    }
+    fn horizontal(&self, p: Point<Pixels>) -> Option<ScrollHandle> {
+        let line = self.doc.line_at(self.geometry.nearest(p)?.0);
+        let idx = self.doc.blocks.partition_point(|b| b.end() <= line);
+        self.geometry
+            .horizontal
+            .borrow()
+            .get(&idx)
+            .filter(|s| s.bounds().contains(&p) && s.max_offset().x > px(0.))
+            .cloned()
+    }
+    pub fn overflowing(&self, p: Point<Pixels>) -> bool {
+        self.list.max_offset_for_scrollbar().y > px(0.) || self.horizontal(p).is_some()
+    }
+    pub fn begin_pan(&mut self, p: Point<Pixels>) {
+        self.drag = None;
+        self.panning = self.horizontal(p)
+    }
+    pub fn pan(&self, delta: Point<Pixels>) {
+        self.list.scroll_by(-delta.y);
+        if let Some(scroll) = &self.panning {
+            pan::move_by(scroll, point(delta.x, px(0.)))
+        }
+    }
+    pub fn refresh(&mut self, text: SharedString) {
+        if text == self.text {
+            return;
+        }
+        let doc = Document::parse(&text);
+        let count = doc.blocks.len();
+        let old = self.doc.blocks.len();
+        let prefix = self
+            .doc
+            .blocks
+            .iter()
+            .zip(doc.blocks.iter())
+            .take_while(|(a, b)| {
+                if a != b {
+                    return false;
+                }
+                let left = self.doc.lines[a.start()].start..self.doc.lines[a.end() - 1].end;
+                let right = doc.lines[b.start()].start..doc.lines[b.end() - 1].end;
+                self.text[left] == text[right]
+            })
+            .count()
+            .saturating_sub(1);
+        let top = self.list.logical_scroll_top();
+        if old == count {
+            self.list.remeasure_items(prefix..count)
+        } else {
+            self.list.splice(prefix..old, count - prefix);
+            if top.item_ix >= prefix && top.item_ix < count {
+                self.list.scroll_to(top)
+            }
+        }
+        self.text = text;
+        self.doc = Rc::new(doc);
+        if self.cell.is_some_and(|a| self.doc.table(a).is_none()) {
+            self.cell = None
+        }
+    }
+    pub fn reveal(&self, at: usize) {
+        let line = self.doc.line_at(at);
+        let idx = self
+            .doc
+            .blocks
+            .partition_point(|b| b.end() <= line)
+            .min(self.doc.blocks.len() - 1);
+        let bounds = self.list.viewport_bounds();
+        if let Some(item) = self.list.bounds_for_item(idx)
+            && bounds.size.height > px(0.)
+        {
+            if item.size.height > bounds.size.height {
+                let target = match self.doc.blocks[idx] {
+                    Block::Code(ref r) => item.top() + px(8. + 23. * (line - r.start) as f32),
+                    _ => self
+                        .geometry
+                        .runs
+                        .borrow()
+                        .iter()
+                        .find(|l| l.range.start <= at && at <= l.range.end)
+                        .and_then(|l| l.layout.position_for_index(l.index(at)))
+                        .map_or(item.top(), |p| p.y),
+                };
+                if target < bounds.top() {
+                    self.list.scroll_by(target - bounds.top())
+                } else if target + px(27.) > bounds.bottom() {
+                    self.list.scroll_by(target + px(27.) - bounds.bottom())
+                }
+                return;
+            }
+            if item.top() >= bounds.top() && item.bottom() <= bounds.bottom() {
+                return;
+            }
+        }
+        // Remeasure temporarily drops the measured bounds. Revealing the
+        // current item here resets the scroll offset inside a long code block.
+        if self.list.logical_scroll_top().item_ix != idx {
+            self.list.scroll_to_reveal_item(idx)
+        }
+    }
+    pub fn geometry(&self) -> Option<Geometry> {
+        self.instant.then(|| Geometry {
+            in_cell: self.cell.is_some(),
+            ..self.geometry.clone()
+        })
+    }
+    fn select(
+        &mut self,
+        e: &Entity<EditorState>,
+        anchor: usize,
+        head: usize,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        e.update(cx, |editor, cx| {
+            editor.focus(w, cx);
+            editor.set_selected_range_with_direction(
+                anchor.min(head)..anchor.max(head),
+                head < anchor,
+                cx,
+            )
+        });
+        self.show_caret = true;
+    }
+}
+pub(crate) fn current_match(e: &EditorState) -> Option<Range<usize>> {
+    let s = e.search_session();
+    if !s.open {
+        return None;
+    }
+    s.matcher
+        .matched_ranges()
+        .get(s.matcher.current()?)
+        .cloned()
+}
+impl Tab {
+    pub fn editing_cell(&self) -> bool {
+        self.markdown
+            .as_ref()
+            .is_some_and(|p| p.instant && p.focused && p.cell.is_some())
+    }
+    pub fn instant(&self) -> bool {
+        self.markdown.as_ref().is_some_and(|m| m.instant)
+    }
+}
+impl Workspace {
+    pub fn toggle_markdown(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[i];
+        let Some(page) = &mut tab.markdown else {
+            return;
+        };
+        page.instant = !page.instant;
+        page.cell = None;
+        page.drag = None;
+        let e = tab.editor.read(cx);
+        if page.instant {
+            page.focused = true;
+            page.refresh(e.value());
+            page.reveal(e.cursor())
+        } else {
+            page.blink = None
+        }
+        e.focus_handle(cx).focus(w, cx);
+        cx.notify()
+    }
+    pub fn markdown_caret(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let t = &mut self.tabs[i];
+        let Some(page) = t.markdown.as_mut().filter(|p| p.instant) else {
+            return;
+        };
+        let e = t.editor.read(cx);
+        if page.drag.is_none() && !self.pan.grabbing() {
+            page.reveal(e.cursor())
+        }
+        page.show_caret = true;
+        let editor = t.editor.downgrade();
+        if !e.focus_handle(cx).is_focused(w) {
+            page.blink = None;
+            return;
+        }
+        page.blink = Some(cx.spawn_in(w, async move |this, cx| {
+            loop {
+                cx.background_executor()
+                    .timer(std::time::Duration::from_millis(250))
+                    .await;
+                let Ok(true) = this.update_in(cx, |this, w, cx| {
+                    let Some(t) = this
+                        .tabs
+                        .get_mut(i)
+                        .filter(|t| t.instant() && t.editor.downgrade() == editor)
+                    else {
+                        return false;
+                    };
+                    let Some(page) = &mut t.markdown else {
+                        return false;
+                    };
+                    let e = t.editor.read(cx);
+                    if !e.focus_handle(cx).is_focused(w) || !e.selected_range().is_empty() {
+                        return false;
+                    }
+                    page.show_caret = !page.show_caret;
+                    cx.notify();
+                    true
+                }) else {
+                    break;
+                };
+            }
+        }));
+        cx.notify()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn fence_blank_is_empty_until_input() {
+        let original = "开头\n\n~~~rs\nlet n=1;\n~~~\n\n结尾";
+        let d = Document::parse(original);
+        let geo = Geometry::default();
+        for n in [1, 5] {
+            let at = d.lines[n].start;
+            assert!(d.beside_fence(n));
+            geo.set_separator(&d, original, at);
+            let (insert, offset) = geo.insert_paragraph(at..at, "文字\r\n第二行").unwrap();
+            assert_eq!(insert, "\n文字\n第二行\n");
+            assert_eq!(offset, at + insert.len() - 1);
+            assert_eq!(
+                geo.insert_paragraph(at..at, "\r\n换行\n").unwrap().0,
+                "\n换行\n"
+            );
+        }
+        let d = Document::parse("甲\n\n乙");
+        assert!(!d.beside_fence(1));
+        assert!(d.block(1).is_none());
+    }
+}

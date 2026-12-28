@@ -425,3 +425,9 @@ impl Workspace {
         self.save_chat_later(cx)
     }
 }
+
+impl Session {
+    pub fn read_scroll(&self, i: usize) -> Option<&ScrollHandle> {
+        self.chats.get(&i).map(|c| &c.scroll)
+    }
+}

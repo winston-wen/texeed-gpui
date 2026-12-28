@@ -42,6 +42,11 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(request.input[0].content==='pan'){
+            const text=Array.from({length:70},(_,i)=>'第 '+(i+1)+' 段　阅读视口内的拖动测试。').join('\n\n');
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}})+'\n\n');return;
+        }
         if(request.input[0].content==='queue'){
             const step=turn++;
             res.writeHead(200,{'Content-Type':'text/event-stream'});

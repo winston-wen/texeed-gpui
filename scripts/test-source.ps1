@@ -19,12 +19,16 @@ try {
         if($code.Split($key).Length -ne 2){throw 'Could not locate keyboard dispatch'}
         $bridge=Get-Content "$PSScriptRoot/source-probe.rs" -Raw
         $code.Replace($key,($key+[Environment]::NewLine+$bridge))|Set-Content $path -NoNewline
-        cargo build --locked --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
+        $features=if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){@('--features','window-capture')}
+        cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
     if($BuildOnly){return}
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene table -WaitMs 1450 -LightTheme:$LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene table -Probe grid -WaitMs 1450 -LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene code -WaitMs 1450 -LightTheme:$LightTheme
     foreach($mode in 0..3){
         & "$PSScriptRoot/test-window.ps1" -Scene follow -Probe "$mode" -WaitMs 5500 -LightTheme:$LightTheme
     }

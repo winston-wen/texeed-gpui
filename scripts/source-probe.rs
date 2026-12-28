@@ -1,10 +1,16 @@
 // Inject only in the temporary keyboard test executable.
-if k=="f8" && std::path::Path::new("follow-test").is_file(){
+if k=="f8" && (std::path::Path::new("follow-test").is_file()||std::path::Path::new("code-test").is_file()){
     w.defer(cx,move|w,cx|{
         let position=w.mouse_position();
-        let delta=ScrollDelta::Lines(point(0.,-125.));
+        let delta=ScrollDelta::Lines(point(0.,if std::path::Path::new("code-test").is_file(){-24.}else{-125.}));
         w.dispatch_event(PlatformInput::Scroll(ScrollEvent{position,delta,..Default::default()}),cx);
     });
+    cx.stop_propagation();
+    return
+}
+if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11"|"f13"|"f14") && std::path::Path::new("table-test").is_file(){
+    let shortcut=match k{"f1"=>"ctrl-enter","f2"=>"alt-right","f3"=>"ctrl-t","f4"=>"shift-tab","f8"=>"alt-down","f13"=>"ctrl-f","f14"=>"ctrl-h",_=>"ctrl-shift-backspace"};
+    w.defer(cx,move |w,cx|{w.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(),cx);});
     cx.stop_propagation();
     return
 }
