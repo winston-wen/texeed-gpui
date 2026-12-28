@@ -22,7 +22,12 @@ try {
             $wait=if($scene -in 'document','pages','print','editing','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        foreach($light in $false,$true){
+            & "$PSScriptRoot/test-window.ps1" -Scene live -WaitMs 1800 -LightTheme:$light | Format-List
+        }
         & "$PSScriptRoot/test-window.ps1" -Scene budget -WaitMs 1800 | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene legacy -WaitMs 3500 | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene legacy -WaitMs 3500 -LightTheme -Probe send | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene cache -WaitMs 5500 | Format-List
         foreach($p in 'repair','limit','tool'){
             & "$PSScriptRoot/test-window.ps1" -Scene proof -WaitMs 1800 -Probe $p -LightTheme:($p -ne 'repair') | Format-List

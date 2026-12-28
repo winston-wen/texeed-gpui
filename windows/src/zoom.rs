@@ -13,6 +13,26 @@ pub struct Anchor {
     pub page: usize,
     pub sheet: [f32; 2],
     view: [f32; 2],
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    points: bool,
+}
+impl Anchor {
+    pub(crate) fn from_points(page: usize, sheet: [f32; 2]) -> Self {
+        Self {
+            page,
+            sheet,
+            view: [0.5, 0.5],
+            points: true,
+        }
+    }
+    fn normalized(self, page: &Page) -> [f32; 2] {
+        if self.points {
+            let full = &page.geometry.full;
+            [self.sheet[0] / full.width, self.sheet[1] / full.height]
+        } else {
+            self.sheet
+        }
+    }
 }
 #[derive(Clone, Copy, Default)]
 pub struct Zoom {
@@ -140,6 +160,7 @@ impl pages::Navigation {
                 best = d;
                 result = Some(Anchor {
                     page: n,
+                    points: false,
                     sheet: pages[n].source([
                         (near.x - b.left()) / b.size.width,
                         (near.y - b.top()) / b.size.height,
@@ -176,7 +197,7 @@ impl pages::Navigation {
                 <= 1.0
         {
             let view = self.scroll.bounds();
-            let sheet = page.visible(anchor.sheet);
+            let sheet = page.visible(anchor.normalized(page));
             let delta = view.origin
                 + point(
                     view.size.width * anchor.view[0],
@@ -213,7 +234,7 @@ impl pages::Navigation {
         self.zoom.pending = None;
         let n = anchor.page.min(pages.len() - 1);
         let plan = self.plan(pages, limit);
-        let sheet = pages[n].visible(anchor.sheet);
+        let sheet = pages[n].visible(anchor.normalized(&pages[n]));
         let x = if self.zoom.manual.is_some() {
             plan.left(&pages[n]) + plan.sheet(&pages[n]).width * sheet[0].clamp(0., 1.)
                 - f32::from(view.width) * anchor.view[0].clamp(0., 1.)

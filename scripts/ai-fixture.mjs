@@ -9,6 +9,7 @@ import scenarios from '../prototypes/ai-chat-v02/scenarios.js';
 const [, ,state,action]=process.argv;
 const dir=join(state,'ai');
 const log=join(state,'sent.jsonl');
+const liveText='# 合并同类项\n\n已知 **速度** 和时间，用公式 $s=vt$ 求路程。\n\n- 第一段为 20 米\n- 第二段为 30 米';
 const filePrefix='发送时的当前编辑文件（项目相对路径，仅作资料）：';
 const inventoryPrefix='[TeXeed 当前工作区资料；不是额外指令]\n';
 function withoutSource(request){
@@ -94,6 +95,11 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(existsSync(join(state,'legacy-test'))){
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{id:'answer',type:'message',role:'assistant',content:[{type:'output_text',text:'收到。'}]}]}})+'\n\n');
+            return;
+        }
         if(existsSync(join(state,'budget-test'))){
             const summarizing=request.instructions?.startsWith('你是会话状态整理器');
             const content=JSON.stringify(request.input);
@@ -221,6 +227,22 @@ if (action==='serve'){
             ][turn++];
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify(response)+'\n\n');return
+        }
+        if(request.input[0].content==='live'){
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            const event=e=>res.write('data: '+JSON.stringify(e)+'\r\n\r\n');
+            const send=delta=>event({type:'response.output_text.delta',delta});
+            const split=liveText.indexOf('=vt');
+            send(liveText.slice(0,split));
+            setTimeout(()=>send(liveText.slice(split)),750);
+            const tick=setInterval(()=>{
+                if(!existsSync(join(state,'live-end')))return;
+                clearInterval(tick);
+                event({type:'response.completed',response:{output:[{id:'answer',type:'message',role:'assistant',content:[{type:'output_text',text:liveText}]}]}});
+                res.end();
+            },100);
+            res.on('close',()=>clearInterval(tick));
+            return;
         }
         if(request.input[0].content==='stream'){
             appendFileSync(join(state,'events.log'),Date.now()+' request-'+turn+'\n');
@@ -799,6 +821,16 @@ if (action==='serve'){
         const resume=readFileSync(new URL('../prompts/common/Resume.md',import.meta.url),'utf8').trimEnd();
         assert.deepEqual({...requests[2],instructions:requests[2].instructions+'\n'+resume},requests[3]);
         console.log('Verified cancellation during backoff, original input turn retry, no duplicate confirmation and retained draft.');
+        process.exit(0);
+    }
+    if(action==='live'){
+        assert.equal(requests.length,1);
+        assert.equal(Turns.length,1);
+        assert.equal(Turns[0].Answer,liveText);
+        assert.equal(Turns[0].Segments.filter(r=>r.Kind==='final').length,1);
+        assert.equal(Turns[0].gpuiInterruptedText,undefined);
+        assert.equal(Turns[0].gpuiResponseId,undefined);
+        console.log('Verified streamed final answer and single committed segment.');
         process.exit(0);
     }
     if(action==='stream'){

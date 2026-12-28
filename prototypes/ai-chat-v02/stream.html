@@ -12,7 +12,11 @@ section{display:flex;align-items:center;justify-content:space-between}aside{font
 button,textarea{background:var(--code);color:var(--ink);border:1px solid var(--line);border-radius:5px;font:14px/22px "Microsoft YaHei UI",sans-serif;padding:4px 9px}
 button{cursor:pointer}button:disabled{opacity:.5;cursor:default}textarea{font:15px/22px monospace;width:100%;border:0;resize:none;background:transparent}button[type=submit]{background:var(--accent);color:var(--bg)}
 .question{background:var(--code);border-radius:5px;padding:6px 10px;white-space:pre-wrap}.bar{color:var(--accent);display:flex;align-items:center;gap:10px}.bar:after{content:'';flex:1;height:1px;background:var(--line)}
-footer{border-top:1px solid var(--muted)}.progress:before{content:"●";color:var(--accent);padding-right:7px}
+footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;vertical-align:-1px;content:"";width:13px;height:13px;box-sizing:border-box;margin-left:7px;border:1.5px solid var(--accent);border-radius:50%;background:var(--accent);animation:pulse .8s linear alternate infinite}
+@keyframes pulse{from{opacity:.35}to{opacity:1}}
+@keyframes blink{50%{background:transparent}}
+@media(prefers-reduced-motion:reduce){.progress:after{animation:blink 1s steps(1) infinite}}
+.heading{color:var(--accent);margin-right:.5em}ul{margin:8px 0;padding-inline-start:26px}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　断线重试<a href="index.html">返回会话表单</a></header>
@@ -21,11 +25,12 @@ footer{border-top:1px solid var(--muted)}.progress:before{content:"●";color:va
 <section><aside>本地模拟断线与过载，可随时停止，输入内容保存在浏览器中。</aside><button type="submit">发送</button></section></form></footer>
 <script type="module">
 const $=s=>document.querySelector(s), key='texeed-retry-demo-v1';
-const state=JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
-const save=()=>localStorage.setItem(key,JSON.stringify(state));
+const inspect=location.hash==='#inspect', sample={question:'怎样合并这两段路程？',answer:'第一段',running:true,rich:true,status:'正在生成回答'};
+const state=inspect?{draft:'',turns:[sample]}:JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
+const save=()=>!inspect&&localStorage.setItem(key,JSON.stringify(state));
 const main=$('main'),draft=$('textarea'),send=$('button[type=submit]');
-let busy=false,timer;
-if(state.turns.at(-1)?.running)Object.assign(state.turns.at(-1),{running:false,status:'程序中止',failed:true});
+let busy=inspect,timer;
+if(!inspect&&state.turns.at(-1)?.running)Object.assign(state.turns.at(-1),{running:false,status:'程序中止',failed:true});
 function node(tag,text,cls=''){
   const n=document.createElement(tag);n.textContent=text;n.className=cls;main.append(n);return n
 }
@@ -34,7 +39,16 @@ function render(){
   save();main.replaceChildren();
   state.turns.forEach((turn,index)=>{
     node('p',turn.question,'question');node('div','['+(index+1)+']','bar');
-    if(turn.answer)node('p',turn.answer);
+    if(turn.answer&&turn.rich){
+      const title=node('p','合并同类项'),label=document.createElement('span');
+      label.className='heading';label.textContent='['+(index+1)+':1]';title.prepend(label);
+      const p=node('p','已知 '),formula=document.createElement('i'),strong=document.createElement('strong');
+      strong.textContent='速度';formula.className='formula';formula.textContent='s = vt';
+      p.append(strong,' 和时间，用公式 ',formula,' 求路程。');
+      const list=node('ul','');
+      for(const item of ['第一段为 20 米','第二段为 30 米']){const li=document.createElement('li');li.textContent=item;list.append(li)}
+      if(turn.answer.endsWith('米。'))node('p','总路程为 50 米。');
+    }else if(turn.answer)node('p',turn.answer);
     if(turn.status)node('aside',turn.status,turn.running?'progress':'');
     if(!busy&&turn.failed&&index===state.turns.length-1){
       const retry=node('button','重试');
@@ -46,9 +60,9 @@ function render(){
 }
 function run(question){
   busy=true;
-  const turn={question,answer:'',running:true,status:'等待 AI 响应'};
+  const turn={question,rich:true,answer:'',running:true,status:'等待 AI 响应'};
   state.turns.push(turn);render();
-  const steps=[[650,'网络连接中断，1 秒后重试 · 第 1 次'],[1000,'服务暂时不可用，2 秒后重试 · 第 2 次'],[1000,'服务暂时不可用，1 秒后重试 · 第 2 次'],[1000,'正在生成回答','第一段已经到达。'],[1600,'','第二段也到达了。']];
+  const steps=[[650,'网络连接中断，1 秒后重试 · 第 1 次'],[1000,'服务暂时不可用，2 秒后重试 · 第 2 次'],[1000,'服务暂时不可用，1 秒后重试 · 第 2 次'],[1000,'正在生成回答','第一段'],[3200,'','总路程为 50 米。']];
   function tick(){
     const [delay,status,text]=steps.shift();
     timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else busy=turn.running=false;render()},delay);

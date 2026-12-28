@@ -79,6 +79,7 @@ struct Section<'a> {
     n: usize,
     s: usize,
     row: &'a Row,
+    partial: Option<&'a live::Chunk>,
     segment: &'a Segment,
     sections: &'a Value,
     p: Palette,
@@ -237,11 +238,23 @@ impl Section<'_> {
     fn prose(&self, kind: &'static str, r: Range<usize>, cx: &App) -> marks::Rich {
         let region = marks::Region::answer(self.i, self.n, self.s);
         let text = &self.segment.text;
-        let projected = self
-            .row
-            .math
-            .as_ref()
-            .map(|math| math.projected(self.s, text, r.clone(), cx));
+        let (kind, projected) = if let Some(chunk) = self.partial {
+            (
+                "partial",
+                chunk
+                    .math
+                    .as_ref()
+                    .map(|math| math.projected(0, text, r.clone(), cx)),
+            )
+        } else {
+            (
+                kind,
+                self.row
+                    .math
+                    .as_ref()
+                    .map(|math| math.projected(self.s, text, r.clone(), cx)),
+            )
+        };
         marks::Rich::new(self.owner.clone(), region, kind, text, r, projected)
     }
     fn fragment(&self, pos: usize, text: &str, cx: &App) -> AnyElement {
@@ -585,6 +598,7 @@ impl Workspace {
                                 n,
                                 s,
                                 row,
+                                partial: None,
                                 segment,
                                 sections: &turn["CollapsedSections"],
                                 owner: cx.weak_entity(),
@@ -618,7 +632,24 @@ impl Workspace {
                 text(&turn["gpuiInterruptedText"])
             };
             if !partial.is_empty() {
-                block = block.child(div().w_full().child(partial.to_owned()));
+                let id = turn["gpuiResponseId"].as_str().unwrap_or("partial");
+                let preview = row
+                    .live
+                    .show(partial, &row.form.segments, (i, n, id), cx, |chunk| {
+                        Section {
+                            i,
+                            n,
+                            s: row.form.segments.len(),
+                            row,
+                            partial: Some(chunk),
+                            segment: &chunk.segment,
+                            sections: &turn["CollapsedSections"],
+                            owner: cx.weak_entity(),
+                            p,
+                        }
+                        .render(cx)
+                    });
+                block = block.child(div().id("partial-answer").w_full().child(preview));
             }
             if running {
                 block = block.child(
@@ -626,8 +657,15 @@ impl Workspace {
                         .gap_2()
                         .text_size(px(13.))
                         .text_color(p.muted)
-                        .child(div().rounded_full().size(px(13.)).bg(p.accent))
-                        .child(chat.status.clone()),
+                        .child(div().min_w_0().child(chat.status.clone()))
+                        .child(
+                            div()
+                                .flex_none()
+                                .relative()
+                                .top(px(2.))
+                                .size(px(13.))
+                                .child(live::Lamp(p.accent)),
+                        ),
                 );
             } else if row.form.waiting {
                 block = block.child(
@@ -636,8 +674,15 @@ impl Workspace {
                         .gap_2()
                         .text_size(px(13.))
                         .text_color(p.muted)
-                        .child(div().rounded_full().size(px(13.)).bg(p.accent))
                         .child("等待你确认答案")
+                        .child(
+                            div()
+                                .flex_none()
+                                .relative()
+                                .top(px(2.))
+                                .size(px(13.))
+                                .child(live::Lamp(p.accent)),
+                        )
                         .child(
                             Button::new("resume")
                                 .small()
@@ -652,9 +697,15 @@ impl Workspace {
                                     this.submit(i, Some(n), w, cx)
                                 })),
                         )
-                        .child(Button::new("end-turn").small().label("结束本轮").on_click(
-                            cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
-                        )),
+                        .child(
+                            Button::new("end-turn")
+                                .small()
+                                .outline()
+                                .label("结束本轮")
+                                .on_click(
+                                    cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
+                                ),
+                        ),
                 )
             } else if turn["EndReason"] == "user"
                 || turn["EndReason"] == "program"

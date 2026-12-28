@@ -14,6 +14,7 @@ mod grading;
 mod graph;
 mod host;
 mod library;
+mod live;
 mod marks;
 mod models;
 mod oauth;
@@ -81,6 +82,7 @@ struct Chat {
     edit_queue: Option<(String, Entity<input::TextareaState>)>,
 }
 struct Row {
+    live: live::Preview,
     math: Option<math::Equations>,
     form: Schema,
     retry: Option<FocusHandle>,
@@ -108,6 +110,12 @@ impl Session {
             b.save()?
         }
         Ok(())
+    }
+    pub fn active_id(&self) -> Option<&str> {
+        let book = self.book.as_ref()?;
+        (0..book.rows().len())
+            .find(|&i| book.active(i))
+            .map(|i| book.id(i))
     }
     pub fn ids(&self) -> Vec<String> {
         self.book
@@ -251,6 +259,7 @@ impl Row {
         }
         let retry = send::can_retry(turns, n).then(|| cx.focus_handle());
         Self {
+            live: live::Preview::default(),
             math: math::Equations::new(
                 cx.weak_entity(),
                 i,
@@ -276,6 +285,7 @@ impl Workspace {
             return;
         };
         if chat.revisions.get(&n).is_some_and(|d| d.owns(identity))
+            || chat.rows.get(n).is_some_and(|r| r.live.owns(identity))
             || chat
                 .rows
                 .get(n)

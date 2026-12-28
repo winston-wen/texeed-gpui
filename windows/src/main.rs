@@ -103,6 +103,10 @@ fn main() {
         let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
         let background =
             cfg!(debug_assertions) && std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some();
+        #[cfg(feature = "window-capture")]
+        if background && let Ok(v) = std::env::var("TEXEED_GPUI_TEST_MOTION") {
+            cx.set_reduce_motion(v == "off");
+        }
         let options = WindowOptions {
             focus: !background,
             window_bounds: Some(WindowBounds::Windowed(bounds)),

@@ -195,7 +195,7 @@ pub struct Document {
     pub path: PathBuf,
     disk: Vec<u8>,
     encoding: crate::encoding::Encoding,
-    crlf: bool,
+    pub(crate) crlf: bool,
     pub text: String,
 }
 impl Document {

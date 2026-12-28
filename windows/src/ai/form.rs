@@ -46,7 +46,7 @@ pub struct Segment {
     pub frozen: Option<Value>,
 }
 impl Segment {
-    fn parse(id: &str, text: &str, enabled: bool) -> Self {
+    pub(super) fn parse(id: &str, text: &str, enabled: bool) -> Self {
         let mut s = Self {
             id: id.to_string(),
             text: text.to_string(),

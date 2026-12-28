@@ -1,4 +1,4 @@
-param([ValidateSet('budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -162,7 +162,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -265,7 +265,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','attachments','models','stream','live','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -351,6 +351,16 @@ if(!$Restore){
     New-Item $state -ItemType Directory | Out-Null
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
 }
+if($Scene -eq 'legacy'){
+    if(!$Restore){
+        $config.LivePreview=$false
+        $config|ConvertTo-Json|Set-Content "$state/settings.json" -Encoding utf8NoBOM
+        & "$PSScriptRoot/legacy-fixture.ps1" -State $state
+        if($Probe -eq 'send'){Set-Content "$state/legacy-test" 'send'}
+    }
+    $file=Join-Path $state $(if($Restore){'renamed/main.tex'}else{'renamed/note.md'})
+    $startArgs.ArgumentList='"'+$file+'"'
+}
 if($Scene -in 'budget','proof'){
     $project=Join-Path $state 'project'
     $file=Join-Path $project 'answer.md'
@@ -400,7 +410,7 @@ if($Scene -eq 'rail'){
     $entry=if(!$Restore -or $Scene -in 'index','priority'){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
     $startArgs.ArgumentList='"'+(Join-Path $project $entry)+'"'
 }
-$previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
+$previousEnv=@($env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
 $previousCaptureId=$env:TEXEED_GPUI_CAPTURE_ID
 $frameRequest=$null
 if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
@@ -417,7 +427,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -in 'annotate','host','proof','budget' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if(($Scene -eq 'legacy' -and $Probe -eq 'send') -or ($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -in 'annotate','host','proof','budget' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','live','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -427,6 +437,7 @@ try{
             if(!(Test-Path "$state/ai/profiles.json")){throw "No loopback server"}
         }
     }
+    if($Scene -eq 'live'){$env:TEXEED_GPUI_TEST_MOTION=if($LightTheme){'off'}else{'on'}}
     $proc=Start-Process -FilePath $exe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/errors.txt" -RedirectStandardOutput "$fixture/stdout.txt" @startArgs
     for($i=0;$i -lt 100;$i++){
         $proc.Refresh()
@@ -2176,6 +2187,26 @@ try{
         Start-Sleep -Milliseconds 1400
         Save-Frame 'paused'
     }
+    if($Scene -eq 'legacy' -and $Probe -eq 'send'){
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 2200
+        Save-Frame sent
+    }
+    if($Scene -eq 'live' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'live'
+        Send-WindowClick 1160 735
+        Save-Frame pending
+        Start-Sleep -Milliseconds 3200
+        foreach($frame in 0..5){
+            Save-Frame "active-$frame"
+            Start-Sleep -Milliseconds 240
+        }
+        Set-Content "$state/live-end" 'commit'
+        Start-Sleep -Milliseconds 2800
+        Save-Frame completed
+    }
     if($Scene -eq 'stream' -and !$Restore){
         Send-WindowClick 422 20
         Send-WindowClick 418 57
@@ -2597,7 +2628,7 @@ try{
     if($frameRequest){$frameRequest.Dispose()}
     $env:TEXEED_GPUI_CAPTURE_ID=$previousCaptureId
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
-    $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
+    $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
         if($Scene -in 'source','command','reload','batch' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
@@ -2650,6 +2681,12 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
+}
+if($Scene -eq 'legacy'){
+    & "$PSScriptRoot/legacy-fixture.ps1" -State $state -Verify
+    if(!$Restore -and $Probe -ne 'send'){
+        & $PSCommandPath -Scene legacy -WaitMs 3500 -Restore $state -LightTheme:$LightTheme
+    }
 }
 if($Scene -eq 'pages'){
     $frames=@('initial','jump','blur') | ForEach-Object { Get-PreviewPixels $_ }
@@ -3286,6 +3323,40 @@ if($Scene -eq 'queue' -and !$Restore){
     & $PSCommandPath -Scene queue -WaitMs 950 -Restore $state -LightTheme:$LightTheme
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state queue
     if($LASTEXITCODE){throw 'Queue changed on reopening'}
+}
+if($Scene -eq 'live' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state live
+    if($LASTEXITCODE){throw 'Unexpected live answer'}
+    if($scale -eq 2 -and $env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+        # The final formula report adds 13 DIP above this answer. The heading,
+        # inline TeX box, mixed Chinese/Latin and list must advance together.
+        $pixels=Get-PreviewPixels 'active-0' (309/1200) (216/760) (405/1200) (138/760)
+        if((Get-PreviewPixels 'completed' (309/1200) (229/760) (405/1200) (138/760)) -ne $pixels){
+            throw "Body geometry changed during completion"
+        }
+        $levels=foreach($index in 0..5){
+            $image=[Drawing.Bitmap]::new("$fixture/active-$index.png")
+            try{
+                $image.GetPixel(818,752).R
+                if($index -eq 0){
+                    $bg=$image.GetPixel(610,745).ToArgb()
+                    $axis=foreach($range in @(@(630,788),@(802,842))){
+                        $rows=foreach($y in 724..786){
+                            for($x=$range[0];$x -lt $range[1];$x+=2){
+                                if($image.GetPixel($x,$y).ToArgb() -ne $bg){$y;break}
+                            }
+                        }
+                        if($rows.Count -lt 20){throw 'Missing status or lamp'}
+                        ($rows[0]+$rows[-1])/2
+                    }
+                    if([Math]::Abs($axis[0]-$axis[1]) -gt 1){throw "Status centers differ: $axis"}
+                }
+            }finally{$image.Dispose()}
+        }
+        $count=($levels|Sort-Object -Unique).Count
+        if(($LightTheme -and $count -ne 2) -or (!$LightTheme -and $count -lt 3)){throw "Status lamp samples: $levels"}
+        Write-Output "Matched body, status centers $axis and lamp samples $levels"
+    }
 }
 if($Scene -eq 'stream' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream

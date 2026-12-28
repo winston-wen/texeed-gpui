@@ -182,7 +182,7 @@ impl Rich {
 }
 impl RenderOnce for Rich {
     fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.kind != "draft"
+        if !matches!(self.kind, "draft" | "partial")
             && self.region.s.is_some()
             && let Ok(Some(links)) = self.owner.read_with(cx, |ws, _| {
                 ws.ai
@@ -257,7 +257,7 @@ impl RenderOnce for Rich {
                 })
                 .into_any_element();
         }
-        if !self.selectable {
+        if !self.selectable || self.kind == "partial" {
             return view.into_any_element();
         }
         let region = self.region;

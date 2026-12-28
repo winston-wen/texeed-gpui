@@ -57,7 +57,17 @@ pub(super) fn scan(root: &Node, source: &str) -> Vec<Heading> {
     result
 }
 pub(super) fn number(segments: &mut [Segment], turn: &str) {
+    number_from(segments, turn, [0usize; 6])
+}
+pub(super) fn continue_numbering(prev: &[Segment], next: &mut Segment) {
     let mut counts = [0usize; 6];
+    for h in prev.iter().flat_map(|s| &s.headings) {
+        counts[h.depth - 1] += 1;
+        counts[h.depth..].fill(0);
+    }
+    number_from(std::slice::from_mut(next), "", counts);
+}
+fn number_from(segments: &mut [Segment], turn: &str, mut counts: [usize; 6]) {
     for segment in segments {
         let mut last = 0;
         let mut offset = 0;
@@ -85,11 +95,12 @@ impl Workspace {
             return;
         };
         let Some(row) = chat.rows.get(n) else { return };
-        if !row
-            .form
-            .segments
-            .iter()
-            .any(|s| s.headings.iter().any(|h| h.key == key))
+        if !row.live.has(key)
+            && !row
+                .form
+                .segments
+                .iter()
+                .any(|s| s.headings.iter().any(|h| h.key == key))
         {
             return;
         }

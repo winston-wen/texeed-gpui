@@ -1,5 +1,6 @@
 //! The root directory identifies a project even when its name changes.
 use super::*;
+mod legacy;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Component};
@@ -37,12 +38,39 @@ fn identity(_root: &Path) -> Option<String> {
 pub(crate) fn id(root: &Path) -> String {
     let key =
         identity(root).unwrap_or_else(|| format!("path:{}", root.to_string_lossy().to_uppercase()));
+    storage_id(&key)
+}
+fn storage_id(key: &str) -> String {
     use std::fmt::Write;
     let mut result = String::with_capacity(64);
     for b in Sha256::digest(key.as_bytes()) {
         write!(&mut result, "{b:02X}").unwrap()
     }
     result
+}
+// A project can carry this lookup hint when renamed. Never use an id
+// supplied by project contents to select a notebook on this machine.
+fn write_index(root: &Path) -> Result<()> {
+    let Some(identity) = identity(root) else {
+        return Ok(());
+    };
+    let file = storage::project_file(root, "workspace.json")?;
+    let key = storage_id(&identity);
+    let data = if file.try_exists()? {
+        if file.metadata()?.len() > 4096 {
+            return Ok(());
+        }
+        let mut data: serde_json::Value = serde_json::from_slice(&fs::read(&file)?)?;
+        if data["Version"] != 1 || data["StorageId"] == key {
+            return Ok(());
+        }
+        data["StorageId"] = serde_json::Value::String(key);
+        data
+    } else {
+        serde_json::json!({"Version":1,"StorageId":key})
+    };
+    fs::create_dir_all(file.parent().unwrap())?;
+    storage::replace(&file, &serde_json::to_vec(&data)?)
 }
 fn path(root: &Path) -> PathBuf {
     storage::home()
@@ -60,6 +88,10 @@ struct Entry {
     paper: Option<zoom::Anchor>,
     #[serde(default)]
     caret: [u32; 2],
+    #[serde(skip)]
+    previous: Option<legacy::Selection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    selections: Vec<(std::ops::Range<usize>, bool)>,
     #[serde(default)]
     offset: [f32; 2],
 }
@@ -74,6 +106,8 @@ struct Snapshot {
     primary: Option<usize>,
     #[serde(default)]
     active_entry: Option<usize>,
+    #[serde(default)]
+    active_source: Option<usize>,
     #[serde(default)]
     priority: Vec<PathBuf>,
     sidebar: bool,
@@ -105,6 +139,8 @@ impl Workspace {
         }
         let root = &self.project.root;
         let file = path(root);
+        // Local history is also available when the project is read-only.
+        let _ = write_index(root);
         let mut documents = vec![];
         for t in &self.tabs {
             let editor = t.editor.read(cx);
@@ -112,6 +148,14 @@ impl Workspace {
             let offset = editor.scroll_offset();
             documents.push(Entry {
                 caret: [caret.line, caret.character],
+                previous: None,
+                selections: {
+                    let mut saved = editor.selections();
+                    if saved.len() == 1 && saved[0].0.is_empty() {
+                        saved.clear();
+                    }
+                    saved
+                },
                 offset: [f32::from(offset.x), f32::from(offset.y)],
                 file: t
                     .doc
@@ -137,6 +181,7 @@ impl Workspace {
             layout: self.layout.clone(),
             primary: self.project.primary,
             active_entry: self.project.active_entry,
+            active_source: self.last_source(),
             priority: self.project.priority.clone(),
             side: self.side,
             sidebar: self.sidebar,
@@ -148,11 +193,16 @@ impl Workspace {
     pub fn restore_layout(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let root = self.project.root.clone();
         let file = path(&root);
-        if !file.try_exists()? {
+        let mut record: Snapshot = if file.try_exists()? {
+            anyhow::ensure!(file.metadata()?.len() <= 8 * 1024 * 1024, "布局文件过大");
+            serde_json::from_slice(&fs::read(file)?)?
+        } else if let Some(original) =
+            legacy::load(&root, &self.tabs[0].doc.path, self.ai.active_id())?
+        {
+            original
+        } else {
             return Ok(());
-        }
-        anyhow::ensure!(file.metadata()?.len() <= 8 * 1024 * 1024, "布局文件过大");
-        let mut record: Snapshot = serde_json::from_slice(&fs::read(file)?)?;
+        };
         anyhow::ensure!(record.version == 1, "布局来自其他版本");
         let mut map = vec![None; record.documents.len()];
         for (old, entry) in record.documents.iter().enumerate() {
@@ -180,10 +230,27 @@ impl Workspace {
             {
                 self.promote(i)
             }
+            let doc = &self.tabs[i].doc;
             self.tabs[i].editor.update(cx, |editor, cx| {
                 let [line, col] = entry.caret;
                 let [x, y] = entry.offset;
-                if line != 0 || col != 0 {
+                if let Some(previous) = &entry.previous {
+                    editor.set_selections(vec![previous.bytes(&doc.text, doc.crlf)], cx);
+                } else if !entry.selections.is_empty() {
+                    editor.set_selections(
+                        entry
+                            .selections
+                            .iter()
+                            .filter(|(r, _)| {
+                                r.start <= r.end
+                                    && doc.text.is_char_boundary(r.start)
+                                    && doc.text.is_char_boundary(r.end)
+                            })
+                            .cloned()
+                            .collect(),
+                        cx,
+                    );
+                } else if line != 0 || col != 0 {
                     editor.set_cursor_position(Position::new(line, col), w, cx);
                 }
                 if x < 0. || y < 0. {
@@ -236,6 +303,23 @@ impl Workspace {
             }
         });
         self.layout = record.layout;
+        // A Markdown launch path can be a background tab in a restored TeX
+        // group. Preserve the editor that supplied the composer context.
+        let source = record
+            .active_source
+            .and_then(|old| map.get(old).copied().flatten())
+            .filter(|&i| self.layout.owner(Key::Source(i)).is_some())
+            .or_else(|| {
+                map.iter().flatten().copied().find(|&i| {
+                    self.layout
+                        .owner(Key::Source(i))
+                        .is_some_and(|(_, g)| g.active == Key::Source(i))
+                })
+            });
+        if let Some(i) = source {
+            self.active = i
+        }
+        self.ai.source_changed(source);
         self.side = record.side.min(5);
         self.sidebar = record.sidebar;
         self.project.sidebar_width = record

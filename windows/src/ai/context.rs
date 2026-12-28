@@ -131,6 +131,11 @@ fn count(v: &Value) -> usize {
     }
 }
 impl Workspace {
+    pub(crate) fn last_source(&self) -> Option<usize> {
+        self.ai
+            .source
+            .filter(|&i| self.layout.owner(Key::Source(i)).is_some())
+    }
     pub(crate) fn update_composer_source(&mut self) {
         let visible = |i| self.layout.owner(Key::Source(i)).is_some();
         let source = if let Some(Key::Source(i)) = self.layout.focused {

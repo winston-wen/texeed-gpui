@@ -675,7 +675,11 @@ fn answer(turn: &mut Value, body: String, waiting: bool) {
     {
         body.push_str("\n\n{{textarea:clarification}}");
     }
-    let id = uid();
+    let id = turn
+        .as_object_mut()
+        .and_then(|obj| obj.remove("gpuiResponseId"))
+        .and_then(|v| v.as_str().map(str::to_owned))
+        .unwrap_or_else(uid);
     let seg = json!({"Id":id,"Kind":"final","Text":body});
     if !turn["Segments"].is_array() {
         turn["Segments"] = json!([])
@@ -989,6 +993,7 @@ impl Workspace {
         if has_files && retry.is_none() && queued.is_none() {
             b.edit_header(i)["Entries"] = Value::Array(kept)
         }
+        b.edit_turns(i)[n]["gpuiResponseId"] = json!(uid());
         if let Err(e) = b.save() {
             *b.edit_header(i) = old_header;
             if confirm.is_none() && retrying_input.is_none() {

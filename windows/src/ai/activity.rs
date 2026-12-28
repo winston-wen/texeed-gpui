@@ -206,7 +206,6 @@ impl Workspace {
         {
             let expanded = chat.details.get(&(n, k));
             let label = text(&s["Text"]);
-            let time = stamp(&s["CreatedAt"], &turn["SentAt"]);
 
             let mut item = v_flex().w_full().gap_1().child(
                 h_flex()
@@ -250,7 +249,7 @@ impl Workspace {
                     .pl(px(10.))
                     .max_h(px(208.))
                     .overflow_y_scroll()
-                    .child(time);
+                    .child(stamp(&s["CreatedAt"], &turn["SentAt"]));
                 let body = body.child(details.content());
                 item = item.child(body);
             }

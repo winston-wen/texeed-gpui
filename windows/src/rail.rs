@@ -7,7 +7,7 @@ use windows_sys::Win32::UI::{
     WindowsAndMessaging::{SM_CXDRAG, SM_CYDRAG},
 };
 
-const IDS: [&str; 6] = ["outline", "files", "search", "bookmarks", "labels", "todos"];
+pub(crate) const IDS: [&str; 6] = ["outline", "files", "search", "bookmarks", "labels", "todos"];
 type Order = [usize; IDS.len()];
 const DEFAULT: Order = [0, 1, 2, 3, 4, 5];
 pub const SIZE: f32 = 33.;
