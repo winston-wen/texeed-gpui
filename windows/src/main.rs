@@ -13,6 +13,7 @@ mod printing;
 mod project;
 mod rail;
 mod rename;
+mod sidebar;
 use dock::{Key, Scope};
 #[cfg(feature = "window-capture")]
 mod capture;
@@ -218,7 +219,6 @@ struct Tab {
     failed: bool,
     log: String,
     show_log: bool,
-    items: Vec<editor::Item>,
     pages: pages::Navigation,
 }
 impl Tab {
@@ -454,6 +454,9 @@ impl Workspace {
             Cmd::Side(i) => {
                 self.sidebar = self.side != i || !self.sidebar;
                 self.side = i;
+                if i == 2 && self.sidebar {
+                    self.project.index.focus_query(w, cx)
+                }
                 if i == 1 && self.sidebar {
                     self.scan_directory(cx)
                 }
@@ -609,6 +612,7 @@ impl Workspace {
 
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        self.refresh_index(cx);
         let size = w.viewport_size();
         let width: f32 = size.width.into();
         let narrow = width < NARROW;

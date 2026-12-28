@@ -14,6 +14,7 @@ pub enum Gesture {
     },
     Middle(Key),
     Resize(usize),
+    Sidebar(sidebar::Drag),
 }
 #[derive(Clone, Copy)]
 pub enum Subject {
@@ -145,6 +146,9 @@ impl Workspace {
     pub fn cancel_pointer(&mut self) {
         self.ai.end_press();
         self.pan = Default::default();
+        if let Some(Gesture::Sidebar(drag)) = self.gesture {
+            self.project.sidebar_width = drag.initial;
+        }
         self.gesture = None;
         self.tab_menu = None
     }
@@ -182,6 +186,13 @@ impl Workspace {
             Some(Gesture::Rail(mut drag)) if e.pressed_button == Some(MouseButton::Left) => {
                 self.project.rail.update(&mut drag, pos);
                 self.gesture = Some(Gesture::Rail(drag));
+            }
+            Some(Gesture::Sidebar(drag)) => {
+                if e.pressed_button == Some(MouseButton::Left) {
+                    self.project.sidebar_width = drag.width(pos.x)
+                } else {
+                    self.cancel_pointer()
+                }
             }
             Some(Gesture::Middle(k)) if self.over_tab(k, pos) => return,
             Some(Gesture::Resize(id)) if e.pressed_button == Some(MouseButton::Left) => {
@@ -237,6 +248,7 @@ impl Workspace {
                 }
             }
             Gesture::Resize(id) => self.resize(id, e.position),
+            Gesture::Sidebar(drag) => self.project.sidebar_width = drag.width(e.position.x),
             Gesture::Middle(k) => {
                 if self.over_tab(k, e.position) {
                     self.run(Cmd::Close(k, Scope::One), w, cx)

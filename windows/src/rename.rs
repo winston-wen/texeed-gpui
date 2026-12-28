@@ -138,6 +138,7 @@ impl Workspace {
             "目标名称已有打开的文档。"
         );
         move_file(old, &next)?;
+        self.project.index.dirty = true;
         self.stop_build();
         if let Some(i) = idx {
             let t = &mut self.tabs[i];

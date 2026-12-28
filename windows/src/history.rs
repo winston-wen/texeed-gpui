@@ -77,6 +77,8 @@ struct Snapshot {
     #[serde(default)]
     priority: Vec<PathBuf>,
     sidebar: bool,
+    #[serde(default)]
+    sidebar_width: Option<f32>,
     side: usize,
 }
 fn resolve(root: &Path, file: &Path) -> Option<PathBuf> {
@@ -138,6 +140,7 @@ impl Workspace {
             priority: self.project.priority.clone(),
             side: self.side,
             sidebar: self.sidebar,
+            sidebar_width: Some(self.project.sidebar_width),
         };
         fs::create_dir_all(file.parent().unwrap())?;
         storage::replace(&file, &serde_json::to_vec_pretty(&record)?)
@@ -235,6 +238,10 @@ impl Workspace {
         self.layout = record.layout;
         self.side = record.side.min(5);
         self.sidebar = record.sidebar;
+        self.project.sidebar_width = record
+            .sidebar_width
+            .unwrap_or(sidebar::DEFAULT_WIDTH)
+            .clamp(242., 1000.);
         Ok(())
     }
 }

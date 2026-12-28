@@ -53,6 +53,8 @@ fn catalog(root: &Path) -> Vec<File> {
 }
 #[derive(Default)]
 pub struct Project {
+    pub index: sidebar::Index,
+    pub sidebar_width: f32,
     pub root: PathBuf,
     pub name: String,
     pub rail: rail::Rail,
@@ -102,6 +104,8 @@ impl Project {
             root: root.to_owned(),
             name: Self::load_name(root).unwrap_or_default(),
             rail: rail::Rail::open(root),
+            index: sidebar::Index::new(w, cx),
+            sidebar_width: sidebar::DEFAULT_WIDTH,
             filter: Some(filter),
             ..Default::default()
         };
@@ -363,6 +367,9 @@ impl Workspace {
             }))
     }
     pub fn clear_filter(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if self.side == 3 && self.project.index.clear_bookmark_filter(w, cx) {
+            return true;
+        }
         let Some(filter) = &self.project.filter else {
             return false;
         };
@@ -467,7 +474,7 @@ impl Workspace {
             .flex()
             .flex_col()
             .flex_shrink_0()
-            .w(px(252.))
+            .w_full()
             .h_full()
             .bg(p.panel)
             .border_r_1()

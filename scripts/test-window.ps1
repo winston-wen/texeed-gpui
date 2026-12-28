@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -151,12 +151,33 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
     $file=Join-Path $project 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
+    if($Scene -eq 'index'){
+        $config.LivePreview=$false
+        Set-Content $file @"
+\documentclass{article}
+\begin{document}
+\section{Introduction}
+\subsection{Overview}
+\pdfbookmark[0]{Overview}{top}
+\input{child}
+\pdfbookmark[0]{Conclusion}{end}
+% FIXME: verify conclusion
+\end{document}
+"@
+        Set-Content "$project/child.tex" @"
+\section{Findings}
+\subpdfbookmark{Analysis}{result}
+\label{sec:matrix}
+\todo{Check proof}
+\subsection{Discussion}
+"@
+    }
     if($Scene -eq 'project'){
         New-Item "$project/section" -ItemType Directory | Out-Null
         Set-Content "$project/section/part.tex" 'Shared chapter'
@@ -245,7 +266,7 @@ if($Scene -eq 'rail'){
         (Get-Content "$project/main.tex" -Raw).Replace('A New Beginning','Second Document')|Set-Content "$project/other.tex"
         Set-Content "$project/note.md" '# 同一个项目' -Encoding utf8NoBOM
     }
-    $entry=if(!$Restore){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
+    $entry=if(!$Restore -or $Scene -eq 'index'){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
     $startArgs.ArgumentList='"'+(Join-Path $project $entry)+'"'
 }
 $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
@@ -294,6 +315,52 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'index' -and !$Restore){
+        function Snapshot-Index([string]$frame){
+            Send-Pointer 0x200 0 180 452
+            Start-Sleep -Milliseconds 560
+            Save-Frame $frame
+        }
+        Send-WindowClick 121 90
+        Snapshot-Index collapsed
+        Send-WindowClick 120 90
+        Snapshot-Index expanded
+        Send-WindowClick 25 130
+        Snapshot-Index blank
+        Send-ChatText 'MATRIX'
+        Snapshot-Index results
+        Send-WindowClick 112 136
+        Snapshot-Index child
+        Send-WindowClick 25 204
+        Snapshot-Index labels
+        Send-WindowClick 25 239
+        Snapshot-Index todos
+        Send-WindowClick 25 167
+        Snapshot-Index marks
+        Send-WindowClick 128 127
+        Snapshot-Index folded
+        Send-WindowClick 130 91
+        Send-ChatText 'RESULT'
+        Snapshot-Index matching
+        Send-WindowKey 27
+        Snapshot-Index cleared
+        Send-WindowClick 245 57
+        Snapshot-Index opened
+        Send-WindowClick 128 129
+        Send-WindowClick 128 129
+        Snapshot-Index jump
+        Send-WindowClick 128 151
+        Send-WindowKey 13
+        Snapshot-Index entered
+        Send-WindowClick 25 130
+        Snapshot-Index again
+        Send-Drag 292 339 370 339 'cancelled' -Cancel
+        Send-Drag 292 339 380 339 'wide'
+        Send-WindowClick 25 130
+        Snapshot-Index hidden
+        Send-WindowClick 25 130
+        Snapshot-Index shown
+    }
     if($Scene -eq 'print'){
         if($Probe -eq 'keys'){
             Send-WindowKey 113
@@ -1473,6 +1540,32 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'index' -and !$Restore){
+    Compare-Region initial collapsed 0.05 0.143 0.17 0.10 $false
+    Compare-Region initial expanded 0.05 0.143 0.17 0.10
+    Compare-Region blank results 0.05 0.15 0.17 0.06 $false
+    Compare-Region results child 0.28 0.10 0.30 0.13 $false
+    Compare-Region child labels 0.06 0.105 0.06 0.020
+    Compare-Region labels todos 0.05 0.18 0.17 0.05 $false
+    Compare-Region marks folded 0.05 0.18 0.17 0.08 $false
+    Compare-Region marks matching 0.05 0.146 0.17 0.068
+    Compare-Region marks matching 0.05 0.22 0.17 0.03 $false
+    Compare-Region folded cleared 0.05 0.18 0.17 0.08
+    Compare-Region marks opened 0.05 0.146 0.17 0.11
+    Compare-Region opened jump 0.05 0.18 0.17 0.08 $false
+    Compare-Region child entered 0.32 0.058 0.081 0.034
+    Compare-Region opened entered 0.05 0.18 0.17 0.08
+    Compare-Region again cancelled 0.215 0.13 0.076 0.40
+    Compare-Region cancelled wide 0.215 0.13 0.076 0.40 $false
+    Compare-Region wide hidden 0.215 0.13 0.076 0.40 $false
+    Compare-Region wide shown 0.215 0.13 0.076 0.40
+    $record=Get-Content "$state/layouts/*.json" -Raw|ConvertFrom-Json
+    if([math]::Abs($record.sidebar_width-382) -gt 1){throw "Unexpected sidebar width $($record.sidebar_width)"}
+    & $PSCommandPath -Scene index -Restore $state -WaitMs 1800 -LightTheme:$LightTheme
+    Compare-Region shown restored 0.31 0.32 0.019 0.32
+    Compare-Region opened jump 0.28 0.10 0.30 0.13 $false
+    Compare-Region results again 0.05 0.15 0.17 0.06
 }
 if($Scene -eq 'print'){
     foreach($frame in 'previous','single','all','cancel-setup','cancel-advanced','returned','refreshed'){

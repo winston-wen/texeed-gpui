@@ -156,6 +156,23 @@ impl Page {
             self.cell = None
         }
     }
+    pub fn visible_lines(&self) -> Option<Range<usize>> {
+        let top = self.list.logical_scroll_top().item_ix;
+        let first = self.doc.blocks.get(top)?.start();
+        let bottom = self.list.viewport_bounds().bottom();
+        let mut end = first;
+        for (i, block) in self.doc.blocks.iter().enumerate().skip(top) {
+            if !self
+                .list
+                .bounds_for_item(i)
+                .is_some_and(|b| b.top() < bottom)
+            {
+                break;
+            }
+            end = block.end();
+        }
+        Some(first..end)
+    }
     pub fn reveal(&self, at: usize) {
         let line = self.doc.line_at(at);
         let idx = self

@@ -6,6 +6,7 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod catalog;
 pub mod format;
 
 const LITERAL: &[&str] = &[
@@ -78,6 +79,13 @@ pub fn code(source: &str) -> String {
 }
 
 fn mask(source: &str, mut literal: impl FnMut(std::ops::Range<usize>)) -> String {
+    scan(source, &mut literal, |_, _| {})
+}
+fn scan(
+    source: &str,
+    mut literal: impl FnMut(std::ops::Range<usize>),
+    mut comment: impl FnMut(usize, &str),
+) -> String {
     let mut bytes = source.as_bytes().to_vec();
     let mut tail = source;
     while let Some(i) = tail.find(['%', '\\']) {
@@ -114,7 +122,9 @@ fn mask(source: &str, mut literal: impl FnMut(std::ops::Range<usize>)) -> String
                 _ => continue,
             }
         }
-        if mark != b'%' {
+        if mark == b'%' {
+            comment(start, &source[start + 1..source.len() - tail.len()]);
+        } else {
             literal(start..source.len() - tail.len());
         }
         for b in &mut bytes[start..source.len() - tail.len()] {

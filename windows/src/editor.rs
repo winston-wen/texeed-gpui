@@ -3,88 +3,6 @@ use gpui_kit_assets::IconName;
 pub fn icon(name: IconName) -> Svg {
     svg().path(name.path()).size(px(16.))
 }
-#[derive(Clone, Debug, PartialEq)]
-pub struct Item {
-    line: u32,
-    depth: usize,
-    title: String,
-    kind: usize,
-}
-fn index(text: &str, markdown: bool) -> Vec<Item> {
-    let mut items = vec![];
-    let mut fence = None;
-    for (line, src) in text.lines().enumerate() {
-        let s = src.trim_start();
-        let mut add = |kind, depth, title: &str| {
-            items.push(Item {
-                line: line as u32,
-                depth,
-                title: title.trim().to_owned(),
-                kind,
-            })
-        };
-        if markdown {
-            if let Some((c, n)) = fence {
-                if s.chars().take_while(|a| *a == c).count() >= n
-                    && s.trim_end_matches(c).trim().is_empty()
-                {
-                    fence = None
-                }
-                continue;
-            }
-            if let Some(c @ ('~' | '\x60')) = s.chars().next() {
-                let n = s.chars().take_while(|a| *a == c).count();
-                if n >= 3 {
-                    fence = Some((c, n));
-                    continue;
-                }
-            }
-            let title = s.trim_start_matches('#');
-            let n = s.len() - title.len();
-            if (1..=6).contains(&n) && title.starts_with(char::is_whitespace) {
-                add(0, n - 1, title)
-            }
-        } else {
-            let code = s.split_once('%').map_or(s, |(a, b)| {
-                if let Some((_, todo)) = b.split_once("TODO") {
-                    add(5, 0, todo.trim_start_matches(':'))
-                }
-                a
-            });
-            for (depth, name) in [
-                "part",
-                "chapter",
-                "section",
-                "subsection",
-                "subsubsection",
-                "paragraph",
-            ]
-            .iter()
-            .enumerate()
-            {
-                if let Some(t) = code
-                    .strip_prefix('\\')
-                    .and_then(|s| s.strip_prefix(name))
-                    .and_then(|v| v.trim_start_matches('*').trim_start().strip_prefix('{'))
-                    && let Some((title, _)) = t.split_once('}')
-                {
-                    add(0, depth, title)
-                }
-            }
-            for t in code.split(r"\label{").skip(1) {
-                if let Some((label, _)) = t.split_once('}') {
-                    add(4, 0, label)
-                }
-            }
-        }
-    }
-    if let Some(first) = items.iter().filter(|i| i.kind == 0).map(|i| i.depth).min() {
-        for i in &mut items {
-            i.depth = i.depth.saturating_sub(first)
-        }
-    }
-    items
-}
 impl Workspace {
     pub fn open(
         &mut self,
@@ -195,7 +113,7 @@ impl Workspace {
                 }
                 t.revision += 1;
                 t.dirty = text.as_ref() != t.doc.text;
-                t.items = index(&text, storage::markdown(&t.doc.path));
+                this.project.index.dirty = true;
                 w.set_window_title(&this.caption());
                 if let Some(entry) = this.entry_for(i)
                     && entry != i
@@ -206,7 +124,7 @@ impl Workspace {
                 cx.notify()
             },
         );
-        let items = index(&doc.text, storage::markdown(&doc.path));
+        self.project.index.dirty = true;
         let sequence = typing::Sequence::default();
         let blur = sequence.track(&editor, w, cx);
         let mut last = (
@@ -252,6 +170,9 @@ impl Workspace {
                     }
                     return;
                 }
+                if this.sidebar && matches!(this.side, 0 | 3) && this.active == i {
+                    cx.notify();
+                }
                 this.source_changed(
                     i,
                     previous.0 != current.0,
@@ -295,7 +216,6 @@ impl Workspace {
             failed: false,
             log: String::new(),
             show_log: false,
-            items,
             pages: pages::Navigation::new(w, cx),
         });
         self.tabs.len() - 1
@@ -369,64 +289,6 @@ impl Workspace {
             },
         )))
     }
-    fn side_panel(&self, tab: &Tab, cx: &mut Context<Self>) -> Div {
-        let p = self.p;
-        let title = ["文档大纲", "文件", "搜索", "书签", "标签与引用", "待办"][self.side];
-        let panel = div()
-            .flex()
-            .flex_col()
-            .flex_shrink_0()
-            .w(px(252.))
-            .h_full()
-            .bg(p.panel)
-            .border_r_1()
-            .border_color(p.line)
-            .child(
-                div()
-                    .px_3()
-                    .py_2()
-                    .text_color(p.muted)
-                    .text_size(px(13.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title),
-            );
-        let mut rows = div()
-            .id(("side-list", self.side))
-            .flex_1()
-            .min_h_0()
-            .overflow_y_scroll()
-            .px_1();
-        if self.side == 1 {
-            return self.file_panel(cx);
-        }
-        {
-            for (i, item) in tab
-                .items
-                .iter()
-                .filter(|it| it.kind == self.side)
-                .enumerate()
-            {
-                let line = item.line;
-                rows = rows.child(
-                    div()
-                        .id(("outline", i))
-                        .rounded_sm()
-                        .pl(px(10. + item.depth as f32 * 14.))
-                        .py_1()
-                        .truncate()
-                        .hover(move |d| d.bg(p.hover))
-                        .child(item.title.clone())
-                        .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
-                            if e.click_count() == 2 {
-                                this.run(Cmd::Jump(line), w, cx)
-                            }
-                        })),
-                )
-            }
-        }
-        panel.child(rows)
-    }
-
     pub fn source(&self, i: usize, cx: &mut Context<Self>) -> Div {
         let tab = &self.tabs[i];
         let p = self.p;
@@ -726,7 +588,6 @@ impl Workspace {
         )
     }
     pub fn workspace(&self, width: f32, cx: &mut Context<Self>) -> Div {
-        let t = self.current().unwrap();
         div()
             .flex()
             .w_full()
@@ -734,7 +595,7 @@ impl Workspace {
             .min_h_0()
             .child(self.rail(cx))
             .when(self.sidebar && width >= 545., |d| {
-                d.child(self.side_panel(t, cx))
+                d.child(self.sidebar_panel(width, cx))
             })
             .child(
                 div()
@@ -748,19 +609,4 @@ impl Workspace {
                     }),
             )
     }
-}
-#[::core::prelude::v1::test]
-fn outline_ignores_code_and_comments() {
-    let md = index("# 文档\n~~~md\n## ignore\n~~~\n## 子节", true);
-    assert_eq!(md.len(), 2);
-    assert_eq!(md[1].line, 4);
-    assert_eq!(md[1].depth, 1);
-    let tex = index(
-        "% \\section{ignore}\n\\section{甲}\n\\subsection{乙}\\label{a}\n% TODO: 重读",
-        false,
-    );
-    assert_eq!(
-        tex.iter().map(|it| it.title.as_str()).collect::<Vec<_>>(),
-        ["甲", "乙", "a", "重读"]
-    );
 }
