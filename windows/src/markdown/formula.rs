@@ -13,9 +13,9 @@ pub(super) struct Entry {
     pub tag: Option<String>,
     pub reference: Option<usize>,
 }
-static META: LazyLock<Regex> =
+pub(super) static META: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\(tag|label)\s*\{([\p{L}\p{N}_.: -]{1,128})\}").unwrap());
-static REF: LazyLock<Regex> =
+pub(super) static REF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\\(eqref|ref)\s*\{([\p{L}\p{N}_.: -]{1,128})\}").unwrap());
 static ALIAS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\\[A-Za-z]+").unwrap());
 fn clean(source: &str) -> (String, Option<String>, Option<String>) {

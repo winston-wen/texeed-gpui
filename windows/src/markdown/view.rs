@@ -586,14 +586,30 @@ impl Workspace {
                     .flex_1()
                     .min_h_0()
                     .cursor_text()
+                    .id(("markdown-body", i))
+                    .on_hover(cx.listener(move |this, hover: &bool, _, cx| {
+                        if !*hover {
+                            this.hide_note(i, cx)
+                        }
+                    }))
+                    .on_scroll(cx.listener(move |this, _, _, cx| this.hide_note(i, cx)))
                     .capture_any_mouse_down(
                         cx.listener(move |this, e, w, cx| this.pan_press(Key::Source(i), e, w, cx)),
                     )
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                            if e.modifiers == Modifiers::control()
+                                && this.open_markdown_link(i, e.position, w, cx)
+                            {
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
                             let t = &mut this.tabs[i];
                             let Some(page) = &mut t.markdown else { return };
+                            page.note = None;
                             if !e.modifiers.shift
                                 && let Some(hit) = page.math_hit(e.position)
                             {
@@ -644,6 +660,7 @@ impl Workspace {
                     )
                     .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
                         if !e.dragging() {
+                            this.hover_note(i, e.position, false, cx);
                             return;
                         }
                         let t = &mut this.tabs[i];
@@ -693,5 +710,6 @@ impl Workspace {
                     ),
             )
             .child(gpui_component::scroll::Scrollbar::vertical(&state))
+            .children(page.note.as_ref().and_then(|n| n.popup(self.p, &state)))
     }
 }

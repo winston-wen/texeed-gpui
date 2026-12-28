@@ -4,6 +4,7 @@ mod block;
 mod edit;
 mod formula;
 mod grid;
+mod links;
 mod picture;
 pub(crate) use grid::cell_input;
 mod table;
@@ -84,6 +85,7 @@ pub(crate) struct Page {
     blink: Option<Task<()>>,
     panning: Option<ScrollHandle>,
     drop_caret: Cell<Option<Point<Pixels>>>,
+    note: Option<links::Note>,
 }
 impl Page {
     pub fn new(text: &str) -> Self {
@@ -104,6 +106,7 @@ impl Page {
             blink: None,
             panning: None,
             drop_caret: Cell::new(None),
+            note: None,
         }
     }
     fn horizontal(&self, p: Point<Pixels>) -> Option<ScrollHandle> {
@@ -160,6 +163,7 @@ impl Page {
                 self.list.scroll_to(top)
             }
         }
+        self.note = None;
         self.text = text;
         self.epoch = Arc::new(());
         self.edited = Some(std::time::Instant::now());
@@ -276,6 +280,7 @@ impl Workspace {
         let Some(page) = &mut tab.markdown else {
             return;
         };
+        page.note = None;
         page.instant = !page.instant;
         page.cell = None;
         page.drag = None;

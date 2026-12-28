@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
@@ -153,7 +153,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -267,6 +267,12 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         $file=Join-Path $project 'table.md'
         [IO.File]::WriteAllText($file,'')
         Set-Content "$fixture/table-test" 'table'
+    }
+    if($Scene -eq 'links'){
+        $file=Join-Path $project 'links.md'
+        $text=@('# 跳转测试','','参考注释[^A]，悬停阅读。','','[跳到章节](#速度)　[跨文档](第二%20章.markdown#平均-速)　[公式标签](#eq:v)　[缺少标题](#missing)','','[^a]: 第一行注释','    下一行补充内容','','$$v=2\label{eq:v}\tag{1}$$','','## 速度的定义','','第一处。','','## 速度的单位')
+        Set-Content $file $text -Encoding utf8NoBOM
+        Set-Content "$project/第二 章.markdown" @('# 第二章','','目标章节在下方。','','## 平均 速度','','内容。','','[返回文档](links.md#跳转)') -Encoding utf8NoBOM
     }
     if($Scene -eq 'media'){
         New-Item "$project/assets" -ItemType Directory -Force | Out-Null
@@ -839,6 +845,37 @@ try{
         Send-WindowKey 123
         $expect=if($Probe -eq 'grid'){'| 表头标题 | 值 |'}else{'| 表头标题 | 值 |  |'}
         if($undo.Split([char]10)[0] -ne $expect.Replace('标题','') -or (Get-Content $file -First 1) -ne $(if($Probe -eq 'grid'){'| 改 | 表头标题 |'}else{$expect})){throw "Table, edit, undo or save mismatch $undo"}
+    }
+    if($Scene -eq 'links'){
+        $results=@{}
+        function Test-Link([int]$x,[int]$y,[string]$name) {
+            Send-Pointer 0x200 0 $x $y
+            Send-WindowKey 113
+            Start-Sleep -Milliseconds 490
+            Save-Frame $name
+            Send-WindowKey 123
+            $s=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $results[$name]=$s
+            "$name -> $($s.cursor) $($s.text.Split([char]10)[0]) $($s.status)" | Add-Content "$fixture/links.log"
+        }
+        Send-Pointer 0x200 0 426 173
+        Start-Sleep -Milliseconds 920
+        Save-Frame footnote
+        Send-Pointer 0x200 0 660 173
+        Save-Frame dismissed
+        Test-Link 367 224 title
+        Test-Link 513 224 formula
+        Test-Link 602 224 unknown
+        Test-Link 446 224 cross
+        Send-WindowKey 35
+        Send-ChatText '更新'
+        Save-Frame unsaved
+        Test-Link 365 336 back
+        Test-Link 446 224 again
+        Send-WindowKey 116
+        Send-WindowKey 123
+        Save-Frame restored
+        $changed=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
     }
     if($Scene -eq 'media' -and $Probe -notin 'base','current'){
         if($Probe -eq 'keys'){
@@ -1979,6 +2016,16 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'links'){
+    Compare-Region initial footnote 0.36 0.256 0.13 0.08 $false
+    Compare-Region initial dismissed 0.36 0.256 0.13 0.08
+    foreach($case in @{name='title';match='## 速度的定义'},@{name='formula';match='$$v=2'},@{name='cross';match='## 平均 速度'},@{name='back';match='# 跳转测试'},@{name='again';match='## 平均 速度更新'}){
+        $item=$results[$case.name]
+        $idx=$item.text.IndexOf($case.match,[StringComparison]::Ordinal)
+        if($idx -lt 0 -or $item.cursor -ne [Text.Encoding]::UTF8.GetByteCount($item.text.Substring(0,$idx))){throw "Link mismatch $case $item"}
+    }
+    if($results.unknown.status -ne '未找到标题或公式：missing' -or $results.unknown.cursor -ne $results.formula.cursor -or $changed.dirty){throw 'Unexpected missing link or undo state'}
 }
 if($Scene -eq 'media' -and $Probe -notin 'base','current'){
     $actual=(Get-Content $file -Raw).TrimEnd().Replace([char]13+'','')
