@@ -53,6 +53,8 @@ fn path(root: &Path) -> PathBuf {
 struct Entry {
     file: PathBuf,
     page: usize,
+    #[serde(default)]
+    entry: bool,
     width: Option<f32>,
     #[serde(default)]
     caret: [u32; 2],
@@ -64,14 +66,23 @@ struct Snapshot {
     version: u32,
     documents: Vec<Entry>,
     layout: dock::Layout,
+    #[serde(default)]
+    primary: Option<usize>,
+    #[serde(default)]
+    active_entry: Option<usize>,
+    #[serde(default)]
+    priority: Vec<PathBuf>,
     sidebar: bool,
     side: usize,
 }
 fn resolve(root: &Path, file: &Path) -> Option<PathBuf> {
-    if !storage::supported(file) || !file.components().all(|c| matches!(c, Component::Normal(_))) {
+    if !storage::editable(file) || !file.components().all(|c| matches!(c, Component::Normal(_))) {
         return None;
     }
     let p = root.join(file);
+    if !latex::safe(root, &p) {
+        return None;
+    }
     if !p
         .canonicalize()
         .ok()?
@@ -103,6 +114,7 @@ impl Workspace {
                     .map(Path::to_owned)
                     .unwrap_or_else(|_| t.doc.path.file_name().unwrap().into()),
                 page: t.pages.current,
+                entry: t.is_entry(),
                 width: t.pages.retained_width.map(f32::from),
             })
         }
@@ -110,6 +122,9 @@ impl Workspace {
             version: 1,
             documents,
             layout: self.layout.clone(),
+            primary: self.project.primary,
+            active_entry: self.project.active_entry,
+            priority: self.project.priority.clone(),
             side: self.side,
             sidebar: self.sidebar,
         };
@@ -127,7 +142,8 @@ impl Workspace {
         anyhow::ensure!(record.version == 1, "布局来自其他版本");
         let mut map = vec![None; record.documents.len()];
         for (old, entry) in record.documents.iter().enumerate() {
-            if record.layout.owner(Key::Source(old)).is_none()
+            if !entry.entry
+                && record.layout.owner(Key::Source(old)).is_none()
                 && record.layout.owner(Key::Preview(old)).is_none()
             {
                 continue;
@@ -146,6 +162,10 @@ impl Workspace {
             } else {
                 continue;
             };
+            if (entry.entry || record.layout.owner(Key::Preview(old)).is_some()) && storage::tex(&p)
+            {
+                self.promote(i)
+            }
             self.tabs[i].editor.update(cx, |editor, cx| {
                 let [line, col] = entry.caret;
                 let [x, y] = entry.offset;
@@ -161,10 +181,17 @@ impl Workspace {
                 entry.width.filter(|n| (32.0..=32768.0).contains(n)).map(px);
             map[old] = Some(i);
         }
+        let mapped = |id: Option<usize>| {
+            id.and_then(|idx| map.get(idx).copied().flatten())
+                .filter(|&i| self.tabs[i].is_entry())
+        };
+        self.project.primary = mapped(record.primary).or(self.project.primary);
+        self.project.active_entry = mapped(record.active_entry).or(self.project.primary);
+        self.project.priority = record.priority;
         record.layout.remap(|k| {
             let i = (*map.get(k.index())?)?;
             if k.preview() {
-                (!storage::markdown(&self.tabs[i].doc.path)).then_some(Key::Preview(i))
+                self.tabs[i].is_entry().then_some(Key::Preview(i))
             } else {
                 Some(Key::Source(i))
             }

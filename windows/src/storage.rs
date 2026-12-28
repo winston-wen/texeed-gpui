@@ -86,6 +86,50 @@ pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
 pub fn markdown(p: &Path) -> bool {
     matches!(ext(p).as_str(), "md" | "markdown")
 }
+pub fn editable(p: &Path) -> bool {
+    supported(p)
+        || matches!(
+            ext(p).as_str(),
+            "ltx"
+                | "bib"
+                | "sty"
+                | "cls"
+                | "bst"
+                | "dtx"
+                | "ins"
+                | "def"
+                | "clo"
+                | "bbx"
+                | "cbx"
+                | "lbx"
+                | "cfg"
+                | "fd"
+                | "txt"
+                | "rst"
+                | "adoc"
+                | "csv"
+                | "json"
+                | "yaml"
+                | "yml"
+                | "toml"
+                | "xml"
+                | "sh"
+                | "ps1"
+                | "cmd"
+                | "bat"
+                | "py"
+                | "lua"
+        )
+        || p.file_name().is_some_and(|n| {
+            matches!(
+                n.to_string_lossy().to_ascii_uppercase().as_str(),
+                "MAKEFILE" | "README" | "LICENSE"
+            )
+        })
+}
+pub fn tex(p: &Path) -> bool {
+    ext(p) == "tex"
+}
 pub fn supported(p: &Path) -> bool {
     markdown(p) || ext(p) == "tex"
 }
@@ -117,7 +161,7 @@ pub struct Document {
 impl Document {
     pub fn load(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;
-        ensure!(supported(&path), "文件类型不支持");
+        ensure!(editable(&path), "文件类型不支持");
         ensure!(!path.is_symlink(), "无法打开符号链接");
         ensure!(
             fs::metadata(&path)?.len() <= 8 * 1024 * 1024,

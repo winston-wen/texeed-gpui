@@ -1,27 +1,5 @@
 use super::*;
 use gpui_kit_assets::IconName;
-#[derive(Default)]
-pub struct Project {
-    pub root: PathBuf,
-    pub files: Vec<PathBuf>,
-}
-impl Project {
-    fn load(root: &Path) -> Result<Self> {
-        let mut files = Vec::new();
-        for entry in std::fs::read_dir(root)? {
-            let entry = entry?;
-            let path = entry.path();
-            if entry.file_type()?.is_file() && storage::supported(&path) {
-                files.push(path)
-            }
-        }
-        files.sort_by_key(|p| p.to_string_lossy().to_lowercase());
-        Ok(Self {
-            root: root.to_owned(),
-            files,
-        })
-    }
-}
 pub fn icon(name: IconName) -> Svg {
     svg().path(name.path()).size(px(16.))
 }
@@ -123,49 +101,57 @@ impl Workspace {
         let same_root = !self.tabs.is_empty()
             && (storage::same(dir, &self.project.root)
                 || (!separate && path.starts_with(&self.project.root)));
-        if same_root
-            && let Some(i) = self
-                .tabs
-                .iter()
-                .position(|t| storage::same(&t.doc.path, &path))
-        {
-            self.activate(Key::Source(i), w, cx);
+        if same_root {
+            if storage::markdown(&path) {
+                return self.open_source(&path, w, cx);
+            }
+            if self.building.is_some() {
+                anyhow::bail!("请等待当前编译或预览切换完成。")
+            }
+            let i = self.load_source(&path, w, cx)?;
+            self.promote(i);
+            self.layout.open(Key::Source(i));
+            self.activate(Key::Preview(i), w, cx);
+            if self.tabs[i].pdf.is_none() {
+                self.queue_build(i, w, cx)?
+            }
             return Ok(());
         }
         let doc = Document::load(&path)?;
-        let project = Project::load(if same_root { &self.project.root } else { dir })?;
-        if !same_root {
-            if !self.finish(cx) {
-                return Ok(());
-            }
-            self.tabs.clear();
+        if !self.finish(cx) {
+            return Ok(());
         }
-        self.project = project;
-        if !same_root && let Err(e) = self.settings(|s| s.visit(&path)) {
+        self.tabs.clear();
+        self.project = project::Project::new(dir, w, cx);
+        if let Err(e) = self.settings(|s| s.visit(&path)) {
             self.message = format!("{e:#}")
         }
         self.selected.clear();
         let i = self.attach(doc, w, cx);
-        if !same_root {
-            self.layout = Default::default();
-            self.history_writable = true;
-            if let Err(e) = self.restore_layout(w, cx) {
-                self.history_writable = false;
-                self.message = format!("无法恢复分栏，已保留原记录。{e:#}")
+        self.layout = Default::default();
+        self.history_writable = true;
+        if let Err(e) = self.restore_layout(w, cx) {
+            self.history_writable = false;
+            self.message = format!("无法恢复分栏，已保留原记录。{e:#}")
+        }
+        if storage::tex(&path) {
+            let new_entry = !self.tabs[i].is_entry();
+            self.promote(i);
+            if self.layout.root.is_none() || new_entry {
+                self.layout.open(Key::Preview(i))
             }
         }
-        let fresh = self.layout.root.is_none();
-        if (fresh || same_root) && !storage::markdown(&path) {
-            self.layout.open(Key::Preview(i))
-        }
-        if !same_root && !fresh && self.layout.owner(Key::Source(i)).is_some() {
+        if self.layout.owner(Key::Source(i)).is_some() {
             self.focus_view(w, cx)
         } else {
-            self.activate(Key::Source(i), w, cx);
+            self.activate(Key::Source(i), w, cx)
+        }
+        if self.side == 1 && self.sidebar {
+            self.scan_directory(cx)
         }
         if self.settings.live_preview {
-            for idx in i..self.tabs.len() {
-                if !storage::markdown(&self.tabs[idx].doc.path)
+            for idx in 0..self.tabs.len() {
+                if self.tabs[idx].is_entry()
                     && (idx == i || self.layout.owner(Key::Preview(idx)).is_some())
                 {
                     self.queue_build(idx, w, cx)?
@@ -199,6 +185,11 @@ impl Workspace {
                 t.dirty = text.as_ref() != t.doc.text;
                 t.items = index(&text, storage::markdown(&t.doc.path));
                 w.set_window_title(&this.caption());
+                if let Some(entry) = this.entry_for(i)
+                    && entry != i
+                {
+                    this.tabs[entry].revision += 1;
+                }
                 this.live(i, w, cx);
                 cx.notify()
             },
@@ -206,6 +197,7 @@ impl Workspace {
         let items = index(&doc.text, md);
         self.tabs.push(Tab {
             doc,
+            inputs: None,
             editor,
             _changes: changes,
             timer: None,
@@ -299,31 +291,9 @@ impl Workspace {
             .overflow_y_scroll()
             .px_1();
         if self.side == 1 {
-            for (i, path) in self.project.files.iter().enumerate() {
-                let path = path.clone();
-                let text = path.file_name().unwrap().to_string_lossy().into_owned();
-                rows = rows.child(
-                    div()
-                        .id(("file", i))
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .px_2()
-                        .h(px(28.))
-                        .rounded_sm()
-                        .when(tab.doc.path == path, |d| d.bg(p.selected))
-                        .hover(move |d| d.bg(p.hover))
-                        .child(icon(IconName::FileText).text_color(p.muted))
-                        .child(div().flex_1().truncate().child(text))
-                        .on_click(cx.listener(move |this, _, w, cx| {
-                            if let Err(e) = this.open(&path, false, w, cx) {
-                                this.message = format!("{e:#}")
-                            }
-                            cx.notify()
-                        })),
-                )
-            }
-        } else {
+            return self.file_panel(cx);
+        }
+        {
             for (i, item) in tab
                 .items
                 .iter()
@@ -356,17 +326,19 @@ impl Workspace {
         let p = self.p;
         let pos = tab.editor.read(cx).cursor_position();
         let md = storage::markdown(&tab.doc.path);
+        let entry = self.entry_for(i).unwrap_or(i);
+        let owner = &self.tabs[entry];
         let running = self
             .building
             .as_ref()
-            .is_some_and(|b| b.path == tab.doc.path);
+            .is_some_and(|b| b.path == owner.doc.path);
         let status = if running {
             "正在编译…"
         } else if tab.dirty {
             "已修改"
-        } else if tab.failed {
+        } else if owner.failed {
             "编译失败"
-        } else if tab.pdf.is_some() {
+        } else if owner.pdf.is_some() {
             "编译成功"
         } else {
             ""
@@ -385,7 +357,7 @@ impl Workspace {
                         .aria_label("源码"),
                 ),
         );
-        if tab.show_log {
+        if owner.show_log && !md {
             source = source.child(
                 div()
                     .id("output")
@@ -395,7 +367,7 @@ impl Workspace {
                     .py_2()
                     .bg(p.panel)
                     .text_size(px(12.))
-                    .child(tab.log.clone()),
+                    .child(owner.log.clone()),
             )
         }
         source.child(
@@ -415,7 +387,7 @@ impl Workspace {
                 .child(
                     div()
                         .truncate()
-                        .when(tab.failed, |d| d.text_color(p.error))
+                        .when(owner.failed, |d| d.text_color(p.error))
                         .child(status),
                 )
                 .when(!md, |d| {
@@ -428,18 +400,19 @@ impl Workspace {
                             .flex_shrink_0()
                             .cursor_pointer()
                             .hover(move |d| d.text_color(p.accent))
-                            .child(if tab.show_log {
+                            .child(if owner.show_log && !md {
                                 "⌄ 收起输出"
                             } else {
                                 "⌃ 展开输出"
                             })
-                            .child(div().w(px(12.)).text_color(p.accent).child(if tab.failed {
-                                "⚠"
-                            } else {
-                                ""
-                            }))
+                            .child(
+                                div()
+                                    .w(px(12.))
+                                    .text_color(p.accent)
+                                    .child(if owner.failed { "⚠" } else { "" }),
+                            )
                             .on_click(cx.listener(move |this, _, _, cx| {
-                                let t = &mut this.tabs[i];
+                                let t = &mut this.tabs[entry];
                                 t.show_log = !t.show_log;
                                 cx.notify()
                             })),

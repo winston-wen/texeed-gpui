@@ -2,7 +2,10 @@
 
 mod dock;
 mod history;
+mod latex;
 mod panes;
+mod project;
+mod rename;
 use dock::{Key, Scope};
 mod editor;
 mod encoding;
@@ -31,7 +34,17 @@ use storage::{Document, Settings};
 gpui_kit_assets::icon_assets!(
     ShellIcons,
     [
-        ListTree, Files, Search, Bookmark, Tag, ListChecks, FileText, Eye, EyeOff
+        ListTree,
+        Files,
+        Search,
+        Bookmark,
+        Tag,
+        ListChecks,
+        FileText,
+        Eye,
+        EyeOff,
+        ChevronDown,
+        ChevronRight
     ]
 );
 struct Assets;
@@ -100,7 +113,7 @@ fn main() {
                     gesture: None,
                     tab_menu: None,
                     history_writable: true,
-                    project: editor::Project::default(),
+                    project: project::Project::default(),
                     sidebar: true,
                     side: 0,
                     building: None,
@@ -142,6 +155,7 @@ fn main() {
 
 struct Tab {
     doc: Document,
+    inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
     _changes: Subscription,
     timer: Option<Task<()>>,
@@ -156,6 +170,9 @@ struct Tab {
     pages: pages::Navigation,
 }
 impl Tab {
+    fn is_entry(&self) -> bool {
+        self.inputs.is_some()
+    }
     fn name(&self) -> String {
         self.doc
             .path
@@ -192,7 +209,7 @@ fn confirm(tabs: &mut [Tab], cx: &App) -> Result<bool> {
     }
 }
 struct Workspace {
-    project: editor::Project,
+    project: project::Project,
     p: Palette,
     settings: Settings,
     writable: bool,
@@ -218,14 +235,13 @@ struct Workspace {
 
 impl Workspace {
     fn caption(&self) -> String {
-        let Some(tab) = self.current() else {
+        if self.tabs.is_empty() {
             return "TeXeed".into();
-        };
-        let name = tab
-            .doc
-            .path
-            .parent()
-            .and_then(Path::file_name)
+        }
+        let name = self
+            .project
+            .root
+            .file_name()
             .unwrap_or_default()
             .to_string_lossy();
         format!(
@@ -323,7 +339,10 @@ impl Workspace {
             Cmd::Sidebar => self.sidebar = !self.sidebar,
             Cmd::Side(i) => {
                 self.sidebar = self.side != i || !self.sidebar;
-                self.side = i
+                self.side = i;
+                if i == 1 && self.sidebar {
+                    self.scan_directory(cx)
+                }
             }
             Cmd::Fullscreen => w.toggle_fullscreen(),
             Cmd::Live => {
@@ -378,6 +397,12 @@ impl Workspace {
                 }
             }
             Cmd::Visit(path) => self.open(&path, true, w, cx)?,
+            Cmd::File(path) => self.open_source(&path, w, cx)?,
+            Cmd::Entry(path) => self.open(&path, false, w, cx)?,
+            Cmd::Refresh => self.scan_directory(cx),
+            Cmd::Reveal(path) => project::reveal(&path)?,
+            Cmd::Rename(path) => self.rename_prompt(path, w, cx),
+            Cmd::Priority(path) => self.toggle_priority(path, cx)?,
             Cmd::Tab(key) => self.activate(key, w, cx),
             Cmd::Close(key, scope) => self.close_views(key, scope, w, cx),
             Cmd::Exit => {
@@ -422,11 +447,12 @@ impl Workspace {
                 }
             }
             Cmd::Preview => {
-                if let Some(t) = self.current() {
-                    if storage::markdown(&t.doc.path) {
-                        anyhow::bail!("Markdown 文档在编辑区实时排版。")
-                    }
-                    self.activate(Key::Preview(self.active), w, cx)
+                if let Some(i) = self.primary_entry() {
+                    self.activate(Key::Preview(i), w, cx)
+                } else if self.tabs.is_empty() {
+                    anyhow::bail!("请先打开项目。")
+                } else {
+                    anyhow::bail!("Markdown 文档在编辑区实时排版。")
                 }
             }
             Cmd::Jump(line) => {

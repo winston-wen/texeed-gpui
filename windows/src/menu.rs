@@ -27,6 +27,11 @@ pub enum Cmd {
     Open,
     Separate,
     Visit(PathBuf),
+    Entry(PathBuf),
+    File(PathBuf),
+    Priority(PathBuf),
+    Reveal(PathBuf),
+    Rename(PathBuf),
     Save,
     Refresh,
     Print,
@@ -173,7 +178,7 @@ impl Workspace {
                 r(if md { "保存" } else { "保存并编译" }, "Ctrl+S", Save),
                 r("重新加载项目", "", Refresh),
                 r("导出 PDF", "", Panel(P::Export))
-                    .enabled(self.tabs.iter().any(|t| !storage::markdown(&t.doc.path))),
+                    .enabled(self.tabs.iter().any(super::Tab::is_entry)),
                 r("打印与预览…", "Ctrl+P", Print),
                 Row::rule(),
                 r("退出", "", Exit),
@@ -233,7 +238,7 @@ impl Workspace {
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| !storage::markdown(&t.doc.path))
+                .filter(|(_, t)| t.is_entry())
                 .map(|(i, t)| {
                     let suffix = if t.pdf.is_none() {
                         "（无 PDF）"
@@ -242,7 +247,12 @@ impl Workspace {
                     } else {
                         ""
                     };
-                    Row::new(format!("{}{suffix}", t.name()), "", Export(i))
+                    let relative = t
+                        .doc
+                        .path
+                        .strip_prefix(&self.project.root)
+                        .unwrap_or(&t.doc.path);
+                    Row::new(format!("{}{suffix}", relative.display()), "", Export(i))
                         .enabled(t.pdf.is_some())
                 })
                 .collect(),
@@ -342,6 +352,7 @@ impl Workspace {
         let mut cmd = None;
         if k == "escape" && (self.gesture.is_some() || self.tab_menu.is_some()) {
             self.cancel_pointer();
+        } else if k == "escape" && self.clear_filter(w, cx) {
         } else if self.tab_menu.is_some() {
             if !event.is_held || matches!(k, "up" | "down") {
                 self.popup_key(k, w, cx)

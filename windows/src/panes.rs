@@ -15,8 +15,13 @@ pub enum Gesture {
     Resize(usize),
 }
 #[derive(Clone, Copy)]
+pub enum Subject {
+    Tab(Key),
+    File(Option<usize>),
+}
+#[derive(Clone, Copy)]
 pub struct Popup {
-    key: Key,
+    key: Subject,
     pos: Pos,
     selected: Option<usize>,
 }
@@ -306,6 +311,9 @@ impl Workspace {
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(key) = self.layout.focused {
             self.active = key.index();
+            if key.preview() {
+                self.project.active_entry = Some(self.active)
+            }
             let t = &self.tabs[self.active];
             if key.preview() {
                 t.pages.focus.focus(w, cx)
@@ -348,7 +356,11 @@ impl Workspace {
                 let i = key.index();
                 let t = &self.tabs[i];
                 let id = i * 2 + usize::from(key.preview());
-                let eye = !key.preview() && !storage::markdown(&t.doc.path);
+                let preview = if !key.preview() && storage::tex(&t.doc.path) {
+                    self.entry_for(i)
+                } else {
+                    None
+                };
                 let selected = key == g.active;
                 div()
                     .id(("tab", id))
@@ -375,8 +387,8 @@ impl Workspace {
                     })
                     .hover(move |d| d.text_color(p.ink))
                     .child(div().max_w(px(220.)).truncate().child(self.label(key)))
-                    .when(eye, |d| {
-                        let opened = self.layout.owner(Key::Preview(i)).is_some();
+                    .when_some(preview, |d, entry| {
+                        let opened = self.layout.owner(Key::Preview(entry)).is_some();
                         d.child(
                             div()
                                 .id(("eye", i))
@@ -394,7 +406,7 @@ impl Workspace {
                                 .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     cx.stop_propagation();
-                                    this.run(Cmd::Tab(Key::Preview(i)), w, cx)
+                                    this.run(Cmd::Tab(Key::Preview(entry)), w, cx)
                                 })),
                         )
                     })
@@ -437,7 +449,7 @@ impl Workspace {
                         cx.listener(move |this, e: &MouseUpEvent, _, cx| {
                             this.nav.close();
                             this.tab_menu = Some(Popup {
-                                key,
+                                key: Subject::Tab(key),
                                 pos: e.position,
                                 selected: None,
                             });
@@ -478,6 +490,9 @@ impl Workspace {
                             if this.layout.focused != Some(key) {
                                 this.layout.focused = Some(key);
                                 this.active = key.index();
+                                if key.preview() {
+                                    this.project.active_entry = Some(this.active)
+                                }
                                 cx.notify()
                             }
                         })),
@@ -519,7 +534,20 @@ impl Workspace {
             }
         }
     }
-    fn popup_rows(&self, key: Key) -> Vec<(&'static str, Cmd, bool)> {
+    pub fn file_popup(&mut self, index: Option<usize>, pos: Pos, cx: &mut Context<Self>) {
+        self.nav.close();
+        self.tab_menu = Some(Popup {
+            key: Subject::File(index),
+            pos,
+            selected: None,
+        });
+        cx.notify()
+    }
+    fn popup_rows(&self, subject: Subject) -> Vec<(&'static str, Cmd, bool)> {
+        let key = match subject {
+            Subject::Tab(k) => k,
+            Subject::File(i) => return self.file_commands(i),
+        };
         let mut rows = vec![];
         if key.preview() {
             let t = &self.tabs[key.index()];

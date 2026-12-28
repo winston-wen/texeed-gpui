@@ -172,16 +172,20 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let Some(tab) = self.tabs.get_mut(index) else {
+        if index >= self.tabs.len() {
             return Ok(());
-        };
-        if storage::markdown(&tab.doc.path) {
+        }
+        let Some(entry) = self.entry_for(index) else {
             if manual {
-                tab.save(cx)?;
+                self.tabs[index].save(cx)?;
                 w.set_window_title(&self.caption())
             }
             return Ok(());
+        };
+        if index != entry {
+            self.tabs[index].save(cx)?;
         }
+        let tab = &mut self.tabs[entry];
         let path = tab.doc.path.clone();
         if let Some(active) = &self.building {
             if active.path != path || active.revision != tab.revision {
@@ -192,6 +196,8 @@ impl Workspace {
         tab.timer = None;
         tab.save(cx)?;
         let revision = tab.revision;
+        let source = tab.doc.text.clone();
+        let root = self.project.root.clone();
         w.set_window_title(&self.caption());
         let stop = StopSignal::default();
         self.building = Some(Running {
@@ -199,10 +205,13 @@ impl Workspace {
             path: path.clone(),
             stop: stop.clone(),
         });
-        let job = cx.background_spawn(async move { compile(&path, &stop) });
+        let job = cx.background_spawn(async move {
+            let inputs = latex::Inputs::scan(&root, &path, &source);
+            (compile(&path, &stop), inputs)
+        });
         let token = self.building.as_ref().unwrap().stop.clone();
         cx.spawn_in(w, async move |this, cx| {
-            let result = job.await;
+            let (result, inputs) = job.await;
             let _ = this.update_in(cx, |this, w, cx| {
                 if !this
                     .building
@@ -213,6 +222,7 @@ impl Workspace {
                 }
                 let path = this.building.take().unwrap().path;
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.doc.path == path) {
+                    tab.inputs = Some(inputs);
                     match result {
                         Ok((pdf, log)) => {
                             tab.pages.reset_count(pdf.pages.len(), w, cx);

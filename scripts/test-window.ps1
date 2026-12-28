@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -71,18 +71,30 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','measure')){
-    $file=Join-Path $fixture 'main.tex'
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','measure')){
+    $project=Join-Path $fixture 'project'
+    if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
+    New-Item $project -ItemType Directory -Force | Out-Null
+    $file=Join-Path $project 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
+    if($Scene -eq 'project'){
+        New-Item "$project/section" -ItemType Directory | Out-Null
+        Set-Content "$project/section/part.tex" 'Shared chapter'
+        Set-Content "$project/section/solo.tex" 'Only in the first file'
+        Set-Content "$project/todo.md" '# Notes'
+        $original=(Get-Content $file -Raw).Replace('\end{document}','\input{section/part} \input{section/solo} \end{document}')
+        Set-Content $file $original
+        Set-Content "$project/other.tex" $original.Replace('A New Beginning','Second Document').Replace('\input{section/solo}','')
+    }
     if($Scene -eq 'pages'){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
     }
     if($Scene -eq 'dock'){
-        (Get-Content $file -Raw).Replace('A New Beginning','Second Document').Replace('Introduction','Second Section') | Set-Content "$fixture/other.tex"
-        Set-Content "$fixture/note.md" '# Third note' -Encoding utf8NoBOM
-        if($Restore){$file=Join-Path $fixture 'note.md'}
+        (Get-Content $file -Raw).Replace('A New Beginning','Second Document').Replace('Introduction','Second Section') | Set-Content "$project/other.tex"
+        Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
+        if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -eq 'markdown'){$file=Join-Path $fixture 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
+    if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
     $config.RecentProjects=@("$fixture/main.tex","$fixture/notes/note.md")
@@ -123,10 +135,54 @@ try{
             if($i -eq 1){Save-Frame "$Probe-closed"}
         }
     }
+    if($Scene -eq 'project'){
+        Send-WindowClick 20 94
+        Send-Pointer 0x204 2 105 178
+        Send-Pointer 0x205 0 105 178
+        Send-WindowClick 157 194
+        Start-Sleep -Milliseconds 4400
+        Save-Frame 'second'
+        Send-WindowClick 100 91
+        foreach($ch in 'PART'.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
+        Start-Sleep -Milliseconds 300
+        Save-Frame 'filter'
+        Send-WindowClick 130 150
+        Save-Frame 'shared'
+        Send-WindowClick 607 55
+        Save-Frame 'eye-second'
+        Send-WindowClick 100 91
+        Send-WindowKey 27
+        Send-WindowClick 113 122
+        Save-Frame 'expanded'
+        Send-WindowClick 130 178
+        Save-Frame 'solo'
+        Send-WindowClick 697 55
+        Save-Frame 'eye-first'
+        Send-Pointer 0x204 2 100 261
+        Send-Pointer 0x205 0 100 261
+        Save-Frame 'file-menu'
+        Send-WindowClick 145 280
+        Save-Frame 'rename'
+        foreach($ch in 'edited'.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
+        Start-Sleep -Milliseconds 200
+        Save-Frame 'typed'
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 450
+        Save-Frame 'renamed'
+        Send-Pointer 0x204 2 100 206
+        Send-Pointer 0x205 0 100 206
+        Send-WindowClick 145 253
+        Save-Frame 'priority'
+    }
     if($Scene -eq 'dock' -and !$Restore){
         Send-WindowClick 20 94
         Save-Frame 'files'
-        Send-WindowClick 110 145
+        Send-WindowClick 110 178
+        Save-Frame 'source-only'
+        Send-Pointer 0x204 2 110 178
+        Send-Pointer 0x205 0 110 178
+        Save-Frame 'entry-menu'
+        Send-WindowClick 154 194
         Start-Sleep -Milliseconds 4000
         Save-Frame 'two'
         Send-Drag 320 56 603 56 cancel -Cancel
@@ -134,7 +190,7 @@ try{
         Send-Drag 870 56 510 110 upper
         Send-Drag 320 410 970 715 lower
         Send-Drag 740 300 785 300 resize
-        Send-WindowClick 110 117
+        Send-WindowClick 110 150
         Save-Frame 'markdown'
         Send-WindowClick 315 413
         Save-Frame 'four'
@@ -191,7 +247,7 @@ try{
         Send-Pointer 0x208 0 315 56
         Start-Sleep -Milliseconds 200
         Save-Frame 'hidden'
-        Send-WindowClick 110 90
+        Send-WindowClick 110 122
         Save-Frame 'returned'
         $early=(Get-Content $file -First 1).StartsWith(' ')
         Start-Sleep -Milliseconds 6100
@@ -257,6 +313,8 @@ if($Scene -in 'dock','pages' -and !$Restore){
         $b=$split.children[1].kind.Split
         if(!$a.rows -or !$b.rows -or $a.children[0].kind.Leaf.active.Preview -ne 1 -or $b.children[0].kind.Leaf.active.Preview -ne 0 -or
            $a.children[1].kind.Leaf.active.Source -ne 0 -or $b.children[1].kind.Leaf.active.Source -ne 1){throw "Wrong pane contents"}
+        Compare-Region files source-only 0.64 0.10 0.32 0.75
+        Compare-Region source-only two 0.64 0.10 0.32 0.75 $false
         Compare-Region two cancel 0.26 0.056 0.19 0.034
         Compare-Region cancel swap 0.26 0.056 0.19 0.034 $false
         Compare-Region markdown four 0.27 0.59 0.28 0.3 $false
@@ -287,4 +345,16 @@ if($Scene -in 'dock','pages' -and !$Restore){
 if($Scene -eq 'draft'){
     Compare-Region unsaved hidden 0.34 0.10 0.18 0.13 $false
     Compare-Region unsaved returned 0.34 0.10 0.18 0.13
+}
+
+if($Scene -eq 'project'){
+    Compare-Region initial second 0.65 0.12 0.33 0.68 $false
+    Compare-Region second eye-second 0.65 0.12 0.33 0.68
+    Compare-Region initial eye-first 0.65 0.12 0.33 0.68
+    Compare-Region filter expanded 0.04 0.16 0.18 0.21 $false
+    Compare-Region shared solo 0.27 0.101 0.20 0.043 $false
+    if((Test-Path "$project/todo.md") -or (Get-Content "$project/edited.md" -First 1) -ne '# Notes'){throw 'Rename did not preserve the Markdown file'}
+    $layout=Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1
+    $saved=Get-Content $layout.FullName -Raw|ConvertFrom-Json
+    if($saved.active_entry -ne 0 -or @($saved.documents|Where-Object entry).Count -ne 2 -or $saved.priority[0] -ne 'edited.md'){throw 'Entry or priority selection failed'}
 }
