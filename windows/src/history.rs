@@ -34,7 +34,7 @@ fn identity(root: &Path) -> Option<String> {
 fn identity(_root: &Path) -> Option<String> {
     None
 }
-fn id(root: &Path) -> String {
+pub(crate) fn id(root: &Path) -> String {
     let key =
         identity(root).unwrap_or_else(|| format!("path:{}", root.to_string_lossy().to_uppercase()));
     use std::fmt::Write;
@@ -65,6 +65,8 @@ struct Entry {
 struct Snapshot {
     version: u32,
     documents: Vec<Entry>,
+    #[serde(default)]
+    chats: Vec<String>,
     layout: dock::Layout,
     #[serde(default)]
     primary: Option<usize>,
@@ -121,6 +123,7 @@ impl Workspace {
         let record = Snapshot {
             version: 1,
             documents,
+            chats: self.ai.ids(),
             layout: self.layout.clone(),
             primary: self.project.primary,
             active_entry: self.project.active_entry,
@@ -188,7 +191,19 @@ impl Workspace {
         self.project.primary = mapped(record.primary).or(self.project.primary);
         self.project.active_entry = mapped(record.active_entry).or(self.project.primary);
         self.project.priority = record.priority;
+        let mut chats = vec![None; record.chats.len()];
+        for (old, id) in record.chats.iter().enumerate() {
+            if record.layout.owner(Key::Chat(old)).is_some()
+                && let Some(i) = self.ai.find(id)
+            {
+                self.load_chat(i, w, cx)?;
+                chats[old] = Some(i);
+            }
+        }
         record.layout.remap(|k| {
+            if let Key::Chat(old) = k {
+                return (*chats.get(old)?).map(Key::Chat);
+            }
             let i = (*map.get(k.index())?)?;
             if k.preview() {
                 self.tabs[i].is_entry().then_some(Key::Preview(i))

@@ -20,6 +20,7 @@ pub enum Panel {
     Recent,
     Themes,
     Export,
+    Chats,
 }
 #[derive(Clone, PartialEq, Debug)]
 pub enum Cmd {
@@ -57,6 +58,7 @@ pub enum Cmd {
     About,
     Ai,
     AiSettings,
+    Chat(usize),
     History,
     Page(bool),
     SelectAll,
@@ -106,7 +108,7 @@ impl Navigation {
     }
     pub fn back(&mut self, narrow: bool) {
         match self.panel {
-            Some(Panel::Recent | Panel::Themes | Panel::Export) => {
+            Some(Panel::Recent | Panel::Themes | Panel::Export | Panel::Chats) => {
                 self.panel = self.group.map(Panel::Group);
                 self.row = self.parent_row;
             }
@@ -217,13 +219,30 @@ impl Workspace {
                 r("设置…", "", Settings),
             ],
             P::Group(4) => vec![r("快捷键与使用说明", "", Help), r("关于 TeXeed", "", About)],
-            P::Group(5) => vec![
-                r("AI 对话", "", Ai),
-                r("AI 设置", "", AiSettings),
-                Row::rule(),
-                r("其他", "", History).enabled(false),
-                r("管理 AI 会话历史", "", History),
-            ],
+            P::Group(5) => {
+                let recent = self.ai.recent();
+                let mut rows = vec![
+                    r("AI 对话", "", Ai),
+                    r("AI 设置", "", AiSettings),
+                    Row::rule(),
+                ];
+                rows.extend(
+                    recent
+                        .iter()
+                        .take(5)
+                        .map(|&i| Row::new(self.ai.title(i), "", Chat(i))),
+                );
+                rows.push(r("其他", "", Panel(P::Chats)).enabled(recent.len() > 5));
+                rows.push(r("管理 AI 会话历史", "", History));
+                rows
+            }
+            P::Chats => self
+                .ai
+                .recent()
+                .into_iter()
+                .skip(5)
+                .map(|i| Row::new(self.ai.title(i), "", Chat(i)))
+                .collect(),
             P::Group(_) => vec![],
             P::Themes => vec![
                 r("One Dark Pro Ristretto", "", Theme(DARK)).checked(s.theme_id == DARK),
@@ -323,7 +342,7 @@ impl Workspace {
                 if narrow
                     || matches!(
                         self.nav.panel,
-                        Some(Panel::Recent | Panel::Themes | Panel::Export)
+                        Some(Panel::Recent | Panel::Themes | Panel::Export | Panel::Chats)
                     ) =>
             {
                 self.nav.back(narrow)
@@ -349,6 +368,15 @@ impl Workspace {
         self.nav.alt = false;
         let m = event.keystroke.modifiers;
         let k = event.keystroke.key.as_str();
+        #[cfg(debug_assertions)]
+        if matches!(k, "home" | "end") && std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some()
+        {
+            println!(
+                "navigation {k} modified={} preview={}",
+                m.modified(),
+                self.current().is_some_and(|t| t.pages.focus.is_focused(w))
+            );
+        }
         let mut cmd = None;
         if k == "escape" && (self.gesture.is_some() || self.tab_menu.is_some()) {
             self.cancel_pointer();
@@ -371,6 +399,17 @@ impl Workspace {
                 cmd = Some(Cmd::Wrap)
             } else {
                 return;
+            }
+        } else if k == "enter"
+            && m.control
+            && !m.alt
+            && !m.shift
+            && !m.platform
+            && let Some(Key::Chat(i)) = self.layout.focused
+            && self.ai.composer_focused(i, w, cx)
+        {
+            if !event.is_held {
+                self.submit(i, None, w, cx)
             }
         } else if m.control && !m.alt && !m.platform {
             cmd = Some(match (k, m.shift) {
@@ -497,7 +536,10 @@ impl Workspace {
             (36. + 70. * self.nav.group.unwrap_or_default() as f32).min(width - size - 6.)
         };
         let rows = self.rows(panel, w.is_fullscreen());
-        let sub = matches!(panel, Panel::Themes | Panel::Recent | Panel::Export);
+        let sub = matches!(
+            panel,
+            Panel::Themes | Panel::Recent | Panel::Export | Panel::Chats
+        );
         div()
             .absolute()
             .top(px(BAR))

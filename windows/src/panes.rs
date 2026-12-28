@@ -247,6 +247,9 @@ impl Workspace {
         cx.notify()
     }
     fn label(&self, key: Key) -> String {
+        if let Key::Chat(i) = key {
+            return self.ai.title(i);
+        }
         let t = &self.tabs[key.index()];
         if key.preview() {
             t.doc
@@ -309,7 +312,9 @@ impl Workspace {
         self.focus_view(w, cx)
     }
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
-        if let Some(key) = self.layout.focused {
+        if let Some(Key::Chat(i)) = self.layout.focused {
+            self.ai.focus(i, w, cx);
+        } else if let Some(key) = self.layout.focused {
             self.active = key.index();
             if key.preview() {
                 self.project.active_entry = Some(self.active)
@@ -332,6 +337,10 @@ impl Workspace {
             return;
         }
         for k in self.layout.close(key, scope) {
+            if let Key::Chat(i) = k {
+                self.ai.close(i);
+                continue;
+            }
             let t = &mut self.tabs[k.index()];
             if k.preview() {
                 t.pages.temporary_inversion = false
@@ -354,13 +363,18 @@ impl Workspace {
             .bg(p.panel)
             .children(g.keys.iter().map(|&key| {
                 let i = key.index();
-                let t = &self.tabs[i];
-                let id = i * 2 + usize::from(key.preview());
-                let preview = if !key.preview() && storage::tex(&t.doc.path) {
-                    self.entry_for(i)
-                } else {
-                    None
-                };
+                let id = i * 3
+                    + match key {
+                        Key::Source(_) => 0,
+                        Key::Preview(_) => 1,
+                        Key::Chat(_) => 2,
+                    };
+                let preview =
+                    if matches!(key, Key::Source(_)) && storage::tex(&self.tabs[i].doc.path) {
+                        self.entry_for(i)
+                    } else {
+                        None
+                    };
                 let selected = key == g.active;
                 div()
                     .id(("tab", id))
@@ -419,7 +433,7 @@ impl Workspace {
                             .justify_center()
                             .items_center()
                             .hover(move |d| d.bg(p.hover))
-                            .child(if !key.preview() && t.dirty {
+                            .child(if matches!(key, Key::Source(_)) && self.tabs[i].dirty {
                                 "●"
                             } else {
                                 "×"
@@ -482,6 +496,7 @@ impl Workspace {
                 let body = match key {
                     Key::Source(i) => self.source(i, cx),
                     Key::Preview(i) => self.preview(i, cx),
+                    Key::Chat(i) => self.chat_view(i, cx),
                 };
                 view.flex_col()
                     .child(self.strip(g, cx))
@@ -489,7 +504,11 @@ impl Workspace {
                         body.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
                             if this.layout.focused != Some(key) {
                                 this.layout.focused = Some(key);
-                                this.active = key.index();
+                                if let Key::Chat(i) = key {
+                                    this.ai.select(i)
+                                } else {
+                                    this.active = key.index();
+                                }
                                 if key.preview() {
                                     this.project.active_entry = Some(this.active)
                                 }

@@ -26,6 +26,16 @@ try{
         $code=$code.Replace($run,($run+' if cmd==Cmd::Side(1){probe::start(w,self.side!=1||!self.sidebar);}'))
         ($code+[Environment]::NewLine+'mod probe;') | Set-Content $p -NoNewline
         Copy-Item "$PSScriptRoot/frame-probe.rs" "$folder/windows/src/probe.rs"
+        if($variant -eq 'current'){
+            $ai=Join-Path $folder 'windows/src/ai/mod.rs'
+            $code=Get-Content $ai -Raw
+            $field='        row.form.values.insert(key.into(), value.clone());'
+            $save='this.message = format!("保存 AI 草稿失败。{e:#}");'
+            if(!$code.Contains($field) -or !$code.Contains($save)){throw 'No form hooks'}
+            $code=$code.Replace($field,('if key=="checkbox:detail"{crate::probe::begin_edit(w,value=="true")}'+$field))
+            $code=$code.Replace('&& let Err(e) = book.save()', '&& let Err(e) = {let result=book.save(); crate::probe::saved();result}')
+            Set-Content $ai $code -NoNewline
+        }
         cargo build --locked --target-dir "$root/target" --manifest-path "$folder/Cargo.toml"
     }
     foreach($variant in 'base','current'){
@@ -41,4 +51,14 @@ try{
             }
         }
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene ai -Probe current -WaitMs 1400 | Format-List
+    $sample=Get-Content "$root/artifacts/checks/ai/probe.txt"
+    $frame=$sample|Where-Object {$_ -match '^(true|false),'}|ConvertFrom-Csv -Header 'Checked','FirstUs','SecondUs','AllocatedBytes'
+    $end=$sample|Where-Object {$_ -match '^saved,'}|ConvertFrom-Csv -Header 'Tag','Checked','SavedUs','TotalBytes'
+    if($frame.Count -ne 23 -or $end.Count -ne 23){throw "Incomplete samples. Frames $($frame.Count), saves $($end.Count)"}
+    $result=for($i=0;$i -lt $frame.Count;$i++){
+        if($frame[$i].Checked -ne $end[$i].Checked){throw 'Mismatch in delayed sample'}
+        [pscustomobject]@{Checked=$frame[$i].Checked;FirstUs=$frame[$i].FirstUs;SecondUs=$frame[$i].SecondUs;AllocatedBytes=$frame[$i].AllocatedBytes;SavedUs=$end[$i].SavedUs;TotalBytes=$end[$i].TotalBytes}
+    }
+    $result|Export-Csv "$capture/forms.csv" -NoTypeInformation
 }finally{Pop-Location}

@@ -1,0 +1,523 @@
+use super::*;
+use anyhow::{Context as _, ensure};
+use reqwest::{Url, blocking::Client};
+use std::{io::BufRead, time::Duration};
+
+#[derive(Clone)]
+pub(super) struct Connection {
+    url: String,
+    key: String,
+    id: String,
+    name: String,
+    model: String,
+}
+impl Connection {
+    pub fn read() -> Result<Option<Self>> {
+        let file = storage::home().join("ai/profiles.json");
+        if !file.try_exists()? {
+            return Ok(None);
+        }
+        let profiles: Value = serde_json::from_slice(&std::fs::read(file)?)?;
+        Self::active(&profiles)
+    }
+    pub(super) fn active(profiles: &Value) -> Result<Option<Self>> {
+        let Some(id) = profiles["ActiveProfileId"]
+            .as_str()
+            .filter(|s| !s.is_empty())
+        else {
+            return Ok(None);
+        };
+        let profile = array(&profiles["Profiles"])
+            .iter()
+            .find(|p| p["Id"] == id)
+            .context("激活的 AI 连接已删除")?;
+        ensure!(profile["Kind"] == "magpie", "目前只支持 Magpie 连接。");
+        Ok(Some(Self::from_profile(profile)?))
+    }
+    pub(super) fn from_profile(profile: &Value) -> Result<Self> {
+        let id = text(&profile["Id"]);
+        let (base, local) = Self::address(text(&profile["BaseUrl"]))?;
+        let binding = format!("{id}\n{base}");
+        let key = if !profile["ProtectedKey"].is_null() {
+            let bytes: Vec<u8> = serde_json::from_value(profile["ProtectedKey"].clone())?;
+            String::from_utf8(profiles::secret(&bytes, &binding, false)?)?
+        } else {
+            String::new()
+        };
+        ensure!(local || !key.is_empty(), "远程 Magpie 网关需要密钥。");
+        ensure!(
+            !key.chars().any(|c| c.is_whitespace() || c.is_control()),
+            "网关密钥不能包含空白字符。"
+        );
+        Ok(Self {
+            url: format!("{base}/responses"),
+            key: if key.is_empty() {
+                "magpie-texeed".into()
+            } else {
+                key
+            },
+            id: id.into(),
+            name: text(&profile["Name"]).into(),
+            model: text(&profile["Model"]).into(),
+        })
+    }
+    pub(super) fn address(raw: &str) -> Result<(String, bool)> {
+        let raw = raw.trim();
+        let url = Url::parse(raw)?;
+        let local = matches!(url.host_str(), Some("localhost" | "[::1]"))
+            || url
+                .host_str()
+                .and_then(|h| h.parse::<std::net::IpAddr>().ok())
+                .is_some_and(|ip| ip.is_loopback());
+        ensure!(
+            (url.scheme() == "https" || local && url.scheme() == "http")
+                && url.host_str().is_some()
+                && url.username().is_empty()
+                && url.password().is_none()
+                && url.query().is_none()
+                && url.fragment().is_none(),
+            "Magpie 需要 HTTPS 地址或本机回环 HTTP 地址。"
+        );
+        let mut base = url.as_str().trim_end_matches('/').to_string();
+        if url.path() == "/" {
+            base.push_str("/v1")
+        }
+        ensure!(base.ends_with("/v1"), "网关地址应以 /v1 结尾。");
+        Ok((base, local))
+    }
+    fn request(&self, input: &[Value], waiting: bool) -> Result<Value> {
+        let client = Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(240))
+            .build()?;
+        let mut payload = json!({"model":self.model,"stream":true,"store":false,"input":input,
+                "instructions":"使用 Markdown 回答。可使用 {{text:id}}、独占一行的 {{textarea:id}}、{{radio:id:value:标签}}、{{checkbox:id:标签}} 与 {{file:id:用途}}。普通练习随下一条消息提交。答案决定下一步方向时先调用 await_user_input，再在最终答复中给出问题和表单。"});
+        if !waiting {
+            payload["tools"] = json!([{"type":"function","name":"await_user_input","description":"Pause this turn for a user decision. Then present the question with answer controls in the final response.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false},"strict":true},
+                {"type":"function","name":"ask_user","description":"Ask for a meaningful user decision. Offer 2-4 alternatives with tradeoffs, recommended choice first. The user can give custom multiline feedback.","parameters":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"}},"required":["label","description"],"additionalProperties":false}}},"required":["question","options"],"additionalProperties":false},"strict":true}]);
+        }
+        let response = client
+            .post(&self.url)
+            .bearer_auth(&self.key)
+            .json(&payload)
+            .send()?
+            .error_for_status()?;
+        let output = if response
+            .headers()
+            .get("content-type")
+            .is_some_and(|t| t.as_bytes().starts_with(b"text/event-stream"))
+        {
+            let mut result = None;
+            for line in std::io::BufReader::new(response).lines() {
+                let line = line?;
+                let Some(data) = line.strip_prefix("data:") else {
+                    continue;
+                };
+                if data.trim() == "[DONE]" {
+                    break;
+                }
+                let event: Value = serde_json::from_str(data)?;
+                match text(&event["type"]) {
+                    "response.completed" => {
+                        result = Some(event["response"].clone());
+                        break;
+                    }
+                    "error" | "response.failed" | "response.incomplete" => {
+                        anyhow::bail!("AI 未完成答复")
+                    }
+                    _ => (),
+                }
+            }
+            result.context("AI 连接在回答完成前中断")?
+        } else {
+            response.json::<Value>()?
+        };
+        Ok(output)
+    }
+    async fn exchange(
+        &self,
+        mut input: Vec<Value>,
+        i: usize,
+        token: &str,
+        owner: &WeakEntity<Workspace>,
+        cx: &mut AsyncWindowContext,
+    ) -> Result<(String, bool)> {
+        let mut waiting = false;
+        loop {
+            let active = |workspace: &Workspace| {
+                workspace
+                    .ai
+                    .chats
+                    .get(&i)
+                    .and_then(|c| c.pending.as_ref())
+                    .is_some_and(|(_, t)| t == token)
+            };
+            ensure!(
+                owner.update_in(cx, |workspace, _, _| active(workspace))?,
+                "任务已结束"
+            );
+            let connection = self.clone();
+            let (history, result) = cx
+                .background_spawn(async move {
+                    let response = connection.request(&input, waiting);
+                    (input, response)
+                })
+                .await;
+            input = history;
+            let output = result?;
+            let mut answer = String::new();
+            let mut resume = false;
+            for item in array(&output["output"]) {
+                if item["type"] == "function_call" {
+                    let name = text(&item["name"]).rsplit('.').next().unwrap_or("");
+                    let reply = match name {
+                        _ if waiting => "本轮正在等待用户确认，此操作尚未执行。".to_string(),
+                        "await_user_input" => {
+                            waiting = true;
+                            "请在最终答复中给出问题和表单。TeXeed 会在本轮等待确认。".to_string()
+                        }
+                        "ask_user" => match decision::Question::parse(text(&item["arguments"])) {
+                            Err(e) => format!("请修正问题。{e}"),
+                            Ok(q) => {
+                                let rx = owner
+                                    .update_in(cx, |workspace, w, cx| {
+                                        if !active(workspace) {
+                                            return None;
+                                        }
+                                        workspace.ai.chats.get_mut(&i).unwrap().status =
+                                            "等待你的决定…".into();
+                                        cx.notify();
+                                        Some(q.show(workspace.p, w, cx))
+                                    })?
+                                    .context("任务已结束")?;
+                                let result = rx.await.context("询问窗口已关闭")?;
+                                owner.update_in(cx, |workspace, _, cx| {
+                                    if active(workspace) {
+                                        workspace.ai.chats.get_mut(&i).unwrap().status =
+                                            "等待 AI 响应…".into();
+                                        cx.notify()
+                                    }
+                                })?;
+                                result
+                            }
+                        },
+                        _ => anyhow::bail!("无法处理此 AI 操作。"),
+                    };
+                    resume = true;
+                    input.push(item.clone());
+                    input.push(json!({"type":"function_call_output","call_id":item["call_id"],"output":reply}));
+                } else if item["type"] == "message" {
+                    for c in array(&item["content"]) {
+                        if c["type"] == "output_text" {
+                            answer.push_str(text(&c["text"]))
+                        }
+                    }
+                }
+            }
+            if resume {
+                continue;
+            }
+            ensure!(!answer.trim().is_empty(), "AI 没有返回文本。");
+            return Ok((answer, waiting));
+        }
+    }
+}
+fn history_input(turns: &[Value]) -> Vec<Value> {
+    let mut input = vec![];
+    for t in turns {
+        let mut question = text(&t["Question"]).to_string();
+        for s in array(&t[form::SUBMISSIONS]) {
+            question.push_str(&format!("\n用户填写的回答控件\n{s}"));
+        }
+        if !question.is_empty() {
+            input.push(json!({"role":"user","content":question}))
+        }
+        if array(&t["Segments"]).is_empty() && !text(&t["Answer"]).is_empty() {
+            input.push(json!({"role":"assistant","content":t["Answer"]}))
+        }
+        for seg in array(&t["Segments"]) {
+            if seg["Kind"] != "final" {
+                continue;
+            }
+            input.push(json!({"role":"assistant","content":seg["Text"]}));
+            for r in array(&t["InputReplies"]) {
+                if array(&r["SegmentIds"]).last() == Some(&seg["Id"]) {
+                    let data = json!({"Values":r["Values"],"Attachments":r["Attachments"]});
+                    input.push(json!({"role":"user","content":format!("已确认答案\n{data}")}))
+                }
+            }
+        }
+    }
+    input
+}
+fn confirm_input(turn: &mut Value, snapshot: Value) -> Result<()> {
+    ensure!(
+        turn["EndReason"] == "input" && !array(&turn["PendingInputSegmentIds"]).is_empty(),
+        "该提问已经结束。"
+    );
+    let reply = json!({"SegmentIds":turn["PendingInputSegmentIds"],"Values":snapshot["Values"],"Attachments":snapshot["Attachments"],"At":now(),"Files":[]});
+    if turn["InputReplies"].is_null() {
+        turn["InputReplies"] = json!([])
+    }
+    turn["InputReplies"]
+        .as_array_mut()
+        .context("作答记录损坏")?
+        .push(reply);
+    turn["EndReason"] = json!("input-resuming");
+    turn["InputAttemptId"] = json!(uid());
+    turn["PendingInputSegmentIds"] = Value::Null;
+    turn[DRAFT] = json!({});
+    Ok(())
+}
+fn answer(turn: &mut Value, body: String, waiting: bool) {
+    let mut body = body;
+    if waiting
+        && Schema::read(&json!({form::PROTOCOL:1,"Answer":body}), &[])
+            .controls()
+            .next()
+            .is_none()
+    {
+        body.push_str("\n\n{{textarea:clarification}}");
+    }
+    let id = uid();
+    let seg = json!({"Id":id,"Kind":"final","Text":body});
+    if !turn["Segments"].is_array() {
+        turn["Segments"] = json!([])
+    }
+    turn["Segments"].as_array_mut().unwrap().push(seg);
+    turn["Answer"] = json!(
+        array(&turn["Segments"])
+            .iter()
+            .filter(|s| s["Kind"] == "final")
+            .map(|s| text(&s["Text"]))
+            .collect::<Vec<_>>()
+            .join("\n\n")
+    );
+    turn["EndReason"] = if waiting { json!("input") } else { Value::Null };
+    turn["PendingInputSegmentIds"] = if waiting { json!([id]) } else { Value::Null };
+    turn["InputAttemptId"] = Value::Null;
+    turn["Incomplete"] = json!(false);
+    turn["EndedAt"] = Value::Null;
+    turn["AnsweredAt"] = if waiting { Value::Null } else { json!(now()) };
+    turn[form::PROTOCOL] = json!(1);
+}
+impl Workspace {
+    pub(super) fn connection_name(&self, i: usize) -> String {
+        match &self.ai.connection {
+            Some(c) => format!(
+                "{}   {}",
+                c.name,
+                self.ai.book.as_ref().unwrap().header(i)["SelectedModelId"]
+                    .as_str()
+                    .unwrap_or(&c.model)
+            ),
+            None => "未连接".into(),
+        }
+    }
+    pub(super) fn end_turn(&mut self, i: usize, n: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let chat = self.ai.chats.get_mut(&i).unwrap();
+        if chat
+            .pending
+            .as_ref()
+            .is_some_and(|(target, _)| *target == n)
+        {
+            chat.pending = None;
+            chat.status.clear();
+        }
+        let turn = &mut self.ai.book.as_mut().unwrap().edit_turns(i)[n];
+        turn["EndReason"] = json!("user");
+        turn["EndedAt"] = json!(now());
+        turn["InputAttemptId"] = Value::Null;
+        turn["Incomplete"] = json!(true);
+        self.rebuild_row(i, n, w, cx);
+        if let Err(e) = self.ai.flush() {
+            self.message = e.to_string()
+        }
+    }
+    pub(crate) fn submit(
+        &mut self,
+        i: usize,
+        confirm: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = self.start_request(i, confirm, w, cx) {
+            self.ai.chats.get_mut(&i).unwrap().status = format!("{e:#}");
+            cx.notify()
+        }
+    }
+    fn start_request(
+        &mut self,
+        i: usize,
+        confirm: Option<usize>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        let mut conn = self
+            .ai
+            .connection
+            .clone()
+            .context("请先在 AI 设置中激活连接。草稿已保留。")?;
+        self.ai.flush()?;
+        let b = self.ai.book.as_mut().unwrap();
+        let chat = &self.ai.chats[&i];
+        ensure!(chat.pending.is_none(), "正在处理上一条消息。");
+        let header = b.header(i);
+        if let Some(model) = header["SelectedModelId"].as_str().filter(|s| !s.is_empty()) {
+            conn.model = model.into()
+        }
+        ensure!(!conn.model.is_empty(), "请选择模型。");
+        ensure!(
+            !array(&header["Entries"]).iter().any(selected),
+            "批注和附件传输尚未移植，原内容已保留。"
+        );
+        let old_header = header.clone();
+        let mut changed = vec![];
+        let n;
+        if let Some(target) = confirm {
+            n = target;
+            let form = &chat.rows[n].form;
+            ensure!(form.waiting && form.complete(), "请填写完整后再确认。");
+            let source = &b.turns(i)[n];
+            ensure!(
+                array(&source["RevisionHistory"]).is_empty()
+                    && source["UserRevisionDraft"].is_null(),
+                "此轮有整理记录，暂无法安全续答。"
+            );
+            changed.push((n, source.clone()));
+            let snapshot = form
+                .snapshot(text(&source["Id"]))
+                .context("没有待确认的表单")?;
+            let mut next = source.clone();
+            confirm_input(&mut next, snapshot)?;
+            b.edit_turns(i)[n] = next;
+        } else {
+            let question = text(&header["Draft"]).to_string();
+            ensure!(!question.trim().is_empty(), "请输入问题。");
+            let mut submissions = vec![];
+            for (j, row) in chat.rows.iter().enumerate() {
+                let f = &row.form;
+                if f.waiting
+                    || !f.values.iter().any(|(k, v)| {
+                        if k.starts_with("checkbox:") {
+                            v == "true"
+                        } else {
+                            !v.is_empty()
+                        }
+                    })
+                {
+                    continue;
+                }
+                if let Some(s) = f.snapshot(text(&b.turns(i)[j]["Id"])) {
+                    changed.push((j, b.turns(i)[j].clone()));
+                    let t = &mut b.edit_turns(i)[j];
+                    t.as_object_mut().unwrap().remove(form::REOPEN);
+                    t[form::LOCK] = s.clone();
+                    submissions.push(s)
+                }
+            }
+            n = b.turns(i).len();
+            let stamp = now();
+            let next = json!({"Id":uid(),"Question":question,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
+            b.edit_turns(i).push(next);
+            let h = b.edit_header(i);
+            if n == 0 {
+                h["Title"] = json!(
+                    question
+                        .trim()
+                        .replace(['\n', '\r'], " ")
+                        .chars()
+                        .take(20)
+                        .collect::<String>()
+                )
+            }
+            h["UpdatedAt"] = json!(stamp);
+            h["LastSentAt"] = json!(stamp);
+            h["Draft"] = json!("");
+        }
+        if let Err(e) = b.save() {
+            *b.edit_header(i) = old_header;
+            if confirm.is_none() {
+                b.edit_turns(i).pop();
+            }
+            for (idx, turn) in changed {
+                b.edit_turns(i)[idx] = turn
+            }
+            return Err(e);
+        }
+        let input = history_input(&b.turns(i)[..=n]);
+        if confirm.is_none() {
+            chat.composer.update(cx, |e, cx| e.set_value("", w, cx));
+            for (idx, _) in changed {
+                self.rebuild_row(i, idx, w, cx)
+            }
+        }
+        self.rebuild_row(i, n, w, cx);
+        let token = uid();
+        let chat = self.ai.chats.get_mut(&i).unwrap();
+        chat.pending = Some((n, token.clone()));
+        chat.status = "等待 AI 响应…".into();
+        chat.scroll.scroll_to_bottom();
+        cx.spawn_in(w, async move |this, cx| {
+            let result = conn.exchange(input, i, &token, &this, cx).await;
+            let _ = this.update_in(cx, |this, w, cx| {
+                let Some(chat) = this.ai.chats.get_mut(&i) else {
+                    return;
+                };
+                if !chat.pending.as_ref().is_some_and(|(_, id)| id == &token) {
+                    return;
+                }
+                chat.pending = None;
+                chat.status.clear();
+                let b = this.ai.book.as_mut().unwrap();
+                let turn = &mut b.edit_turns(i)[n];
+                match result {
+                    Ok((body, waiting)) => answer(turn, body, waiting),
+                    Err(e) => {
+                        turn["EndReason"] = json!("program");
+                        turn["EndedAt"] = json!(now());
+                        turn["Incomplete"] = json!(true);
+                        chat.status = format!("{e:#}");
+                    }
+                }
+                if let Err(e) = b.save() {
+                    chat.status = format!("保存答复失败。{e:#}")
+                }
+                this.rebuild_row(i, n, w, cx);
+            });
+        })
+        .detach();
+        Ok(())
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn decision_stays_in_turn_and_next_round_is_independent() {
+        let mut t = json!({"Id":"original","Question":"路线","Segments":[]});
+        answer(
+            &mut t,
+            "选方向 {{radio:a:x:例子}} {{radio:a:y:证明}}".into(),
+            true,
+        );
+        confirm_input(&mut t, json!({"Values":{"radio:a":"y"}})).unwrap();
+        assert!(confirm_input(&mut t, json!({})).is_err());
+        answer(&mut t, "具体到哪一步？".into(), true);
+        let current = Schema::read(&t, &[]);
+        assert!(current.waiting && !current.complete());
+        assert_eq!(current.controls().next().unwrap().id(), "clarification");
+        assert_eq!(t["InputReplies"][0]["Values"]["radio:a"], "y");
+        confirm_input(
+            &mut t,
+            json!({"Values":{"textarea:clarification":"第三步"}}),
+        )
+        .unwrap();
+        answer(&mut t, "第三步说明".into(), false);
+        assert_eq!(t["Id"], "original");
+        assert_eq!(t["InputReplies"].as_array().unwrap().len(), 2);
+        let input = history_input(&[t]);
+        assert_eq!(input.len(), 6);
+        assert!(text(&input[4]["content"]).contains("第三步"));
+    }
+}

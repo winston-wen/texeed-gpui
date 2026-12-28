@@ -12,11 +12,12 @@ use std::{
 pub enum Key {
     Source(usize),
     Preview(usize),
+    Chat(usize),
 }
 impl Key {
     pub fn index(self) -> usize {
         match self {
-            Self::Source(i) | Self::Preview(i) => i,
+            Self::Source(i) | Self::Preview(i) | Self::Chat(i) => i,
         }
     }
     pub fn preview(self) -> bool {
@@ -272,9 +273,18 @@ impl Layout {
     pub fn open(&mut self, key: Key) {
         if self.owner(key).is_none() {
             if let Some(root) = &self.root {
-                if let Some((r, _)) =
-                    root.find(&|g| g.keys.iter().any(|k| k.preview() == key.preview()))
-                {
+                let target = if matches!(key, Key::Chat(_)) {
+                    self.focused
+                        .and_then(|key| self.owner(key))
+                        .or_else(|| root.find(&|_| true))
+                } else {
+                    root.find(&|g| {
+                        g.keys
+                            .iter()
+                            .any(|k| std::mem::discriminant(k) == std::mem::discriminant(&key))
+                    })
+                };
+                if let Some((r, _)) = target {
                     self.group(r.id).unwrap().keys.push(key);
                 } else {
                     self.root.as_mut().unwrap().split(
@@ -395,6 +405,21 @@ mod tests {
     fn drop_on(tree: &mut Layout, key: Key, to: Key, action: Drop) {
         let id = tree.owner(to).unwrap().0.id;
         tree.relocate(key, id, action)
+    }
+    #[test]
+    fn new_chat_follows_the_focused_group_and_existing_chat_keeps_its_owner() {
+        let mut tree = pair();
+        tree.select(Preview(1));
+        tree.open(Chat(0));
+        assert_eq!(group(&tree, Preview(0)).active, Chat(0));
+        tree.select(Source(1));
+        tree.open(Chat(1));
+        tree.open(Chat(0));
+        assert_eq!(group(&tree, Source(1)).active, Chat(1));
+        assert_eq!(tree.focused, Some(Chat(0)));
+        assert_eq!(tree.cycle(true), Some(Preview(1)));
+        tree.close(Chat(0), Scope::One);
+        assert!(tree.owner(Chat(1)).is_some());
     }
     #[test]
     fn nearest_edge_relative_and_ties_use_rows() {

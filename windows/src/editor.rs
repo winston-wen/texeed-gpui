@@ -121,6 +121,8 @@ impl Workspace {
         if !self.finish(cx) {
             return Ok(());
         }
+        let session = ai::Session::open(dir)?;
+        self.ai = session;
         self.tabs.clear();
         self.project = project::Project::new(dir, w, cx);
         if let Err(e) = self.settings(|s| s.visit(&path)) {

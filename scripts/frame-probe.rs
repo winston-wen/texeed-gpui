@@ -43,3 +43,20 @@ pub fn start(window: &gpui::Window, opening: bool) {
         })
     })
 }
+
+// Form input also schedules a delayed database write. Report the end of
+// that work separately so it cannot disappear behind a fast first paint.
+thread_local! {
+    static EDIT: Cell<Option<(Instant,u64,bool)>> = const { Cell::new(None) };
+}
+pub fn begin_edit(window: &gpui::Window, checked: bool) {
+    EDIT.with(|s| s.set(Some((Instant::now(), BYTES.with(Cell::get), checked))));
+    start(window, checked);
+}
+pub fn saved() {
+    if let Some((start, bytes, checked)) = EDIT.with(Cell::take) {
+        let elapsed = start.elapsed().as_micros();
+        let total = BYTES.with(Cell::get).wrapping_sub(bytes);
+        println!("saved,{checked},{elapsed},{total}");
+    }
+}

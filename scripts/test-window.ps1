@@ -1,9 +1,12 @@
-param([ValidateSet('welcome','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
 if($LightTheme){$fixture+='-light'}
+if($Scene -eq 'ai' -and $Probe -eq 'current'){
+    $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
+}
 if($Scene -eq 'measure'){
     if($Probe -notin 'base','current'){throw 'Choose a measurement binary'}
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
@@ -16,6 +19,8 @@ using System;
 using System.Runtime.InteropServices;
 public static class WindowCheck{
     [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
+    [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h,out Rect r);
     [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h,IntPtr after,int x,int y,int w,int height,uint flags);
@@ -26,9 +31,27 @@ public static class WindowCheck{
 }
 "@
 }
-function Save-Frame([string]$Name){
+# A desktop-wide minimize can leave PrintWindow returning a 314 x 50 title bar.
+# Restore only the fixture process, behind other windows and without activation.
+function Get-TestBounds {
     $rect=[WindowCheck+Rect]::new()
-    if(![WindowCheck]::GetWindowRect($hwnd,[ref]$rect)){throw "Window unavailable"}
+    for($attempt=0;$attempt -lt 12;$attempt++){
+        if(![WindowCheck]::GetWindowRect($hwnd,[ref]$rect)){throw "Window unavailable"}
+        $expected=[int]($width*$scale)
+        if(![WindowCheck]::IsIconic($hwnd) -and ($rect.Right-$rect.Left) -eq $expected -and ($rect.Bottom-$rect.Top) -eq [int](760*$scale)){
+            return $rect
+        }
+        if([WindowCheck]::IsIconic($hwnd)){
+            [void][WindowCheck]::ShowWindowAsync($hwnd,4)
+            Start-Sleep -Milliseconds 220
+        }
+        [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,$expected,[int](760*$scale),18)
+        Start-Sleep -Milliseconds 320
+    }
+    throw "The test window did not reach the expected dimensions"
+}
+function Save-Frame([string]$Name){
+    $rect=Get-TestBounds
     $bmp=[Drawing.Bitmap]::new($rect.Right-$rect.Left,$rect.Bottom-$rect.Top)
     $gfx=[Drawing.Graphics]::FromImage($bmp)
     $dc=$gfx.GetHdc()
@@ -38,6 +61,7 @@ function Save-Frame([string]$Name){
     try{$bmp.Save("$fixture/$Name.png",[Drawing.Imaging.ImageFormat]::Png)}finally{$bmp.Dispose()}
 }
 function Send-WindowClick([int]$X,[int]$Y){
+    [void](Get-TestBounds)
     $xy=([int]($X*$scale))+([int]($Y*$scale) -shl 16)
     [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
     [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
@@ -61,6 +85,7 @@ function Send-Drag([int]$X,[int]$Y,[int]$ToX,[int]$ToY,[string]$Name,[switch]$Ca
     Save-Frame $Name
 }
 function Send-WindowKey([int]$Key){
+    [void](Get-TestBounds)
     [void][WindowCheck]::PostMessage($hwnd,0x100,$Key,1)
     [void][WindowCheck]::PostMessage($hwnd,0x101,$Key,-1073741823)
     Start-Sleep -Milliseconds 200
@@ -71,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -94,6 +119,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
+    if($Scene -in 'ai','decision'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
@@ -108,7 +134,20 @@ $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_
 $env:TEXEED_GPUI_TEST_BACKGROUND='1'
 $env:TEXEED_GPUI_HOME=$state
 $env:RUST_BACKTRACE='1'
+function Send-ChatText([string]$Text){
+    foreach($ch in $Text.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
+    Start-Sleep -Milliseconds 380
+}
+$gateway=$null
+
 try{
+    if($Scene -in 'ai','decision'){
+        if(!$Restore){
+            $gateway=Start-Process -FilePath (Get-Command node).Source -ArgumentList @("--no-warnings",('"{0}/ai-fixture.mjs"' -f $PSScriptRoot),('"'+$state+'"'),'serve') -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/server-errors.txt"
+            for($attempt=0;$attempt -lt 80 -and !(Test-Path "$state/ai/profiles.json");$attempt++){Start-Sleep -Milliseconds 100}
+            if(!(Test-Path "$state/ai/profiles.json")){throw "No loopback server"}
+        }
+    }
     $proc=Start-Process -FilePath $exe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/errors.txt" -RedirectStandardOutput "$fixture/stdout.txt" @startArgs
     for($i=0;$i -lt 100;$i++){
         $proc.Refresh()
@@ -128,6 +167,116 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'profiles'){
+        Send-WindowClick 422 20
+        Send-WindowClick 419 84
+        Save-Frame 'list'
+        Send-WindowClick 787 184
+        Save-Frame 'add'
+        Send-WindowClick 454 295
+        Send-ChatText 'fixture-key'
+        Send-WindowClick 438 360
+        Send-ChatText 'fixture-model'
+        Send-WindowClick 820 405
+        Save-Frame 'saved'
+        $profilesFile=Join-Path $state 'ai/profiles.json'
+        $raw=Get-Content $profilesFile -Raw
+        if($raw.Contains('fixture-key')){throw 'Key stored as plaintext'}
+        $list=$raw|ConvertFrom-Json
+        if($list.ActiveProfileId -or !$list.Profiles[0].ProtectedKey){throw 'Unexpected activation or missing protected key'}
+        Send-WindowClick 719 151
+        Save-Frame 'activated'
+        Send-WindowClick 786 212
+        Send-WindowClick 455 361
+        Send-ChatText 'other'
+        Send-WindowClick 815 405
+        Save-Frame 'pair'
+        Send-WindowClick 824 211
+        Save-Frame 'confirm'
+        $pair=Get-Content $profilesFile -Raw|ConvertFrom-Json
+        if($pair.Profiles.Count -ne 2 -or $pair.ActiveProfileId -ne $list.Profiles[0].Id){throw "Creating or pending deletion modified active profile"}
+        Send-WindowClick 724 195
+        Send-WindowClick 771 211
+        Send-WindowClick 489 360
+        Send-ChatText '2'
+        Send-WindowClick 817 405
+        $pair=Get-Content $profilesFile -Raw|ConvertFrom-Json
+        if($pair.Profiles[1].Model -ne 'other2' -or $pair.ActiveProfileId -ne $list.Profiles[0].Id){throw "Editing inactive connection changed selection"}
+        Send-WindowClick 824 211
+        Send-WindowClick 779 195
+        Send-WindowClick 719 151
+        Send-WindowClick 707 250
+        Save-Frame 'returned'
+        $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
+        if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
+    }
+    if($Scene -eq 'decision'){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'decide'
+        Send-WindowClick 1148 730
+        Start-Sleep -Milliseconds 380
+        Save-Frame 'ask'
+        Send-WindowClick 811 294
+        Start-Sleep -Milliseconds 250
+        Send-WindowClick 894 295
+        Send-ChatText 'alternate'
+        Save-Frame 'feedback'
+        Send-WindowClick 893 296
+        Start-Sleep -Milliseconds 260
+        Send-WindowClick 927 95
+        Start-Sleep -Milliseconds 450
+        Save-Frame 'answered'
+    }
+    if($Scene -eq 'ai' -and !$Restore){
+        Send-WindowClick 422 20
+        Save-Frame 'ai-menu'
+        Send-WindowClick 418 57
+        Send-ChatText 'explain'
+        Save-Frame 'composed'
+        Send-WindowClick 1148 730
+        Start-Sleep -Milliseconds 450
+        Save-Frame 'first'
+        if($Probe -eq 'current'){
+            for($toggle=0;$toggle -lt 22;$toggle++){
+                Send-WindowClick 323 297
+                Start-Sleep -Milliseconds 130
+            }
+        }
+        Send-WindowClick 401 222
+        Send-WindowClick 323 297
+        Send-WindowClick 397 258
+        Send-ChatText '3'
+        Save-Frame 'valid'
+        if(@(Get-Content "$state/sent.jsonl").Count -ne 2){throw 'Selection started a response'}
+        Send-WindowClick 474 329
+        Start-Sleep -Milliseconds 410
+        Save-Frame 'second'
+        Send-WindowClick 447 374
+        Send-ChatText 'why'
+        Save-Frame 'multi'
+        Send-WindowClick 476 455
+        Start-Sleep -Milliseconds 410
+        Save-Frame 'exercise'
+        Send-WindowClick 828 506
+        Send-ChatText '42'
+        Send-WindowClick 763 550
+        Send-WindowClick 455 665
+        Send-ChatText 'check'
+        Save-Frame 'filled'
+        Send-WindowClick 1152 733
+        Start-Sleep -Milliseconds 440
+        Save-Frame 'submitted'
+        Send-WindowClick 772 424
+        Save-Frame 'unlock'
+        Send-WindowClick 756 515
+        Save-Frame 'unlocked'
+        Send-WindowClick 812 423
+        Send-ChatText '1'
+        Send-WindowClick 434 669
+        Send-ChatText 'draft'
+        Save-Frame 'retained'
+    }
     if($Scene -eq 'measure'){
         for($i=0;$i -lt 22;$i++){
             Send-WindowClick 20 94
@@ -229,6 +378,10 @@ try{
         Save-Frame 'end'
         Send-WindowKey 36
         Save-Frame 'home'
+        $trace=Get-Content "$fixture/stdout.txt" -Raw
+        if(!$trace -or !$trace.Contains('navigation end modified=false preview=true') -or !$trace.Contains('navigation home modified=false preview=true')){
+            throw "PDF navigation did not receive both unmodified keys with preview focus. $trace"
+        }
         Send-WindowClick 787 739
         [void][WindowCheck]::PostMessage($hwnd,0x102,50,1)
         Start-Sleep -Milliseconds 200
@@ -260,6 +413,8 @@ try{
     if($Scene -eq 'editing'){[void][WindowCheck]::PostMessage($hwnd,0x102,37,1);Start-Sleep -Milliseconds 400;Save-Frame 'edited';Start-Sleep -Milliseconds 4000;Save-Frame 'failure';if(!(Get-Content -LiteralPath $file -First 1).StartsWith('%')){throw 'Live save missing'}}
     [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($before -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
 }finally{
+
+    if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
         [void]$proc.CloseMainWindow()
@@ -357,4 +512,19 @@ if($Scene -eq 'project'){
     $layout=Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1
     $saved=Get-Content $layout.FullName -Raw|ConvertFrom-Json
     if($saved.active_entry -ne 0 -or @($saved.documents|Where-Object entry).Count -ne 2 -or $saved.priority[0] -ne 'edited.md'){throw 'Entry or priority selection failed'}
+}
+if($Scene -eq 'ai' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
+    if($LASTEXITCODE){throw "AI request or database mismatch"}
+    Compare-Region first valid 0.26 0.26 0.22 0.2 $false
+    Compare-Region submitted unlocked 0.63 0.50 0.12 0.15 $false
+    if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
+    & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -LightTheme:$LightTheme
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
+    if($LASTEXITCODE){throw "AI state changed on reopen"}
+    Compare-Region retained restored 0.26 0.055 0.18 0.039
+}
+if($Scene -eq 'decision'){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
+    if($LASTEXITCODE){throw "Decision tool request mismatch"}
 }

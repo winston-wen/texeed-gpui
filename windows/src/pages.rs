@@ -92,6 +92,9 @@ impl Navigation {
             pos.y.clamp(-max.y, px(0.)),
         ));
         self.refresh(w, cx);
+        // ScrollHandle::set_offset does not invalidate a frame. A key can move
+        // within the same page without changing the number in the footer.
+        cx.notify();
         true
     }
     fn commit(&mut self, w: &mut Window, cx: &mut Context<Workspace>) {

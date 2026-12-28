@@ -1,0 +1,471 @@
+//! A single schema feeds both practice and decision forms. The component library
+//! owns editing, selection, focus, and the field grid, including table cells.
+use super::*;
+use form::{Control, Segment};
+use gpui_component::{
+    Disableable, Sizable,
+    button::{Button, ButtonVariants},
+    checkbox::Checkbox,
+    form::{field, v_form},
+    h_flex,
+    input::Input,
+    radio::{Radio, RadioGroup},
+    text::TextView,
+    v_flex,
+};
+use std::ops::Range;
+
+fn editor(e: &Entity<EditorState>, cx: &App) -> Editor {
+    let state = e.read(cx);
+    let lines = state.display_map().display_row_count().clamp(3, 8);
+    let height = state.line_height().unwrap_or(px(22.)) * lines as f32 + px(12.);
+    Editor::new(e).h(height)
+}
+struct Section<'a> {
+    i: usize,
+    n: usize,
+    s: usize,
+    row: &'a Row,
+    segment: &'a Segment,
+    p: Palette,
+}
+impl Section<'_> {
+    fn control(&self, group: &[&Control], cx: &Context<Workspace>) -> AnyElement {
+        let Self {
+            i,
+            n,
+            s,
+            row,
+            segment,
+            ..
+        } = *self;
+        let c = group[0];
+        let key = c.key.clone();
+        let value = if let Some(snapshot) = &segment.frozen {
+            text(&snapshot["Values"][&key])
+        } else {
+            row.form.values.get(&key).map(String::as_str).unwrap_or("")
+        };
+        let disabled = row.form.locked || segment.frozen.is_some();
+        let start = c.range.start;
+        let widget = match c.kind() {
+            "checkbox" => Checkbox::new(("check", start))
+                .label(c.label.clone())
+                .checked(value == "true")
+                .disabled(disabled)
+                .on_change(cx.listener(move |this, on: &bool, w, cx| {
+                    this.form_change(i, n, &key, on.to_string(), w, cx)
+                }))
+                .into_any_element(),
+            "radio" => {
+                let options = group.iter().map(|o| o.option.clone()).collect::<Vec<_>>();
+                let radios = group
+                    .iter()
+                    .map(|o| Radio::new(("option", o.range.start)).label(o.label.clone()));
+                RadioGroup::horizontal(("options", start))
+                    .selected_index(options.iter().position(|v| v == value))
+                    .disabled(disabled)
+                    .children(radios)
+                    .on_change(cx.listener(move |this, k: &usize, w, cx| {
+                        this.form_change(i, n, &key, options[*k].clone(), w, cx)
+                    }))
+                    .into_any_element()
+            }
+            "file" => {
+                let files = if let Some(snapshot) = &segment.frozen {
+                    array(&snapshot["Attachments"][c.id()])
+                        .iter()
+                        .map(text)
+                        .collect::<Vec<_>>()
+                        .join("、")
+                } else {
+                    row.form
+                        .files
+                        .get(c.id())
+                        .map(|items| items.join("、"))
+                        .unwrap_or_default()
+                };
+                let origin = (n, c.id().to_owned(), c.label.clone(), segment.id.clone());
+                v_flex()
+                    .gap_1()
+                    .child(c.label.clone())
+                    .child(h_flex().gap_1().children([false, true].map(|folder| {
+                        let origin = origin.clone();
+                        Button::new((if folder { "folder" } else { "file" }, start))
+                            .small()
+                            .label(if folder {
+                                "添加文件夹"
+                            } else {
+                                "添加文件"
+                            })
+                            .disabled(disabled)
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.add_path(i, Some(origin.clone()), folder, cx)
+                            }))
+                    })))
+                    .when(!files.is_empty(), |d| d.child(files))
+                    .into_any_element()
+            }
+            _ if disabled => div()
+                .rounded_md()
+                .bg(self.p.code)
+                .border_1()
+                .border_color(self.p.line)
+                .px_2()
+                .py_1()
+                .text_size(px(15.))
+                .line_height(px(22.))
+                .text_color(self.p.ink)
+                .when(c.block, |d| d.w_full())
+                .child(if value.is_empty() { "未填写" } else { value }.to_string())
+                .into_any_element(),
+            _ => match &row.fields[&(s, start)].0 {
+                Field::Single(e) => div()
+                    .when(c.block, |d| d.w_full())
+                    .when(!c.block, |d| d.w(px(138.)).max_w_full())
+                    .child(Input::new(e))
+                    .into_any_element(),
+                Field::Multi(e) => editor(e, cx).into_any_element(),
+            },
+        };
+        if row.form.locked && segment.frozen.is_none() {
+            div()
+                .id(("unlock", start))
+                .cursor_pointer()
+                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                    this.ai.chats.get_mut(&i).unwrap().unlock = Some(n);
+                    cx.notify()
+                }))
+                .child(widget)
+                .into_any_element()
+        } else {
+            widget
+        }
+    }
+    fn line(&self, range: Range<usize>, cx: &Context<Workspace>) -> Div {
+        let items = self
+            .segment
+            .controls
+            .iter()
+            .filter(|c| range.contains(&c.range.start))
+            .collect::<Vec<_>>();
+        let mut out = h_flex().w_full().min_w_0().flex_wrap().gap_2();
+        let mut pos = range.start;
+        let mut j = 0;
+        while j < items.len() {
+            let c = items[j];
+            let before = self.segment.text[pos..c.range.start].trim_matches([' ', '\t', '|']);
+            if !before.is_empty() {
+                out = out.child(before.to_string())
+            }
+            let start = j;
+            j += 1;
+            while c.kind() == "radio"
+                && j < items.len()
+                && items[j].key == c.key
+                && self.segment.text[items[j - 1].range.end..items[j].range.start]
+                    .trim()
+                    .is_empty()
+            {
+                j += 1
+            }
+            out = out.child(self.control(&items[start..j], cx));
+            pos = items[j - 1].range.end
+        }
+        let tail = self.segment.text[pos..range.end].trim_matches([' ', '\t', '|', '\r']);
+        if !tail.is_empty() {
+            out = out.child(tail.to_string())
+        }
+        out
+    }
+    fn render(&self, cx: &Context<Workspace>) -> Div {
+        let s = self.segment;
+        let mut out = v_flex().w_full().gap_2();
+        let mut pos = 0;
+        let mut plain = 0;
+        let markdown = |r: Range<usize>| {
+            TextView::markdown(("answer", r.start), s.text[r].trim().to_string()).selectable(true)
+        };
+        while pos < s.text.len() {
+            let end = s.text[pos..]
+                .find('\n')
+                .map_or(s.text.len(), |len| pos + len);
+            if let Some(table) = s.tables.iter().find(|rows| {
+                rows.first()
+                    .and_then(|r| r.first())
+                    .is_some_and(|c| (pos..end).contains(&c.start))
+            }) {
+                if !s.text[plain..pos].trim().is_empty() {
+                    out = out.child(markdown(plain..pos))
+                }
+                let width = table.iter().map(Vec::len).max().unwrap_or(1).max(1);
+                let mut grid = v_flex().w_full();
+                for (row, cells) in table.iter().enumerate() {
+                    let mut form = v_form().columns(width).small().gap_0();
+                    for col in 0..width {
+                        let content = cells.get(col).map(|range| self.line(range.clone(), cx));
+                        form = form
+                            .child(field().child(h_flex().min_h(px(34.)).px_2().children(content)))
+                    }
+                    grid = grid.child(
+                        div()
+                            .w_full()
+                            .py_1()
+                            .border_b_1()
+                            .border_color(self.p.line)
+                            .when(row == 0, |d| d.bg(self.p.panel))
+                            .child(form),
+                    )
+                }
+                out = out.child(grid);
+                let last = table.iter().flatten().next_back().map_or(end, |c| c.end);
+                pos = s.text[last..]
+                    .find('\n')
+                    .map_or(s.text.len(), |len| last + len + 1);
+                plain = pos;
+            } else {
+                let next = (end + 1).min(s.text.len());
+                if s.controls
+                    .iter()
+                    .any(|c| (pos..end).contains(&c.range.start))
+                {
+                    if !s.text[plain..pos].trim().is_empty() {
+                        out = out.child(markdown(plain..pos))
+                    }
+                    out = out.child(
+                        v_form()
+                            .small()
+                            .child(field().child(self.line(pos..end, cx))),
+                    );
+                    plain = next;
+                }
+                pos = next
+            }
+        }
+        if !s.text[plain..].trim().is_empty() {
+            out = out.child(markdown(plain..s.text.len()))
+        }
+        out
+    }
+}
+impl Workspace {
+    pub fn chat_view(&self, i: usize, cx: &Context<Self>) -> Div {
+        let p = self.p;
+        let chat = &self.ai.chats[&i];
+        let b = self.ai.book.as_ref().unwrap();
+        let turns = b.turns(i);
+        let header = b.header(i);
+        let waiting = chat.rows.iter().rposition(|row| row.form.waiting);
+        let sendable = !text(&header["Draft"]).trim().is_empty()
+            || array(&header["Entries"]).iter().any(selected);
+        let stop = chat.pending.is_some() || waiting.is_some() && !sendable;
+        let mut reading = v_flex()
+            .gap_4()
+            .px_4()
+            .py_3()
+            .w_full()
+            .text_size(px(18.))
+            .line_height(px(28.125));
+        for (n, row) in chat.rows.iter().enumerate() {
+            let turn = &turns[n];
+            let collapsed = turn["Collapsed"] == true;
+            let mut block = v_flex()
+                .id(("turn", n))
+                .w_full()
+                .gap_2()
+                .when(!collapsed && !text(&turn["Question"]).is_empty(), |d| {
+                    d.child(
+                        div()
+                            .bg(p.code)
+                            .p_2()
+                            .rounded_md()
+                            .child(text(&turn["Question"]).to_string()),
+                    )
+                })
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .child(
+                            Button::new("number")
+                                .ghost()
+                                .label(format!("[{}]", n + 1))
+                                .tooltip(if collapsed { "展开" } else { "折叠" })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.ai.book.as_mut().unwrap().edit_turns(i)[n]["Collapsed"] =
+                                        json!(!collapsed);
+                                    this.save_chat_later(cx)
+                                })),
+                        )
+                        .child(div().flex_1().h(px(1.)).bg(p.line)),
+                );
+            if !collapsed {
+                for (s, segment) in row.form.segments.iter().enumerate() {
+                    block = block.child(
+                        div().id(("part", s)).child(
+                            Section {
+                                i,
+                                n,
+                                s,
+                                row,
+                                segment,
+                                p,
+                            }
+                            .render(cx),
+                        ),
+                    )
+                }
+                if chat.unlock == Some(n) {
+                    block = block.child(
+                        Button::new("unlock-form")
+                            .small()
+                            .label("解锁并继续填写")
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.reopen_form(i, n, w, cx)),
+                            ),
+                    )
+                }
+                if row.form.waiting {
+                    block = block.child(
+                        h_flex()
+                            .flex_wrap()
+                            .gap_2()
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(div().rounded_full().size(px(13.)).bg(p.accent))
+                            .child("等待你确认答案")
+                            .child(
+                                Button::new("resume")
+                                    .small()
+                                    .primary()
+                                    .label("确认并继续")
+                                    .disabled(!row.form.complete() || chat.pending.is_some())
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        this.submit(i, Some(n), w, cx)
+                                    })),
+                            )
+                            .child(Button::new("end-turn").small().label("结束本轮").on_click(
+                                cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
+                            )),
+                    )
+                } else if turn["EndReason"] == "user" || turn["EndReason"] == "program" {
+                    block = block.child(div().text_size(px(13.)).text_color(p.muted).child(
+                        if turn["EndReason"] == "user" {
+                            "用户中止"
+                        } else {
+                            "程序中止"
+                        },
+                    ));
+                }
+            }
+            reading = reading.child(block)
+        }
+        let mut panel = v_flex()
+            .min_w_0()
+            .flex_1()
+            .min_h_0()
+            .bg(p.bg)
+            .text_color(p.ink)
+            .child(
+                div()
+                    .id(("chat", i))
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_y_scroll()
+                    .track_scroll(&chat.scroll)
+                    .child(reading),
+            );
+        if !chat.status.is_empty() {
+            panel = panel.child(
+                div()
+                    .px_3()
+                    .py_1()
+                    .text_size(px(13.))
+                    .text_color(p.muted)
+                    .child(chat.status.clone()),
+            )
+        }
+        let entries = array(&header["Entries"]);
+        if !entries.is_empty() {
+            panel = panel.child(
+                v_flex()
+                    .id(("attachments", i))
+                    .overflow_y_scroll()
+                    .max_h(px(116.))
+                    .border_t_1()
+                    .border_color(p.muted)
+                    .p_2()
+                    .gap_1()
+                    .children(entries.iter().enumerate().map(|(idx, e)| {
+                        let mut name = paths(e).collect::<Vec<_>>().join("、");
+                        if name.is_empty() {
+                            name = text(&e["Title"]).to_owned()
+                        }
+                        Checkbox::new(("entry", idx))
+                            .label(name)
+                            .checked(selected(e))
+                            .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                this.toggle_attachment(i, idx, *v, cx)
+                            }))
+                    })),
+            )
+        }
+        panel.child(
+            v_flex()
+                .border_t_1()
+                .border_color(p.muted)
+                .bg(p.panel)
+                .text_size(px(14.))
+                .line_height(px(22.))
+                .child(
+                    editor(&chat.composer, cx)
+                        .appearance(false)
+                        .bordered(false)
+                        .aria_label("AI 对话输入"),
+                )
+                .child(
+                    h_flex()
+                        .px_2()
+                        .pb_1()
+                        .gap_1()
+                        .child(
+                            Button::new(("add-file", i))
+                                .ghost()
+                                .small()
+                                .label("＋")
+                                .tooltip("添加文件")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.add_path(i, None, false, cx)
+                                })),
+                        )
+                        .child(div().flex_1())
+                        .child(
+                            div()
+                                .text_color(p.muted)
+                                .text_size(px(12.))
+                                .child(self.connection_name(i)),
+                        )
+                        .child(
+                            Button::new(("send", i))
+                                .primary()
+                                .small()
+                                .disabled(!stop && !sendable)
+                                .label(if stop { "停止" } else { "发送" })
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    if stop {
+                                        let chat = &this.ai.chats[&i];
+                                        if let Some(n) =
+                                            chat.pending.as_ref().map(|(n, _)| *n).or_else(|| {
+                                                chat.rows.iter().rposition(|r| r.form.waiting)
+                                            })
+                                        {
+                                            this.end_turn(i, n, w, cx)
+                                        }
+                                    } else {
+                                        this.submit(i, None, w, cx)
+                                    }
+                                })),
+                        ),
+                ),
+        )
+    }
+}

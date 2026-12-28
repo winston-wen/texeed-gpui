@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod ai;
 mod dock;
 mod history;
 mod latex;
@@ -114,6 +115,7 @@ fn main() {
                     tab_menu: None,
                     history_writable: true,
                     project: project::Project::default(),
+                    ai: Default::default(),
                     sidebar: true,
                     side: 0,
                     building: None,
@@ -210,6 +212,7 @@ fn confirm(tabs: &mut [Tab], cx: &App) -> Result<bool> {
 }
 struct Workspace {
     project: project::Project,
+    ai: ai::Session,
     p: Palette,
     settings: Settings,
     writable: bool,
@@ -262,6 +265,11 @@ impl Workspace {
         })
     }
     fn finish(&mut self, cx: &mut Context<Self>) -> bool {
+        if let Err(e) = self.ai.flush() {
+            self.message = format!("会话草稿未能保存。{e:#}");
+            cx.notify();
+            return false;
+        }
         match confirm(&mut self.tabs, cx) {
             Ok(false) => return false,
             Err(e) => {
@@ -479,6 +487,9 @@ impl Workspace {
                     w.dispatch_action(action, cx)
                 }
             }
+            Cmd::Ai => self.new_chat(w, cx)?,
+            Cmd::AiSettings => self.show_ai_settings(w, cx)?,
+            Cmd::Chat(i) => self.open_chat(i, w, cx)?,
             Cmd::About => self.message = format!("TeXeed · GPUI {}", env!("CARGO_PKG_VERSION")),
             Cmd::Help => self.message =
                 "Ctrl+O 打开文档    Ctrl+N 新建文档    Ctrl+S 保存    Ctrl+Enter 编译    F11 全屏"

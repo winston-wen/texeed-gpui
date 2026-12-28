@@ -1,0 +1,352 @@
+//! TeXeed answer controls, version 1. Fields belong to a turn, never a screen row.
+use markdown::{ParseOptions, mdast::Node};
+use regex::Regex;
+use serde_json::{Value, json};
+use std::{
+    collections::{BTreeMap, HashSet},
+    ops::Range,
+    sync::LazyLock,
+};
+
+pub const PROTOCOL: &str = "texeedFormProtocolVersion";
+pub const DRAFT: &str = "texeedFormDraftV1";
+pub const LOCK: &str = "texeedFormLockedV1";
+pub const SUBMISSIONS: &str = "texeedFormSubmissionsV1";
+pub const REOPEN: &str = "texeedFormManualReopenV1";
+static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+    r"\{\{(?:(text|textarea):([A-Za-z0-9-]{1,64})|radio:([A-Za-z0-9-]{1,64}):([A-Za-z0-9-]{1,64}):([^{}\r\n:|]{1,80})|(checkbox|file):([A-Za-z0-9-]{1,64}):([^{}\r\n:|]{1,80}))\}\}"
+).unwrap()
+});
+
+#[derive(Debug, Clone)]
+pub struct Control {
+    pub key: String,
+    pub label: String,
+    pub option: String,
+    pub range: Range<usize>,
+    pub block: bool,
+}
+impl Control {
+    pub fn kind(&self) -> &str {
+        self.key.split_once(':').unwrap().0
+    }
+    pub fn id(&self) -> &str {
+        self.key.split_once(':').unwrap().1
+    }
+}
+#[derive(Debug, Clone)]
+pub struct Segment {
+    pub id: String,
+    pub text: String,
+    pub controls: Vec<Control>,
+    pub tables: Vec<Vec<Vec<Range<usize>>>>,
+    pub frozen: Option<Value>,
+}
+impl Segment {
+    fn parse(id: &str, text: &str, enabled: bool) -> Self {
+        let mut s = Self {
+            id: id.to_string(),
+            text: text.to_string(),
+            controls: vec![],
+            tables: vec![],
+            frozen: None,
+        };
+        if enabled && text.contains("{{") {
+            let mut options = ParseOptions::gfm();
+            options.constructs.math_text = true;
+            options.constructs.math_flow = true;
+            if let Ok(doc) = markdown::to_mdast(text, &options) {
+                s.visit(&doc, false)
+            }
+        }
+        s
+    }
+    fn visit(&mut self, node: &Node, cell: bool) {
+        let cell = cell || matches!(node, Node::TableCell(_));
+        if let Node::Table(t) = node {
+            self.tables.push(
+                t.children
+                    .iter()
+                    .map(|r| {
+                        r.children()
+                            .into_iter()
+                            .flatten()
+                            .filter_map(|c| {
+                                let p = c.position()?;
+                                Some(p.start.offset..p.end.offset)
+                            })
+                            .collect()
+                    })
+                    .collect(),
+            );
+        }
+        if let Node::Text(t) = node
+            && let Some(p) = &t.position
+        {
+            let start = p.start.offset;
+            let literal = &self.text[start..p.end.offset];
+            for cap in TOKEN.captures_iter(literal) {
+                let token = cap.get(0).unwrap();
+                let range = start + token.start()..start + token.end();
+                if self.text[..range.start]
+                    .bytes()
+                    .rev()
+                    .take_while(|&x| x == b'\\')
+                    .count()
+                    % 2
+                    == 1
+                {
+                    continue;
+                }
+                let (kind, id, label, option) = if cap.get(1).is_some() {
+                    (&cap[1], &cap[2], "", "")
+                } else if cap.get(3).is_some() {
+                    ("radio", &cap[3], &cap[5], &cap[4])
+                } else {
+                    (&cap[6], &cap[7], &cap[8], "")
+                };
+                if label.encode_utf16().count() > 80 {
+                    continue;
+                }
+                let line_start = self.text[..range.start].rfind('\n').map_or(0, |n| n + 1);
+                let line_end = self.text[range.end..]
+                    .find('\n')
+                    .map_or(self.text.len(), |n| n + range.end);
+                let block = !cell && self.text[line_start..line_end].trim() == token.as_str();
+                self.controls.push(Control {
+                    key: format!("{kind}:{id}"),
+                    label: label.into(),
+                    option: option.into(),
+                    range,
+                    block,
+                });
+            }
+        }
+        if let Some(items) = node.children() {
+            for child in items {
+                self.visit(child, cell)
+            }
+        }
+    }
+}
+
+pub fn array(v: &Value) -> &[Value] {
+    v.as_array().map(Vec::as_slice).unwrap_or_default()
+}
+pub fn text(v: &Value) -> &str {
+    v.as_str().unwrap_or("")
+}
+pub fn latest<'a>(turns: &'a [Value], id: &str) -> Option<(&'a Value, &'a Value)> {
+    turns.iter().rev().find_map(|t| {
+        if let Some(s) = array(&t[SUBMISSIONS])
+            .iter()
+            .rev()
+            .find(|s| s["TurnId"] == id)
+        {
+            return Some((t, s));
+        }
+        let s = &t["texeedFormSubmissionV1"];
+        (s["TurnId"] == id).then_some((t, s))
+    })
+}
+#[derive(Debug)]
+pub struct Schema {
+    pub segments: Vec<Segment>,
+    pub waiting: bool,
+    pub locked: bool,
+    pub values: BTreeMap<String, String>,
+    pub ambiguous: BTreeMap<String, String>,
+    pub files: BTreeMap<String, Vec<String>>,
+}
+impl Schema {
+    pub fn read(turn: &Value, turns: &[Value]) -> Self {
+        let enabled = turn[PROTOCOL] == 1;
+        let waiting = turn["EndReason"] == "input";
+        let id = text(&turn["Id"]);
+        let last = latest(turns, id);
+        let reopened = turn[REOPEN].as_str() == Some(last.map_or("", |(t, _)| text(&t["Id"])));
+        let locked = if waiting || reopened {
+            None
+        } else {
+            turn.get(LOCK)
+                .filter(|s| s["Values"].is_object())
+                .or_else(|| last.map(|(_, s)| s))
+        };
+        let mut segments = vec![];
+        let parts = array(&turn["Segments"]);
+        if parts.is_empty() {
+            segments.push(Segment::parse("", text(&turn["Answer"]), enabled))
+        }
+        for part in parts {
+            if part["Kind"] == "activity" {
+                continue;
+            }
+            let mut s = Segment::parse(text(&part["Id"]), text(&part["Text"]), enabled);
+            let pending = array(&turn["PendingInputSegmentIds"]).contains(&part["Id"]);
+            if let Some(confirmed) = array(&turn["InputReplies"])
+                .iter()
+                .rev()
+                .find(|r| array(&r["SegmentIds"]).contains(&part["Id"]))
+            {
+                s.frozen = Some(confirmed.clone())
+            } else if pending != waiting {
+                s.frozen = Some(json!({"Values":turn[DRAFT]}))
+            }
+            segments.push(s)
+        }
+        let mut schema = Self {
+            segments,
+            waiting,
+            locked: locked.is_some(),
+            values: BTreeMap::new(),
+            ambiguous: BTreeMap::new(),
+            files: BTreeMap::new(),
+        };
+        let draft = locked.map_or(&turn[DRAFT], |s| &s["Values"]);
+        let mut types: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();
+        for c in schema.controls() {
+            types.entry(c.id()).or_default().insert(c.kind());
+        }
+        let mut values = BTreeMap::new();
+        let mut ambiguous = BTreeMap::new();
+        let mut files = BTreeMap::new();
+        for c in schema.controls() {
+            if c.kind() == "file" {
+                let paths = locked.map_or(&turn["texeedFormFileDraftV1"], |s| &s["Attachments"]);
+                files.insert(
+                    c.id().into(),
+                    array(&paths[c.id()])
+                        .iter()
+                        .filter_map(|v| v.as_str().map(String::from))
+                        .collect(),
+                );
+                continue;
+            }
+            let mut val = draft[&c.key].as_str();
+            if val.is_none()
+                && let Some(old) = draft[c.id()].as_str()
+            {
+                if types[c.id()].len() == 1 {
+                    val = Some(old)
+                } else {
+                    ambiguous.insert(c.id().to_string(), old.to_owned());
+                }
+            }
+            let default = if c.kind() == "checkbox" { "false" } else { "" };
+            values.insert(
+                c.key.clone(),
+                val.filter(|s| !s.is_empty()).unwrap_or(default).to_owned(),
+            );
+        }
+        schema.values = values;
+        schema.ambiguous = ambiguous;
+        schema.files = files;
+        schema
+    }
+    pub fn controls(&self) -> impl Iterator<Item = &Control> {
+        self.segments
+            .iter()
+            .filter(|s| s.frozen.is_none())
+            .flat_map(|s| &s.controls)
+    }
+    pub fn complete(&self) -> bool {
+        let mut any = false;
+        for c in self.controls() {
+            let value = self.values.get(&c.key).map(String::as_str).unwrap_or("");
+            if c.kind() == "checkbox" {
+                any |= value == "true";
+                continue;
+            }
+            if c.kind() == "file" {
+                if self.files.get(c.id()).is_none_or(Vec::is_empty) {
+                    return false;
+                }
+            } else if value.trim().is_empty()
+                || c.kind() == "radio"
+                    && !self.controls().any(|o| o.key == c.key && o.option == value)
+            {
+                return false;
+            }
+            any = true;
+        }
+        any
+    }
+    pub fn snapshot(&self, id: &str) -> Option<Value> {
+        if self.locked || self.controls().next().is_none() {
+            return None;
+        }
+        let mut out = json!({"TurnId":id,"Values":self.values});
+        if !self.files.is_empty() {
+            out["Attachments"] = json!(self.files)
+        }
+        if !self.ambiguous.is_empty() {
+            out["AmbiguousLegacy"] = json!(self.ambiguous)
+        }
+        Some(out)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn sample(body: &str) -> Value {
+        json!({"Id":"turn",PROTOCOL:1,"Answer":body})
+    }
+    #[test]
+    fn literal_only_versioned_controls() {
+        let body = "题干 {{text:q}} {{radio:r:x:甲}}\n\n\x60{{text:code}}\x60 $x+{{text:math}}$\n\n~~~\n{{file:bad:附件}}\n~~~\n\n{{textarea:a}}\n\n|甲|乙|\n|---|---|\n|{{textarea:b}}|{{checkbox:c:选}}|";
+        let s = Schema::read(&sample(body), &[]);
+        assert_eq!(
+            s.controls().map(|c| (&*c.key, c.block)).collect::<Vec<_>>(),
+            [
+                ("text:q", false),
+                ("radio:r", false),
+                ("textarea:a", true),
+                ("textarea:b", false),
+                ("checkbox:c", false)
+            ]
+        );
+        assert_eq!(s.segments[0].tables.len(), 1);
+        assert!(
+            Schema::read(&json!({"Answer":body}), &[])
+                .controls()
+                .next()
+                .is_none()
+        )
+    }
+    #[test]
+    fn ambiguous_legacy_and_check_only() {
+        let mut turn = sample("{{text:q}} {{checkbox:q:是}}");
+        turn[DRAFT] = json!({"q":"old"});
+        let s = Schema::read(&turn, &[]);
+        assert_eq!(s.ambiguous["q"], "old");
+        assert_eq!(s.values["text:q"], "");
+        let mut check = Schema::read(&sample("{{checkbox:y:是}} {{checkbox:n:否}}"), &[]);
+        assert!(!check.complete());
+        check.values.insert("checkbox:y".into(), "true".into());
+        assert!(check.complete())
+    }
+    #[test]
+    fn repeated_question_preserves_prior_reply_and_validates_current_options() {
+        let mut turn = sample("");
+        turn["EndReason"] = json!("input");
+        turn["Segments"] = json!([{"Id":"a","Kind":"final","Text":"{{text:q}}"},{"Id":"b","Kind":"final","Text":"{{radio:r:x:推导}} {{radio:r:y:例子}}"}]);
+        turn["PendingInputSegmentIds"] = json!(["b"]);
+        turn["InputReplies"] = json!([{"SegmentIds":["a"],"Values":{"text:q":"旧答案"}}]);
+        let mut form = Schema::read(&turn, &[]);
+        assert_eq!(
+            form.segments[0].frozen.as_ref().unwrap()["Values"]["text:q"],
+            "旧答案"
+        );
+        assert!(!form.complete());
+        form.values.insert("radio:r".into(), "z".into());
+        assert!(!form.complete());
+        form.values.insert("radio:r".into(), "y".into());
+        assert!(form.complete());
+        assert_eq!(
+            form.snapshot("turn").unwrap()["Values"],
+            json!({"radio:r":"y"})
+        )
+    }
+}

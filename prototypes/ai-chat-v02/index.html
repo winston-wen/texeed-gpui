@@ -1,0 +1,106 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 会话表单</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#332c2c;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:900px;color:var(--ink);background:var(--bg);font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif;display:flex;flex-direction:column;height:100dvh}
+header,footer{padding:8px 14px;background:var(--panel);font-size:14px}header{border-bottom:1px solid var(--line)}main{overflow:auto;flex:1;padding:12px 18px}footer{border-top:1px solid var(--muted)}footer section{display:flex;justify-content:flex-end;gap:8px}
+input,button,textarea{color:inherit;accent-color:var(--accent);font:15px/22px "Sarasa Mono SC",monospace}button,input[type=text],textarea{border:1px solid var(--line);border-radius:5px;background:var(--code);padding:4px 9px}
+label{margin-right:10px;font-size:15px}input[type=text]{max-width:138px}textarea{width:100%;resize:none;field-sizing:content;min-height:76px;max-height:186px}
+button{font:inherit;font-size:14px;cursor:pointer}button:disabled{opacity:.5;cursor:default}button[type=submit]{background:var(--accent);color:var(--bg)}
+form,fieldset{margin:0;padding:0;border:0}fieldset:disabled{color:var(--muted)}form{padding:6px 0}p{margin:8px 0}aside{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 10px}th{background:var(--panel);font-weight:400}
+.message{background:var(--code);border-radius:6px;padding:8px}.number{color:var(--accent);display:flex;gap:12px;align-items:center}.number:after{content:"";flex:1;height:1px;background:var(--line)}
+dialog{width:min(700px,92vw);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:20px;max-height:90vh}
+dialog::backdrop{background:#14121366}dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
+dialog dd{margin:0 0 12px;font-size:15px;color:var(--muted)}
+header button{float:right;padding:0 8px}
+</style>
+<header>TeXeed　/　会话表单<button type="button" id="ask">询问下一步</button></header>
+<dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
+<p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
+<main id="reading"></main>
+<footer><form id="chat"><textarea rows="3" aria-label="AI 对话输入"></textarea><section><button type="submit">发送</button></section></form></footer>
+<script src="scenarios.js"></script>
+<script type="module">
+const key='texeed-gpui-form-prototype-v1';
+const state=JSON.parse(localStorage.getItem(key)||'null')??{step:0,draft:'',answers:[],saved:[],history:[],ended:false};
+const save=()=>localStorage.setItem(key,JSON.stringify(state));
+const reading=document.querySelector('#reading'),chat=document.querySelector('#chat'),draft=chat.querySelector('textarea'),submit=chat.querySelector('button');
+const make=(tag,text,parent)=>{const e=document.createElement(tag);if(text)e.textContent=text;parent.append(e);return e};
+const button=(parent,label,fn)=>{const e=make('button',label,parent);e.type='button';e.onclick=fn;return e};
+const modal=document.querySelector('dialog'),question=scenarios.decision;
+const feedback=modal.querySelector('textarea'),extra=modal.querySelector('div');
+modal.querySelector('p').textContent=question.question;
+for(const {label,description} of question.options){
+  make('dt',label,modal.querySelector('dl'));make('dd',description,modal.querySelector('dl'));
+  button(modal.querySelector('section'),label,()=>modal.close('用户选择：'+label));
+}
+function submitFeedback(){extra.hidden=false;feedback.focus();if(feedback.value.trim())modal.close('用户意见：'+feedback.value.trim())}
+button(modal.querySelector('section'),'其他意见',submitFeedback);
+modal.querySelector('form').onsubmit=e=>{e.preventDefault();if(e.submitter.value==='close')modal.close('');else submitFeedback()};
+feedback.onkeydown=e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();submitFeedback()}};
+modal.onclose=()=>{state.decision=modal.returnValue||'用户关闭了询问，未作决定；不要擅自代选。';save()};
+document.querySelector('#ask').onclick=()=>{modal.returnValue='';feedback.value='';extra.hidden=true;modal.showModal()};
+draft.value=state.draft;
+function status(){
+  const stop=!state.ended&&scenarios[state.step]?.wait&&!state.draft.trim();
+  submit.textContent=stop?'停止':'发送';submit.disabled=!stop&&!state.draft.trim();
+}
+draft.oninput=()=>{state.draft=draft.value;status();save()};
+draft.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();if(!e.repeat)chat.requestSubmit()}};
+function end(){state.ended=true;save();render()}
+function fields(parent,string,values){
+  let at=0;
+  for(const token of string.matchAll(/\{\{([^{}]+)\}\}/g)){
+    parent.append(string.slice(at,token.index));at=token.index+token[0].length;
+    const [kind,id,option,label]=token[1].split(':'),name=kind+':'+id;
+    const choice=['radio','checkbox'].includes(kind);
+    const box=choice?make('label','',parent):parent;
+    const el=make(kind==='textarea'?'textarea':'input','',box);
+    if(kind==='textarea')el.rows=3;else el.type=kind;
+    el.name=name;el.setAttribute('aria-label',label||option||id);
+    if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
+    else el.value=values[name]||'';
+    el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;save()};
+  }
+  parent.append(string.slice(at));
+}
+function card(item,index){
+  const form=make('form','',reading),body=make('fieldset','',form);
+  const values=state.answers[index]??={};
+  body.disabled=index<state.step||state.ended;
+  let table;
+  for(const line of item.answer.split('\n').filter(Boolean)){
+    if(!line.startsWith('|')){fields(make('p','',body),line,values);continue}
+    if(/^[|\s-]+$/.test(line))continue;
+    const tag=table?'td':'th';table??=make('table','',body);const row=make('tr','',table);
+    for(const cell of line.split('|').slice(1,-1))fields(make(tag,'',row),cell.trim(),values);
+  }
+  form.onsubmit=e=>e.preventDefault();
+  if(item.wait&&!body.disabled){
+    const actions=make('aside','等待你确认答案',form);
+    const send=make('button','确认并继续',actions);send.type='submit';
+    const check=()=>{send.disabled=[...body.elements].some(el=>el.type!=='checkbox'&&!String(values[el.name]??'').trim())};
+    check();form.oninput=check;
+    button(actions,'结束本轮',end);
+    form.onsubmit=e=>{e.preventDefault();if(send.disabled)return;state.saved.push(structuredClone(values));state.step++;save();render()};
+  }else if(!item.wait&&body.disabled&&index===2){
+    button(form,'解锁并继续填写',()=>{state.step=index;state.ended=false;save();render()});
+  }
+}
+function render(){
+  reading.replaceChildren();make('div','先解释这道题。',reading).className='message';make('div','[1]',reading).className='number';
+  for(let i=0;i<=Math.min(state.step,2);i++)card(scenarios[i],i);
+  if(state.ended)make('aside','用户中止',reading);
+  state.history.forEach((m,i)=>{make('div',m,reading).className='message';make('div','['+(i+2)+']',reading).className='number';make('p',scenarios[3].answer,reading)});
+  status();
+}
+chat.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;if(!state.draft.trim())return end();
+  if(state.step===2&&!state.ended){state.saved.push(structuredClone(state.answers[2]));state.step++}
+  state.history.push(state.draft);draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight};
+render();
+</script></html>
