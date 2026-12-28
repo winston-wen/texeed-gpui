@@ -376,6 +376,18 @@ impl Workspace {
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
         self.nav.alt = false;
+        if event.keystroke.key == "escape" && self.ai.dismiss_math() {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
+        if matches!(
+            event.keystroke.key.as_str(),
+            "up" | "down" | "pageup" | "pagedown" | "home" | "end"
+        ) && self.ai.dismiss_math()
+        {
+            cx.notify()
+        }
         if self.ai.has_popup() {
             return;
         }

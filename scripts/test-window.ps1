@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -152,7 +152,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -251,7 +251,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','pan',
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -1187,6 +1187,50 @@ try{
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
     }
+    if($Scene -eq 'math' -and $Restore){
+        function Save-Formula([string]$frame){
+            Send-Pointer 0x200 0 155 406
+            Start-Sleep -Milliseconds 560
+            Save-Frame $frame
+        }
+        Save-Formula typeset
+        Send-WindowClick 488 228
+        Save-Formula preview
+        Send-WindowKey 27
+        Save-Formula closed
+        Send-WindowClick 562 361
+        Save-Formula cjk
+        Send-WindowClick 395 403
+        Save-Formula hidden
+        Send-WindowClick 394 404
+        Save-Formula shown
+        Send-WindowClick 1060 192
+        Send-WindowKey 35
+        Save-Formula bottom
+        Send-WindowClick 493 620
+        Save-Formula missing
+        Send-WindowKey 27
+        Send-WindowClick 411 620
+        Save-Formula cross
+        Send-WindowKey 27
+        $xy=([int](411*$scale))+([int](620*$scale) -shl 16)
+        [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
+        foreach($click in 1..2){
+            [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
+            [void][WindowCheck]::PostMessage($hwnd,0x202,0,$xy)
+            Start-Sleep -Milliseconds 70
+        }
+        Start-Sleep -Milliseconds 800
+        Save-Formula jumped
+        if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+            Set-Content "$state/read-selection" 1
+            Send-Drag 318 551 530 583 selected
+            $selected=Get-Content "$state/selection.txt" -Raw
+            $expected='多项式在行末继续排版 $f(x)=a_1 x+a_2 x^2+a_3 x^3+a_4 x^4+a_5 x^5+a_6 x^6+a_7 x^7+a_8 x^8+\frac{1+x}{1-x}+(p+q)^2+a_9 x^9$，然后继续正文。'
+            if($selected.Trim() -cne $expected){throw "Unexpected multiline selection $selected"}
+            Write-Output 'Verified wrapped TeX, full selection, references and jump.'
+        }
+    }
     if($Scene -eq 'sections' -and $Restore){
         function Save-Heading([string]$Frame){
             Send-Pointer 0x200 0 166 422
@@ -1943,7 +1987,7 @@ if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
 }
-if($Scene -in 'fold','sections' -and !$Restore){
+if($Scene -in 'fold','sections','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -1981,9 +2025,58 @@ if($Scene -in 'fold','sections' -and !$Restore){
 "@
         $turns=@(@{Id='t1';Question='检查证明';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';texeedFormProtocolVersion=1;Segments=@(@{Id='s1';Kind='final';Text=$first},@{Id='s2';Kind='final';Text=$second})})
     }
+    if($Scene -eq 'math'){
+        $first=@'
+# 匀速运动与距离
+
+在 $t>0$ 时，由公式 \eqref{speed} 得到速度 \(v=\frac{s}{t}\)，其中 $s$ 代表距离。
+
+\[
+v=\frac{s}{t}\label{speed}
+\]
+
+$$ \text{距离}=v t \tag{A} \label{distance} $$
+
+代入 $v=3$ 和 $t=4$ 后，公式 \eqref{distance} 中的距离为 {{text:box}} 米。
+
+## 两行公式
+
+\begin{align}
+f(x)&=x^2+1\\
+f'(x)&=2x
+\end{align}
+
+保留源码 `$a$` 与无效记号 $\badcommand{x}$，继续显示 $\sqrt{2}$。
+
+多项式在行末继续排版 $f(x)=a_1 x+a_2 x^2+a_3 x^3+a_4 x^4+a_5 x^5+a_6 x^6+a_7 x^7+a_8 x^8+\frac{1+x}{1-x}+(p+q)^2+a_9 x^9$，然后继续正文。
+'@
+        $turns=@(@{Id='t1';Question='怎样求出速度？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';texeedFormProtocolVersion=1})
+    }
+    if($Scene -eq 'math'){
+        $more=('请逐项检查公式中的量纲。' + [Environment]::NewLine*2)*14
+        $turns+=@{Id='t2';Question='上一轮的结论';Answer=($more+'回顾公式 \eqref{1:speed} 和 \eqref{1:missing}。');SentAt='2026-12-01T12:01:00+08:00';AnsweredAt='2026-12-01T12:01:06+08:00'}
+    }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
     New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Scene -eq 'math'){
+        & $PSCommandPath -Scene math -WaitMs 11000 -Restore $state -LightTheme:$LightTheme
+        Compare-Region typeset preview 0.41 0.332 0.08 0.06 $false
+        Compare-Region typeset closed 0.31 0.27 0.46 0.24
+        Compare-Region typeset cjk 0.465 0.51 0.118 0.037 $false
+        Compare-Region typeset hidden 0.302 0.56 0.23 0.132 $false
+        Compare-Region typeset shown 0.302 0.56 0.23 0.132
+        Compare-Region bottom missing 0.4 0.84 0.124 0.04 $false
+        Compare-Region bottom cross 0.334 0.84 0.08 0.052 $false
+        Compare-Region typeset jumped 0.264 0.18 0.70 0.46
+        if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+            $lines=Get-Content "$fixture/stdout.txt"
+            if(@($lines -match "math glyphs display=true ok=true").Count -ne 3 -or
+                @($lines -match "math glyphs display=false ok=true").Count -ne 7 -or
+                @($lines -match "math glyphs display=false ok=false").Count -ne 1){throw "Unexpected math jobs $lines"}
+        }
+        return
+    }
     if($Scene -eq 'sections'){
         & $PSCommandPath -Scene sections -WaitMs 1800 -Restore $state -LightTheme:$LightTheme
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state sections

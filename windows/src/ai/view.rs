@@ -234,6 +234,25 @@ impl Section<'_> {
             widget
         }
     }
+    fn prose(&self, kind: &'static str, r: Range<usize>, cx: &App) -> TextView {
+        let id = (kind, r.start);
+        let text = &self.segment.text;
+        match &self.row.math {
+            Some(math) => math.view(id, self.s, text, r, cx),
+            None => TextView::markdown(id, text[r].trim().to_owned()),
+        }
+        .style(typography::markdown())
+    }
+    fn fragment(&self, pos: usize, text: &str, cx: &App) -> AnyElement {
+        if self.row.math.is_some() && text.contains(['\\', '$']) {
+            let start = pos + self.segment.text[pos..].find(text).unwrap();
+            self.prose("part-math", start..start + text.len(), cx)
+                .selectable(true)
+                .into_any_element()
+        } else {
+            text.to_string().into_any_element()
+        }
+    }
     fn line(&self, range: Range<usize>, cx: &Context<Workspace>) -> Div {
         let items = self
             .segment
@@ -248,7 +267,7 @@ impl Section<'_> {
             let c = items[j];
             let before = self.segment.text[pos..c.range.start].trim_matches([' ', '\t', '|']);
             if !before.is_empty() {
-                out = out.child(before.to_string())
+                out = out.child(self.fragment(pos, before, cx))
             }
             let start = j;
             j += 1;
@@ -266,7 +285,7 @@ impl Section<'_> {
         }
         let tail = self.segment.text[pos..range.end].trim_matches([' ', '\t', '|', '\r']);
         if !tail.is_empty() {
-            out = out.child(tail.to_string())
+            out = out.child(self.fragment(pos, tail, cx))
         }
         out
     }
@@ -285,11 +304,7 @@ impl Section<'_> {
                         chat.viewport.key(e, w, cx)
                     }
                 }))
-                .child(
-                    TextView::markdown(("answer", r.start), s.text[r].trim().to_string())
-                        .style(typography::markdown())
-                        .selectable(true),
-                )
+                .child(self.prose("answer", r, cx).selectable(true))
         };
         let (i, n, p) = (self.i, self.n, self.p);
         let mut headings = s.headings.iter().peekable();
@@ -309,8 +324,7 @@ impl Section<'_> {
                 let caption = if s.controls.iter().any(|c| h.title.contains(&c.range.start)) {
                     self.line(h.title.clone(), cx).into_any_element()
                 } else {
-                    TextView::markdown(("caption", h.start), s.text[h.title.clone()].to_owned())
-                        .style(typography::markdown())
+                    self.prose("caption", h.title.clone(), cx)
                         .selectable(false)
                         .into_any_element()
                 };
@@ -643,6 +657,7 @@ impl Workspace {
             .px_4()
             .on_scroll(cx.listener(move |this, e, _, cx| {
                 this.ai.end_press();
+                this.ai.dismiss_math();
                 if let Some(chat) = this.ai.chats.get_mut(&i) {
                     chat.viewport.wheel(e, cx)
                 }
@@ -689,6 +704,15 @@ impl Workspace {
                 div()
                     .id(("chat", i))
                     .track_focus(&chat.viewport.focus)
+                    .capture_action(cx.listener(|this, _: &gpui_base::input::Copy, w, cx| {
+                        let text = gpui_base::TextSelection::selected_text(w, cx);
+                        if let Some(value) = this.math_selection(text.trim()) {
+                            cx.write_to_clipboard(ClipboardItem::new_string(value));
+                            cx.stop_propagation()
+                        } else {
+                            cx.propagate()
+                        }
+                    }))
                     .capture_key_down(cx.listener(move |this, e, w, cx| {
                         if let Some(chat) = this.ai.chats.get(&i)
                             && chat.viewport.focus.is_focused(w)

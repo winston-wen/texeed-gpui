@@ -173,6 +173,14 @@ fn supervise(child: &std::process::Child) -> std::io::Result<std::os::windows::i
 }
 
 pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Result<String> {
+    execute_until(cmd, stop, dir, Duration::from_secs(120))
+}
+pub(crate) fn execute_until(
+    cmd: &mut Command,
+    stop: &StopSignal,
+    dir: &Path,
+    timeout: Duration,
+) -> Result<String> {
     let mut log = tempfile::tempfile_in(dir)?;
     let exe = cmd.get_program().to_string_lossy().to_string();
     let mut process = cmd
@@ -196,7 +204,7 @@ pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Resul
         if let Some(exit) = process.try_wait()? {
             break exit;
         }
-        if stop.load(Ordering::Acquire) || started.elapsed() > Duration::from_secs(120) {
+        if stop.load(Ordering::Acquire) || started.elapsed() > timeout {
             drop(job);
             process.wait()?;
             ensure!(stop.load(Ordering::Acquire), "编译超时");

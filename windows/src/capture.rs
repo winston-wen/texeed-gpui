@@ -17,7 +17,7 @@ fn capture_frame(w: &Window) -> anyhow::Result<()> {
 // Capture must not send a key event: doing that during a drag can cancel the
 // pointer gesture. The test process owns the event and signals one frame at a time.
 
-pub fn watch_frame_requests(w: &Window, cx: &App) {
+pub fn watch_frame_requests(w: &Window, cx: &App, view: gpui::WeakEntity<crate::Workspace>) {
     use futures_util::StreamExt;
     use windows_sys::Win32::{
         Foundation::{CloseHandle, WAIT_OBJECT_0},
@@ -49,7 +49,19 @@ pub fn watch_frame_requests(w: &Window, cx: &App) {
     });
     w.spawn(cx, async move |cx| {
         while rx.next().await.is_some() {
-            let Ok(result) = cx.update(|w, _| capture_frame(w)) else {
+            let Ok(result) = cx.update(|w, cx| {
+                if let Some(home) = std::env::var_os("TEXEED_GPUI_HOME") {
+                    let home = std::path::PathBuf::from(home);
+                    if home.join("read-selection").is_file()
+                        && let Some(v) = view.upgrade()
+                    {
+                        let raw = gpui_base::TextSelection::selected_text(w, cx);
+                        let selected = v.read(cx).math_selection(&raw).unwrap_or(raw);
+                        let _ = std::fs::write(home.join("selection.txt"), selected);
+                    }
+                }
+                capture_frame(w)
+            }) else {
                 break;
             };
             if let Err(err) = result {

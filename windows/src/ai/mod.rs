@@ -1,5 +1,6 @@
 mod attachments;
 mod decision;
+mod equations;
 mod folding;
 mod form;
 mod grading;
@@ -26,6 +27,8 @@ use unicode_segmentation::UnicodeSegmentation;
 const ORIGIN: &str = "__texeed_form_attachment_origin_v1";
 #[derive(Default)]
 pub struct Session {
+    preview: Option<math::Preview>,
+    jump: Option<math::Location>,
     fold_press: Option<folding::Press>,
     book: Option<Book>,
     library: Option<library::Library>,
@@ -50,6 +53,7 @@ struct Chat {
     edit_queue: Option<(String, Entity<input::TextareaState>)>,
 }
 struct Row {
+    math: Option<math::Equations>,
     form: Schema,
     retry: Option<FocusHandle>,
     fold: [FocusHandle; 2],
@@ -210,6 +214,12 @@ impl Row {
         }
         let retry = send::can_retry(turns, n).then(|| cx.focus_handle());
         Self {
+            math: math::Equations::new(
+                cx.weak_entity(),
+                i,
+                n,
+                form.segments.iter().map(|s| s.text.as_str()),
+            ),
             form,
             fields,
             fold: [cx.focus_handle(), cx.focus_handle()],
@@ -218,6 +228,27 @@ impl Row {
     }
 }
 impl Workspace {
+    pub(crate) fn math_ready(
+        &mut self,
+        i: usize,
+        n: usize,
+        identity: &std::sync::Arc<()>,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.ai.chats.get(&i) else {
+            return;
+        };
+        if chat
+            .rows
+            .get(n)
+            .and_then(|row| row.math.as_ref())
+            .is_some_and(|e| e.owns(identity))
+        {
+            let item = folding::visible(&chat.viewport.items, n);
+            chat.viewport.list.remeasure_items(item..item + 1);
+            cx.notify()
+        }
+    }
     pub fn new_chat(&mut self, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
         let Some(book) = &mut self.ai.book else {
             anyhow::bail!("请先打开项目。")

@@ -79,7 +79,7 @@ pub fn items(turns: &[Value]) -> Vec<Item> {
 pub fn visible(rows: &[Item], n: usize) -> usize {
     rows.partition_point(|r| r.n <= n).saturating_sub(1)
 }
-fn change(turns: &mut [Value], item: Item, hint: bool) {
+pub(super) fn change(turns: &mut [Value], item: Item, hint: bool) {
     let Item {
         n,
         first,

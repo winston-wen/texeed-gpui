@@ -6,6 +6,7 @@ mod dock;
 mod history;
 mod latex;
 mod markdown;
+mod math;
 mod pan;
 mod panes;
 mod pdfium;
@@ -149,9 +150,16 @@ fn main() {
                     building: None,
                     pending: Default::default(),
                 };
+                cx.observe_window_bounds(w, |this: &mut Workspace, _, cx| {
+                    if this.ai.dismiss_math() {
+                        cx.notify()
+                    }
+                })
+                .detach();
                 cx.observe_window_activation(w, |this: &mut Workspace, w, cx| {
                     if !w.is_window_active() {
                         this.nav.close();
+                        this.ai.dismiss_math();
                         this.cancel_pointer();
                         cx.notify()
                     }
@@ -170,7 +178,7 @@ fn main() {
             let weak = view.downgrade();
             #[cfg(feature = "window-capture")]
             if background && std::env::var("TEXEED_GPUI_CAPTURE").as_deref() == Ok("d3d") {
-                capture::watch_frame_requests(w, cx);
+                capture::watch_frame_requests(w, cx, weak.clone());
             }
             let id = w.window_handle();
             cx.intercept_keystrokes(move |event, w, cx| {
@@ -681,6 +689,9 @@ impl Render for Workspace {
             .on_modifiers_changed(cx.listener(Self::modifiers))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
                 this.ai.end_press();
+                if this.ai.dismiss_math() {
+                    cx.notify()
+                }
                 this.navigation = None;
                 this.nav.alt = false;
                 if let Some(t) = this.current() {
@@ -758,6 +769,7 @@ impl Render for Workspace {
                 )
             })
             .children(self.ai.popup_layer())
+            .children(self.ai.equation_layer(p, w, cx))
             .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))
             .when_some(self.tab_menu, |d, popup| {
                 d.child(self.tab_popup(popup, w, cx))

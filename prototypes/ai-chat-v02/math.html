@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 公式引用</title>
+<link rel="stylesheet" href="reading.css">
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#382f2f;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#a26404;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:880px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "Microsoft YaHei UI",sans-serif}
+header,footer{padding:10px 16px;background:var(--panel)}header{border-bottom:1px solid var(--line)}a{color:var(--ink);text-decoration:none}
+main{padding:12px 18px;flex:1;overflow:auto;font-size:18px}
+.question{background:var(--code);border-radius:5px;padding:8px}
+p{margin:0 0 8px}.bar{display:flex;color:var(--muted);align-items:center;gap:10px;font-size:13px}
+.bar:after{content:"";height:1px;flex:1;background:var(--line)}.bar span,button span{color:var(--accent);font-size:18px}
+button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;display:block;padding:0;margin:0 0 8px;text-align:left}
+button[aria-expanded="false"]:after{content:"（已折叠）";color:var(--muted);font-size:12.8px;vertical-align:2px}
+input,textarea{color:inherit;font:15px/22px "Sarasa Mono SC",monospace;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:4px 8px}
+input{width:138px}footer{border-top:1px solid var(--muted)}textarea{display:block;width:100%;border:none;background:transparent;resize:none}
+:focus-visible{outline:2px solid var(--accent)}
+h2{font:inherit;margin:0}button.ref{display:inline;color:var(--accent);font:18px 'Times New Roman';margin:0}
+.ref:hover{text-decoration:underline}
+figure{display:flex;align-items:center;gap:14px;margin:12px 0;padding-left:min(72px,10vw)}
+figure math,aside math{font-size:1.15em;flex:none}
+figcaption{font:18px 'Times New Roman';margin-left:auto}
+aside{position:fixed;background:var(--panel);color:var(--ink);padding:12px 16px;font-size:18px;border:1px solid var(--line);border-radius:6px;box-shadow:0 5px 14px #0002;max-width:95vw;overflow:auto}
+aside figure{padding:0;margin:0}
+</style>
+<header><a href="sections.html">‹　章节折叠</a>　/　公式引用</header>
+<main>
+<p class="question">怎样求出速度？</p>
+<p class="bar"><span>[1]</span>发送</p>
+<h2><button id="section" aria-expanded="true"><span>[1:1]</span>　匀速运动与距离</button></h2>
+<section>
+<p>在 <math><mi>t</mi><mo>&gt;</mo><mn>0</mn></math> 时，由公式 <button class="ref" data-id="speed">(1)</button> 得到速度 <math><mi>v</mi><mo>=</mo><mfrac><mi>s</mi><mi>t</mi></mfrac></math>，其中 <math><mi>s</mi></math> 代表距离。</p>
+<figure id="speed" tabindex="-1"><math display="block"><mi>v</mi><mo>=</mo><mfrac><mi>s</mi><mi>t</mi></mfrac></math><figcaption>(1)</figcaption></figure>
+<figure id="distance" tabindex="-1"><math display="block"><mtext>距离</mtext><mo>=</mo><mi>v</mi><mi>t</mi></math><figcaption>(A)</figcaption></figure>
+<p>代入 <math><mi>v</mi><mo>=</mo><mn>3</mn></math> 和 <math><mi>t</mi><mo>=</mo><mn>4</mn></math> 后，公式 <button class="ref" data-id="distance">(A)</button> 中的距离为 <input aria-label="距离"> 米。</p>
+</section>
+<p class="question">时间换成分钟，需要换算吗？</p>
+<p class="bar"><span>[2]</span>发送</p>
+<p>由公式 <button class="ref" data-id="speed">(1:1)</button> 可知，距离用米，时间用分钟时，速度的单位就是米每分钟。</p>
+<p>例如，走完 180 米用时 2 分钟，平均速度为 90 米每分钟。若要与以米每秒表示的速度比较，就要先统一单位。</p>
+</main>
+<footer><textarea rows="3" placeholder="继续提问" aria-label="未发送草稿"></textarea></footer>
+<aside hidden></aside>
+<script>
+const preview=document.querySelector('aside'),body=document.querySelector('section'),toggle=document.querySelector('#section');
+const key='texeed.prototype.math.v1.';
+function show(open){body.hidden=!open;toggle.setAttribute('aria-expanded',String(open));localStorage.setItem(key+'fold',String(!open))}
+show(localStorage.getItem(key+'fold')!=='true');
+toggle.onclick=()=>show(body.hidden);
+for(const selector of ['textarea','input']){
+ const el=document.querySelector(selector);
+ el.value=localStorage.getItem(key+selector)||'';
+ el.oninput=()=>localStorage.setItem(key+selector,el.value);
+}
+function closePreview(){preview.hidden=true}
+for(const b of document.querySelectorAll('.ref')){
+ const eq=document.getElementById(b.dataset.id);
+ function jump(){closePreview();show(true);eq.focus({preventScroll:true});eq.scrollIntoView({block:'center'})}
+ b.title='单击或 Enter 预览，双击或 Ctrl+Enter 跳转';
+ b.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();jump()}};
+ b.onclick=e=>{
+  if(e.detail===2){jump();return}
+  const clone=eq.cloneNode(true);clone.removeAttribute('id');clone.removeAttribute('tabindex');
+  preview.replaceChildren(clone);
+  preview.hidden=false;
+  const r=b.getBoundingClientRect();
+  preview.style.left=Math.min(r.left,innerWidth-preview.offsetWidth-12)+'px';
+  preview.style.top=(r.bottom+preview.offsetHeight+8<innerHeight?r.bottom+3:r.top-preview.offsetHeight-3)+'px';
+ };
+}
+document.addEventListener('pointerdown',e=>{if(!preview.contains(e.target))closePreview()});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')closePreview()});
+for(const name of ['blur','resize'])addEventListener(name,closePreview);
+document.querySelector('main').onscroll=closePreview;
+</script>
+</html>

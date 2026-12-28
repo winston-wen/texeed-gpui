@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    foreach($exe in 'cargo','rustc','xelatex','synctex'){
+    foreach($exe in 'cargo','rustc','latex','xelatex','dvisvgm','synctex'){
         Get-Command $exe | Select-Object Name,Source | Format-Table
     }
     & "$PSScriptRoot/install-pdfium.ps1"
@@ -18,7 +18,7 @@ try {
             $env:TEXEED_GPUI_CAPTURE='d3d'
             cargo build --locked --features window-capture
         }else{$env:TEXEED_GPUI_CAPTURE=$null}
-        foreach($scene in 'welcome','light','narrow','keyboard','help','profiles','document','pages','print','editing','markdown','instant','dock','draft','project','priority','index','rail','native','sync','options','ai','decision','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery'){
+        foreach($scene in 'welcome','light','narrow','keyboard','help','profiles','document','pages','print','editing','markdown','instant','dock','draft','project','priority','index','rail','native','sync','options','ai','decision','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery'){
             $wait=if($scene -in 'document','pages','print','editing','dock','draft','project','priority','index','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
