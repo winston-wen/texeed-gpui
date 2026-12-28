@@ -81,6 +81,7 @@ struct Section<'a> {
     s: usize,
     row: &'a Row,
     segment: &'a Segment,
+    sections: &'a Value,
     p: Palette,
 }
 impl Section<'_> {
@@ -286,13 +287,73 @@ impl Section<'_> {
                 }))
                 .child(
                     TextView::markdown(("answer", r.start), s.text[r].trim().to_string())
+                        .style(typography::markdown())
                         .selectable(true),
                 )
         };
+        let (i, n, p) = (self.i, self.n, self.p);
+        let mut headings = s.headings.iter().peekable();
         while pos < s.text.len() {
+            while headings.peek().is_some_and(|h| h.start < pos) {
+                headings.next();
+            }
             let end = s.text[pos..]
                 .find('\n')
                 .map_or(s.text.len(), |len| pos + len);
+            if let Some(h) = headings.next_if(|h| h.start <= end) {
+                if !s.text[plain..pos].trim().is_empty() {
+                    out = out.child(markdown(plain..pos))
+                }
+                let closed = self.sections[&h.key] == true;
+                let key = h.key.clone();
+                let caption = if s.controls.iter().any(|c| h.title.contains(&c.range.start)) {
+                    self.line(h.title.clone(), cx).into_any_element()
+                } else {
+                    TextView::markdown(("caption", h.start), s.text[h.title.clone()].to_owned())
+                        .style(typography::markdown())
+                        .selectable(false)
+                        .into_any_element()
+                };
+                let label = format!("[{}:{}]\u{2002}", n + 1, h.number);
+                out = out.child(
+                    div()
+                        .id(("heading", h.start))
+                        .self_start()
+                        .focusable()
+                        .cursor_pointer()
+                        .flex()
+                        .items_start()
+                        .min_w_0()
+                        .max_w_full()
+                        .rounded_sm()
+                        .focus_visible(move |d| d.bg(p.hover))
+                        .child(
+                            div()
+                                .relative()
+                                .top(px(1.75))
+                                .text_color(p.heading)
+                                .flex_none()
+                                .child(label),
+                        )
+                        .child(div().min_w_0().flex_initial().child(caption))
+                        .when(closed, |d| {
+                            d.child(
+                                div()
+                                    .text_size(px(12.8))
+                                    .text_color(p.muted)
+                                    .flex_none()
+                                    .child("（已折叠）"),
+                            )
+                        })
+                        .on_click(cx.listener(move |ws, _, _, cx| {
+                            cx.stop_propagation();
+                            ws.toggle_section(i, n, &key, cx)
+                        })),
+                );
+                pos = if closed { h.end } else { h.body };
+                plain = pos;
+                continue;
+            }
             if let Some(table) = s.tables.iter().find(|rows| {
                 rows.first()
                     .and_then(|r| r.first())
@@ -469,6 +530,7 @@ impl Workspace {
                             s,
                             row,
                             segment,
+                            sections: &turn["CollapsedSections"],
                             p,
                         }
                         .render(cx),
@@ -593,6 +655,7 @@ impl Workspace {
                 px(16.)
             })
             .when(ix + 1 == chat.viewport.items.len(), |d| d.pb_3())
+            .font(typography::reading(cx))
             .text_size(px(18.))
             .line_height(px(28.125))
             .child(block)

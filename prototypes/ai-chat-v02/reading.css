@@ -1,0 +1,17 @@
+@font-face {
+  font-family: "TeXeed Plex";
+  src: url("../../windows/assets/fonts/IBMPlexSans-Regular.otf") format("opentype");
+  font-style: normal;
+  font-weight: 400;
+  font-feature-settings: "ss04" 1;
+}
+@font-face {
+  font-family: "TeXeed W3";
+  src: local("Hiragino Sans GB W3"), local("HiraginoSansGB-W3");
+}
+main {
+  font-family: "TeXeed Plex","TeXeed W3","Microsoft YaHei",sans-serif;
+  line-height: 28.125px;
+  font-feature-settings: "ss04" 1;
+}
+main .formula {font-family:"Latin Modern Math","Cambria Math",serif}

@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography)
 $oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -86,7 +86,7 @@ try{
     }
     $result|Export-Csv "$capture/forms.csv" -NoTypeInformation
     if($Reading){
-        & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe measure -WaitMs 1500 | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe measure -WaitMs 1500 -CompareTypography:$CompareTypography | Format-List
         foreach($variant in 'base','current'){
             $data=Get-Content "$root/artifacts/checks/reading/$variant.txt" | Where-Object {$_ -match '^(true|false),'} |
                 ConvertFrom-Csv -Header 'SecondTab','FirstUs','SecondUs','AllocatedBytes'

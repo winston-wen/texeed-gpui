@@ -155,7 +155,18 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
-    if(action==='history'){
+    if(action==='sections'){
+        const [turn]=Turns;
+        const [first]=turn.Segments;
+        const key=first.Id+':'+first.Text.indexOf('## 检查条件');
+        assert.equal(turn.CollapsedSections[key],true);
+        assert.equal(turn.CollapsedSections[first.Id+':0'],false);
+        assert.equal(turn.texeedFormDraftV1['text:box'],'42');
+        assert.equal(header.Draft,'未发送');
+        console.log('Verified UTF-16 heading offset, nested fold, field and draft.');
+        db.close();
+        process.exit(0);
+    }else if(action==='history'){
         assert.equal(book.ActiveConversationId,'c14');
         assert.equal(header.Title,'Edited');
         assert.equal(header.Draft,'draft 14');

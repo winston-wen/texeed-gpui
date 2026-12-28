@@ -8,9 +8,11 @@ mod models;
 mod profiles;
 mod queue;
 mod reading;
+mod sections;
 mod send;
 mod store;
 mod transport;
+mod typography;
 mod view;
 
 use super::*;
@@ -247,6 +249,7 @@ impl Workspace {
         Ok(())
     }
     pub fn load_chat(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) -> Result<()> {
+        typography::ensure(w, cx);
         if self.ai.chats.contains_key(&i) {
             return Ok(());
         }

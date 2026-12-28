@@ -40,6 +40,7 @@ impl Control {
 pub struct Segment {
     pub id: String,
     pub text: String,
+    pub headings: Vec<super::sections::Heading>,
     pub controls: Vec<Control>,
     pub tables: Vec<Vec<Vec<Range<usize>>>>,
     pub frozen: Option<Value>,
@@ -49,16 +50,21 @@ impl Segment {
         let mut s = Self {
             id: id.to_string(),
             text: text.to_string(),
+            headings: vec![],
             controls: vec![],
             tables: vec![],
             frozen: None,
         };
-        if enabled && text.contains("{{") {
+        let interactive = enabled && text.contains("{{");
+        if interactive || text.contains('#') || text.contains("==") || text.contains("--") {
             let mut options = ParseOptions::gfm();
             options.constructs.math_text = true;
             options.constructs.math_flow = true;
             if let Ok(doc) = markdown::to_mdast(text, &options) {
-                s.visit(&doc, false)
+                if interactive {
+                    s.visit(&doc, false)
+                }
+                s.headings = super::sections::scan(&doc, text);
             }
         }
         s
@@ -191,7 +197,10 @@ impl Schema {
             segments.push(parse("", text(&turn["Answer"])))
         }
         for part in parts {
-            if part["Kind"] == "activity" {
+            if matches!(text(&part["Kind"]), "activity" | "status")
+                || part["Id"] == "request"
+                || text(&part["Id"]).starts_with("request-state-")
+            {
                 continue;
             }
             let mut s = parse(text(&part["Id"]), text(&part["Text"]));
@@ -207,6 +216,7 @@ impl Schema {
             }
             segments.push(s)
         }
+        super::sections::number(&mut segments, id);
         let mut schema = Self {
             segments,
             waiting,

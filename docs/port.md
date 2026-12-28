@@ -211,3 +211,9 @@ test-source.ps1 的 command 场景核对手动唤起、Esc、Tab、Enter、引�
 在 Markdown 中按 Ctrl+S 只保存当前文档。编译前一起保存已修改的非 Markdown 文档和静态依赖中的 Markdown。退出或切换项目时选择保存会包含全部修改。先集中检查路径、原始字节和编码后大小，在原目录准备临时文件。替换每个文件前再次比对，发生错误时倒序恢复仍与本次写入内容一致的文件，其他文件报告失败。每个文件单独替换，整个批次不具备断电原子性，最后一次校验到替换之间仍有并发写入窗口。大改动的同步写入可能阻塞界面。
 
 优先显示区独立于文件名筛选。拖入文件或用右键添加，右键取消。存入项目 .texeed/explorer.json 的 PriorityFiles，使用相对路径，保留其他字段。未配置时读取旧布局中的优先项。priority 场景验证拖放、取消、右键、同路径去重、剔除项目外文件和目录、恢复顺序及点击打开。多文件测试从 GPUI 文件进入事件开始，再派发指针移动和释放，未验证系统 OLE 传输。reload 场景验证替换文件、脏缓冲区、冲突和三种确认结果。batch 场景从分章发起编译，核对三个 TeX 文件和独立 Markdown 的磁盘内容。storage 单测用 Windows 独占删除权限的句柄验证部分替换后的回滚和重试。
+
+## AI 阅读字体与章节
+
+两套主题共用正文 18 DIP 和 28.125 DIP 行框，英文和数字为随程序分发的 IBM Plex Sans Regular，开启 ss04。程序检查应用数据目录 fonts 和旧版 %LOCALAPPDATA%/TeXeed/fonts 下的 Hiragino_Sans_GB.ttc。仅使用本机 W3 字体，缺少时回退微软雅黑。Windows 平台依赖固定在 windows/vendor/gpui_platform_windows，基于 0.3.0 的 Apache 2.0 源码，在 DirectWrite 回退映射时保留私有字体集合。升级时用带 window-capture 的 fold 场景核对 A0中文 的实际字形，设置 TEXEED_REQUIRE_HIRAGINO=1 可强制检查冬青字体。
+
+阅读时按 Markdown 标题级别自动编号，缺级补零。点击标题切换本节，保留下级标题原来的折叠状态、表单值和原文。使用分段标识和 UTF-16 位置读取及保存 CollapsedSections。sections 场景覆盖跨段标题、嵌套、折叠内的表单和重开。独立原型位于 prototypes/ai-chat-v02/sections.html。两套主题的实窗图中编号和标题字形中线接近，灰色提示低于标题的视觉权重。超长标题的折行、整理后位置迁移及键盘等价性仍需验证。

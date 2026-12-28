@@ -9,6 +9,7 @@ name = "texeed-gpui"
 path = "windows/src/main.rs"
 
 [dependencies]
+ttf-parser="0.25.1"
 notify="9"
 async-channel="2"
 libloading="0.8.9"
@@ -44,3 +45,6 @@ debug = 0
 
 [features]
 window-capture = ["gpui_platform/test-support"]
+
+[patch.crates-io]
+gpui_platform_windows = { path = "windows/vendor/gpui_platform_windows" }

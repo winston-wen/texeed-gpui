@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -152,7 +152,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -251,7 +251,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','pan',
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -1187,6 +1187,29 @@ try{
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
     }
+    if($Scene -eq 'sections' -and $Restore){
+        function Save-Heading([string]$Frame){
+            Send-Pointer 0x200 0 166 422
+            Start-Sleep -Milliseconds 475
+            Save-Frame $Frame
+        }
+        if(!$Probe){
+            Send-WindowClick 433 301
+            Send-ChatText '42'
+            Send-WindowClick 436 682
+            Save-Heading answer
+            Send-WindowClick 415 263
+            Save-Heading inner
+            Send-WindowClick 399 191
+            Save-Heading outer
+            Send-WindowClick 399 191
+            Save-Heading returned
+        }else{
+            Save-Heading persisted
+            Send-WindowClick 415 263
+            Save-Heading exposed
+        }
+    }
     if($Scene -eq 'fold' -and $Restore -and !$Probe){
         function Send-DoubleClick([int]$x,[int]$y){
             $xy=([int]($x*$scale))+([int]($y*$scale) -shl 16)
@@ -1739,6 +1762,22 @@ if($Scene -eq 'keyboard' -and $settings.ThemeId -ne 'github-light-default'){thro
 if($Scene -eq 'light' -and $settings.RecentProjects.Count -ne 0){throw 'Recent items not removed'}
 
 # Compare the actual PDF viewport rather than the page field or the scrollbar.
+function Get-AnswerRows([string]$Name){
+    $image=[Drawing.Bitmap]::new("$fixture/$Name.png")
+    try{
+        $last=0
+        $scale=$image.Width/1200
+        for($y=[int](176*$scale);$y -lt 640*$scale;$y++){
+            for($x=[int](318*$scale);$x -lt 432*$scale;$x+=2){
+                if($image.GetPixel($x,$y).G -gt 130){
+                    if($y-$last -gt 3*$scale){$y/$scale}
+                    $last=$y
+                    break
+                }
+            }
+        }
+    }finally{$image.Dispose()}
+}
 function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[double]$W=0.337,[double]$H=0.82){
     $image=[Drawing.Bitmap]::new("$fixture/$Name.png")
     try{
@@ -1904,7 +1943,7 @@ if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
 }
-if($Scene -eq 'fold' -and !$Restore){
+if($Scene -in 'fold','sections' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -1915,12 +1954,54 @@ if($Scene -eq 'fold' -and !$Restore){
     $layout|ConvertTo-Json -Depth 15|Set-Content $file -Encoding utf8NoBOM
     $turns=foreach($n in 1..7){
         $group=if($n -lt 3){'left'}elseif($n -in 4,5){'right'}
-        @{Id="t$n";Question="问题 $n";Answer="第 $n 轮的答案。";SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Collapsed=($null -ne $group);FoldGroup=$group}
+        @{Id="t$n";Question="问题 $n";Answer="第 $n 轮的答案。A0 中文 1024";SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Collapsed=($null -ne $group);FoldGroup=$group}
+    }
+    if($Scene -eq 'sections'){
+        $first=@"
+# 分支与上文
+
+根据前文的说明，先核对第一步。😀
+
+## 检查条件
+
+请填写 {{text:box}} 并保留草稿。
+
+#### 跳过一级
+
+这个小节随上级收起。
+
+## 检查条件
+
+同名标题可以分别展开。
+"@
+        $second=@"
+# 下一步
+
+第二个回答片段继续编号。
+"@
+        $turns=@(@{Id='t1';Question='检查证明';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';texeedFormProtocolVersion=1;Segments=@(@{Id='s1';Kind='final';Text=$first},@{Id='s2';Kind='final';Text=$second})})
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
     New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Scene -eq 'sections'){
+        & $PSCommandPath -Scene sections -WaitMs 1800 -Restore $state -LightTheme:$LightTheme
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state sections
+        if($LASTEXITCODE){throw 'Lost heading state or field value'}
+        & $PSCommandPath -Scene sections -WaitMs 1800 -Restore $state -LightTheme:$LightTheme -Probe reopen
+        Compare-Region answer inner 0.263 0.365 0.36 0.26 $false
+        Compare-Region outer inner 0.263 0.286 0.36 0.26 $false
+        Compare-Region inner returned 0.263 0.226 0.36 0.49
+        Compare-Region inner persisted 0.263 0.226 0.36 0.49
+        Compare-Region answer exposed 0.263 0.366 0.36 0.29
+        return
+    }
     & $PSCommandPath -Scene fold -WaitMs 1650 -Restore $state -LightTheme:$LightTheme
+    if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
+        $fontProbe=Get-Content "$fixture/stdout.txt" -Raw
+        if($fontProbe -notmatch 'reading font .* ss04 matched=true'){throw "Unexpected font selection $fontProbe"}
+        if($env:TEXEED_REQUIRE_HIRAGINO -eq '1' -and $fontProbe -notmatch 'reading font Hiragino Sans GB ss04 matched=true'){throw 'Missing local Hiragino W3'}
+    }
     Compare-Region separate single 0.27 0.15 0.53 0.49
     Compare-Region separate joined 0.27 0.15 0.53 0.49 $false
     Compare-Region joined expanded 0.27 0.15 0.53 0.49 $false
@@ -1957,7 +2038,16 @@ if($Scene -eq 'reading' -and !$Restore){
             Compare-Region "$variant-first" "$variant-second" 0.30 0.17 0.58 0.44 $false
             Compare-Region "$variant-first" "$variant-return" 0.30 0.17 0.58 0.44
         }
-        Compare-Region base-first current-first 0.30 0.24 0.58 0.37
+        if($CompareTypography){
+            $before=@(Get-AnswerRows base-first)
+            $after=@(Get-AnswerRows current-first)
+            if($before.Count -ne 15 -or $after.Count -ne 15){throw "Expected 15 lines in each theme. $before / $after"}
+            foreach($j in 0..14){
+                if([Math]::Abs($before[$j]-$after[$j]) -gt 2.5){throw "Line $j moved. $before / $after"}
+            }
+        }else{
+            Compare-Region base-first current-first 0.30 0.24 0.58 0.37
+        }
         return
     }
     & $PSCommandPath -Scene reading -WaitMs 1900 -Restore $state -LightTheme:$LightTheme -Probe import
