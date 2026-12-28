@@ -30,6 +30,25 @@ public static class PickerTest {
     [DllImport("user32",CharSet=CharSet.Unicode)] public static extern bool PostMessage(IntPtr w,int msg,int wp,int lp);
     [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateProcess(string path,StringBuilder cmd,IntPtr ps, IntPtr ts,bool inherit,int flags,IntPtr env,string dir,ref Startup s,out Info info);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr w,StringBuilder text,int n);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr w);
+    [StructLayout(LayoutKind.Sequential)] public struct Rect {public int left,top,right,bottom;}
+    [StructLayout(LayoutKind.Sequential)] struct GUI {public uint size,flags;public IntPtr active,focus,capture,owner,move,caret;public Rect bounds;}
+    [DllImport("user32")] static extern bool GetGUIThreadInfo(int thread,ref GUI info);
+    [DllImport("user32")] static extern bool GetClientRect(IntPtr w,out Rect bounds);
+    public static int Width(IntPtr w){Rect bounds;GetClientRect(w,out bounds);return bounds.right;}
+    [StructLayout(LayoutKind.Sequential)] struct XY {public int x,y;}
+    [DllImport("user32")] static extern bool ClientToScreen(IntPtr w,ref XY pt);
+    public static int ScreenPoint(IntPtr w,int point){
+        var pt=new XY{x=point&65535,y=point>>16};
+        if(!ClientToScreen(w,ref pt))throw new InvalidOperationException();
+        return (pt.y<<16)|(pt.x&65535);
+    }
+    public static bool InSystemMenu(IntPtr w){
+        var info=new GUI();info.size=(uint)Marshal.SizeOf(info);
+        int p; int t=GetWindowThreadProcessId(w,out p);
+        return GetGUIThreadInfo(t,ref info)&&info.owner==w&&(info.flags&8)!=0;
+    }
     public static int Start(string desktop,string path,string dir){
         Startup s=new Startup();s.cb=Marshal.SizeOf(s);s.desktop=desktop;
         Info i;
@@ -41,7 +60,11 @@ public static class PickerTest {
         EnumDesktopWindows(d,(w,unused)=>{
             int pid;GetWindowThreadProcessId(w,out pid);
             if(pid==app){
-                var text=new StringBuilder(256);GetWindowText(w,text,256);
+                var text=new StringBuilder(256);
+                if(title=="#32768"){
+                    if(!IsWindowVisible(w))return true;
+                    GetClassName(w,text,256);
+                }else GetWindowText(w,text,256);
                 if(text.ToString()==title){found=w;return false;}
             }
             return true;
@@ -72,6 +95,37 @@ try{
     $main=Wait-PickerWindow 'TeXeed'
     Start-Sleep -Seconds 2
     $scale=[PickerTest]::GetDpiForWindow($main)/96
+    $width=[PickerTest]::Width($main)/$scale
+    $center=if($width -lt 684){($width-56)/2}else{($width+324)/2}
+    "Window width $width DIP at $scale, caption x $center"
+    $point=[int]($center*$scale)+([int](20*$scale) -shl 16)
+    foreach($path in 'control','client','caption'){
+        if($path -eq 'caption'){
+            $absolute=[PickerTest]::ScreenPoint($main,$point)
+            foreach($msg in 0xa0,0xa4,0xa5){
+                [void][PickerTest]::PostMessage($main,$msg,2,$absolute)
+            }
+        }else{
+            $pos=if($path -eq 'control'){[int](60*$scale)+([int](20*$scale) -shl 16)}else{$point}
+            foreach($msg in 512,516,517){
+                [void][PickerTest]::PostMessage($main,$msg,[int]($msg -eq 516)*2,$pos)
+            }
+        }
+        if($path -eq 'control'){
+            Start-Sleep -Milliseconds 700
+            if([PickerTest]::InSystemMenu($main) -or [PickerTest]::Find($desk,$proc.Id,'#32768') -ne 0){throw 'Menu button opened the system menu'}
+            continue
+        }
+        for($n=0;$n -lt 40;$n++){
+            if([PickerTest]::InSystemMenu($main) -or [PickerTest]::Find($desk,$proc.Id,'#32768') -ne 0){break}
+            Start-Sleep -Milliseconds 100
+        }
+        if($n -eq 40){throw "No native menu at $center DIP"}
+        [void][PickerTest]::PostMessage($main,31,0,0)
+        Start-Sleep -Milliseconds 550
+        if([PickerTest]::Find($desk,$proc.Id,'#32768') -ne 0){throw 'Native system menu remained visible'}
+        "Opened and dismissed the Windows system menu via $path"
+    }
     foreach($test in @(@('打开文档',93),@('新建文档',193))){
         $xy=[int]($test[1]*$scale)+([int](99*$scale) -shl 16)
         foreach($msg in 512,513,514){

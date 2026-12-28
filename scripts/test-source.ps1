@@ -37,6 +37,7 @@ try {
         (Get-FileHash "$root/target/debug/texeed-source-test.exe" -Algorithm SHA256).Hash|Set-Content "$root/target/debug/texeed-source-test.login"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene alt -WaitMs 1800 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene login -WaitMs 1800 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene host -Probe stop -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene host -Probe undo -WaitMs 1800 -LightTheme

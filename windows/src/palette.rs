@@ -24,26 +24,10 @@ pub struct Palette {
     pub preview: Hsla,
     pub code: Hsla,
 }
+pub(crate) mod themes;
 impl Palette {
-    pub fn colors(id: &str) -> impl Fn(&str) -> Hsla + use<> {
-        #[derive(serde::Deserialize)]
-        struct Definition {
-            colors: HashMap<String, String>,
-        }
-        let json = if id == LIGHT {
-            include_str!("../assets/github-light-default.json")
-        } else {
-            include_str!("../assets/ristretto.json")
-        };
-        let theme: Definition = serde_json::from_str(json).unwrap();
-        move |name: &str| {
-            Hsla::from(rgb(
-                u32::from_str_radix(&theme.colors[name][1..], 16).unwrap()
-            ))
-        }
-    }
-    pub fn read(id: &str) -> Self {
-        let c = Self::colors(id);
+    fn read(def: &themes::Definition) -> Self {
+        let c = |name: &str| def.colors[name];
         Self {
             bg: c("EditorBackground"),
             panel: c("SidebarBackground"),
@@ -63,10 +47,12 @@ impl Palette {
             code: c("ChatQuestionBackground"),
         }
     }
-    pub fn install(id: &str, cx: &mut App) -> Self {
-        let p = Self::read(id);
+    pub fn install(def: themes::Definition, cx: &mut App) -> Self {
+        let p = Self::read(&def);
+        let dark = def.dark;
+        cx.set_global(def);
         Theme::change(
-            if id == LIGHT {
+            if !dark {
                 ThemeMode::Light
             } else {
                 ThemeMode::Dark
@@ -120,7 +106,7 @@ impl Palette {
 #[::core::prelude::v1::test]
 fn builtin_colors() {
     for (id, bg, accent) in [(DARK, 0x2c2525, 0xf9cc6c), (LIGHT, 0xffffff, 0x0969da)] {
-        let p = Palette::read(id);
+        let p = Palette::read(&themes::builtin(id));
         assert_eq!(p.bg, Hsla::from(rgb(bg)));
         assert_eq!(p.accent, Hsla::from(rgb(accent)));
     }

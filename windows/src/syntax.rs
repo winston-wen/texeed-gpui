@@ -267,7 +267,7 @@ impl InputHighlighter for Highlighter {
     }
 }
 
-pub fn install(state: &mut EditorState, path: &Path, theme: &str, cx: &mut Context<EditorState>) {
+pub fn install(state: &mut EditorState, path: &Path, cx: &mut Context<EditorState>) {
     let bib = path
         .extension()
         .is_some_and(|s| s.eq_ignore_ascii_case("bib"));
@@ -279,7 +279,7 @@ pub fn install(state: &mut EditorState, path: &Path, theme: &str, cx: &mut Conte
         "latex"
     };
     state.set_highlighter(language, cx);
-    let color = Palette::colors(theme);
+    let color = |k: &str| cx.global::<palette::themes::Definition>().colors[k];
     let colors = [
         "SyntaxCommand",
         "SyntaxComment",

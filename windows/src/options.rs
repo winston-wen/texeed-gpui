@@ -60,7 +60,7 @@ fn percent(z: f32) -> String {
     let s = format!("{:.2}", z * 100.);
     format!("{}%", s.trim_end_matches('0').trim_end_matches('.'))
 }
-pub fn editor_font(settings: &Settings) -> Font {
+pub fn editor_font(settings: &Settings, cx: &App) -> Font {
     let mut families = settings
         .editor_font_family
         .split(',')
@@ -72,13 +72,15 @@ pub fn editor_font(settings: &Settings) -> Font {
     if !fallback.is_empty() {
         face.fallbacks = Some(FontFallbacks(Arc::new(fallback)))
     }
-    if settings.theme_id == palette::DARK && name.eq_ignore_ascii_case("Sarasa Mono SC") {
+    if cx.global::<palette::themes::Definition>().dark
+        && name.eq_ignore_ascii_case("Sarasa Mono SC")
+    {
         face.weight = FontWeight::LIGHT
     }
     face
 }
 
-fn set_name(project: &mut project::Project, raw: &str) -> Result<()> {
+pub(super) fn set_name(project: &mut project::Project, raw: &str) -> Result<()> {
     let name = raw.trim();
     if project.root.as_os_str().is_empty() || name == project.name {
         return Ok(());
@@ -350,7 +352,7 @@ impl Options {
                 s.compress_pdf_whitespace = self.compress;
                 s.auto_width_maximum_cm = limit;
             })?;
-            ws.editor_font = editor_font(&ws.settings);
+            ws.editor_font = editor_font(&ws.settings, cx);
             if self.original.follow_mode != follow {
                 ws.follow = Default::default();
                 if !ws.tabs.is_empty() {

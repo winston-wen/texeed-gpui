@@ -34,6 +34,7 @@ mod source;
 mod storage;
 mod synctex;
 mod syntax;
+mod title;
 mod typeset;
 mod typing;
 mod watch;
@@ -98,8 +99,12 @@ fn main() {
             .as_ref()
             .err()
             .map(|e| format!("配置文件读取失败，已暂停写入。{e:#}"));
-        let settings = settings.unwrap_or_default();
-        let p = Palette::install(&settings.theme_id, cx);
+        let mut settings = settings.unwrap_or_default();
+        let definition = palette::themes::load(&settings.theme_id).unwrap_or_else(|_| {
+            settings.theme_id = palette::DARK.into();
+            palette::themes::builtin(palette::DARK)
+        });
+        let p = Palette::install(definition, cx);
         let bounds = Bounds::centered(None, size(px(1440.), px(920.)), cx);
         let background =
             cfg!(debug_assertions) && std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some();
@@ -124,7 +129,7 @@ fn main() {
             let view = cx.new(|cx| {
                 let mut state = Workspace {
                     p,
-                    editor_font: options::editor_font(&settings),
+                    editor_font: options::editor_font(&settings, cx),
                     settings,
                     writable: error.is_none(),
                     message: error.unwrap_or_default(),
@@ -137,6 +142,7 @@ fn main() {
                     )),
                     tutorial: false,
                     selected: HashSet::new(),
+                    alias: None,
                     nav: Navigation::default(),
                     tabs: vec![],
                     active: 0,
@@ -163,7 +169,10 @@ fn main() {
                 })
                 .detach();
                 cx.observe_window_activation(w, |this: &mut Workspace, w, cx| {
+                    this.nav.alt_down = w.modifiers().alt;
+                    this.nav.alt = false;
                     if !w.is_window_active() {
+                        this.finish_alias(true, false, w, cx);
                         this.nav.close();
                         this.ai.dismiss_math();
                         this.cancel_pointer();
@@ -278,6 +287,7 @@ struct Workspace {
     logo: Arc<Image>,
     tutorial: bool,
     selected: HashSet<PathBuf>,
+    alias: Option<title::Alias>,
     nav: Navigation,
     message: String,
     tabs: Vec<Tab>,
@@ -422,6 +432,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
+        self.finish_alias(true, false, w, cx);
         if !self.finish_history_rename(cx) {
             return false;
         }
@@ -493,19 +504,32 @@ impl Workspace {
                 self.settings(|s| s.remove(&selected))?;
                 self.selected.clear()
             }
-            Cmd::Theme(id) => {
+            Cmd::Theme(selection) => {
+                let change_pdf = selection.is_some();
+                let id = selection.unwrap_or_else(|| self.settings.theme_id.clone());
+                let theme = palette::themes::load(&id)?;
                 self.settings(|s| {
-                    s.theme_id = id.into();
-                    s.invert_pdf_colors = id == palette::DARK
+                    s.theme_id = id;
+                    if change_pdf {
+                        s.invert_pdf_colors = theme.dark
+                    }
                 })?;
+                self.message = format!("主题：{}", theme.name);
+                self.p = Palette::install(theme, cx);
                 for t in &mut self.tabs {
                     t.editor
-                        .update(cx, |e, cx| syntax::install(e, &t.doc.path, id, cx));
-                    t.pages.temporary_inversion = false
+                        .update(cx, |e, cx| syntax::install(e, &t.doc.path, cx));
+                    t.pages.temporary_inversion = false;
                 }
-                self.p = Palette::install(id, cx);
-                self.editor_font = options::editor_font(&self.settings);
+                self.editor_font = options::editor_font(&self.settings, cx);
                 self.update_profile_palette(cx)
+            }
+            Cmd::ThemeFolder => {
+                let path = palette::themes::directory()?;
+                std::fs::create_dir_all(&path)?;
+                std::process::Command::new("explorer.exe")
+                    .arg(path)
+                    .spawn()?;
             }
             Cmd::Wrap => {
                 self.settings(|s| s.word_wrap = !s.word_wrap)?;
@@ -655,18 +679,21 @@ impl Workspace {
             })
             .child(label)
             .when(enabled, |d| {
-                d.tab_index(0)
-                    .cursor_pointer()
-                    .hover(move |d| {
-                        if primary {
-                            d.opacity(0.9)
-                        } else {
-                            d.bg(p.hover)
-                        }
-                    })
-                    .focus(move |d| d.border_color(p.accent))
-                    .active(|d| d.opacity(0.7))
-                    .on_click(cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)))
+                // The compact Back row disappears after activation. Keep
+                // keyboard input routed to the existing workspace focus.
+                d.when(cmd != Cmd::Back, |d| {
+                    d.tab_index(0).focus(move |d| d.border_color(p.accent))
+                })
+                .cursor_pointer()
+                .hover(move |d| {
+                    if primary {
+                        d.opacity(0.9)
+                    } else {
+                        d.bg(p.hover)
+                    }
+                })
+                .active(|d| d.opacity(0.7))
+                .on_click(cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)))
             })
     }
 }
@@ -789,7 +816,9 @@ impl Render for Workspace {
             .children(self.annotation_layer(cx))
             .children(self.ai.popup_layer())
             .children(self.ai.equation_layer(p, w, cx))
-            .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))
+            .when_some(self.nav.panel, |d, panel| {
+                d.children(self.popup(panel, w, cx))
+            })
             .when_some(self.tab_menu, |d, popup| {
                 d.child(self.tab_popup(popup, w, cx))
             })

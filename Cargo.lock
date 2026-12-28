@@ -2286,7 +2286,7 @@ dependencies = [
 
 [[package]]
 name = "gpui_platform_windows"
-version = "0.3.0"
+version = "0.3.0+texeed.2"
 dependencies = [
  "accesskit",
  "accesskit_windows",

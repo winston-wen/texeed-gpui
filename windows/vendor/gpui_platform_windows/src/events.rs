@@ -95,6 +95,29 @@ impl WindowsWindowInner {
             // press, `DefWindowProc` never sees it, so the window is never activated at all.
             // So, let's eagerly activate the window.
             WM_MOUSEACTIVATE => Some(MA_ACTIVATE as isize),
+            // TeXeed paints the caption itself. Dispatch the native system menu
+            // after the initiating GPUI event, preserving device coordinates
+            // on secondary monitors and avoiding a nested GPUI input borrow.
+            WM_SYSCOMMAND if wparam.0 == (SC_MOUSEMENU | HTCAPTION) as usize => {
+                unsafe {
+                    let menu = GetSystemMenu(handle, false);
+                    if !menu.is_invalid() {
+                        let command = TrackPopupMenu(
+                            menu,
+                            TPM_RIGHTBUTTON | TPM_RETURNCMD,
+                            lparam.signed_loword().into(),
+                            lparam.signed_hiword().into(),
+                            None,
+                            handle,
+                            None,
+                        ).0;
+                        if command != 0 {
+                            PostMessageW(Some(handle), WM_SYSCOMMAND, WPARAM(command as usize), LPARAM(0)).log_err();
+                        }
+                    }
+                }
+                Some(0)
+            }
             WM_ACTIVATE => self.handle_activate_msg(wparam),
             WM_CREATE => self.handle_create_msg(handle),
             WM_MOVE => self.handle_move_msg(handle, lparam),

@@ -141,7 +141,11 @@ impl Workspace {
             .and_then(|t| t.pdf.as_ref().map(|p| (t, p)))
             .filter(|(_, p)| p.file.is_file() && !p.pages.is_empty())
             .context("请先编译生成 PDF，再打印或查看打印预览。")?;
-        let current = tab.pages.current.saturating_sub(1).min(pdf.pages.len() - 1);
+        let current = tab
+            .visible_pdf_page()
+            .unwrap_or(tab.pages.current)
+            .saturating_sub(1)
+            .min(pdf.pages.len() - 1);
         let sizes = pdf
             .pages
             .iter()

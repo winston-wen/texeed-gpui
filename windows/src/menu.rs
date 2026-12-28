@@ -1,5 +1,5 @@
 use super::*;
-use palette::{DARK, LIGHT};
+use palette::themes;
 
 pub const TITLES: [&str; 6] = [
     "文件(F)",
@@ -45,7 +45,8 @@ pub enum Cmd {
     Indent,
     Outdent,
     Format,
-    Theme(&'static str),
+    Theme(Option<String>),
+    ThemeFolder,
     Wrap,
     Sidebar,
     Fullscreen,
@@ -77,21 +78,40 @@ pub enum Cmd {
 #[derive(Default)]
 pub struct Navigation {
     pub alt: bool,
+    pub alt_down: bool,
     pub revealed: bool,
     pub group: Option<usize>,
     pub panel: Option<Panel>,
     pub row: Option<usize>,
     pub parent_row: Option<usize>,
+    scroll: [ScrollHandle; 2],
+    themes: std::cell::OnceCell<Vec<(String, String)>>,
 }
 impl Navigation {
     pub fn close(&mut self) {
-        *self = Self::default()
+        *self = Self {
+            alt_down: self.alt_down,
+            ..Self::default()
+        }
+    }
+    // Releasing a chord one key at a time must never re-arm Alt.
+    fn change_modifiers(&mut self, m: Modifiers) -> bool {
+        let held = std::mem::replace(&mut self.alt_down, m.alt);
+        let released = std::mem::take(&mut self.alt) && !m.modified() && !m.shift;
+        self.alt = m.alt && !held && !m.shift && !m.control && !m.platform;
+        released
     }
     pub fn show(&mut self, panel: Panel) {
         if let Panel::Group(i) = panel {
             self.group = Some(i)
         }
-        self.parent_row = self.row;
+        if self.panel != Some(panel) {
+            if panel == Panel::Themes {
+                self.themes.take();
+            }
+            self.scroll[usize::from(panel.sub())] = ScrollHandle::default();
+            self.parent_row = self.row;
+        }
         self.panel = Some(panel);
         self.revealed = true;
         self.row = None;
@@ -119,6 +139,40 @@ impl Navigation {
                 self.row = self.group;
             }
             _ => self.close(),
+        }
+    }
+}
+impl Panel {
+    fn sub(self) -> bool {
+        matches!(
+            self,
+            Self::Themes | Self::Recent | Self::Export | Self::Chats
+        )
+    }
+}
+#[derive(Clone, Copy, Debug)]
+struct Sheet {
+    x: f32,
+    y: f32,
+    width: f32,
+    parent: bool,
+}
+impl Sheet {
+    fn cascade(self, width: f32, height: f32, wanted: f32, offset: f32, content: f32) -> Self {
+        let right = width - self.x - self.width - 6.;
+        let left = self.x - 6.;
+        let flip = right < wanted && left > right;
+        let span = if flip { left } else { right };
+        let size = wanted.min(span);
+        Self {
+            x: if flip {
+                self.x - size
+            } else {
+                self.x + self.width
+            },
+            y: (BAR + offset).min(height - content - 6.).max(BAR),
+            width: size,
+            parent: false,
         }
     }
 }
@@ -260,10 +314,18 @@ impl Workspace {
                 .map(|i| Row::new(self.ai.title(i), "", Chat(i)))
                 .collect(),
             P::Group(_) => vec![],
-            P::Themes => vec![
-                r("One Dark Pro Ristretto", "", Theme(DARK)).checked(s.theme_id == DARK),
-                r("GitHub Light Default", "", Theme(LIGHT)).checked(s.theme_id == LIGHT),
-            ],
+            P::Themes => self
+                .nav
+                .themes
+                .get_or_init(themes::list)
+                .iter()
+                .map(|(id, name)| r(name, "", Theme(Some(id.clone()))).checked(s.theme_id == *id))
+                .chain([
+                    Row::rule(),
+                    r("重新加载当前主题", "", Theme(None)),
+                    r("打开主题文件夹", "", ThemeFolder),
+                ])
+                .collect(),
             P::Recent => s
                 .recent_projects
                 .iter()
@@ -300,10 +362,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let m = event.modifiers;
-        if m.alt {
-            self.nav.alt = !m.shift && !m.control && !m.platform
-        } else if std::mem::take(&mut self.nav.alt) && !m.modified() {
+        if self.nav.change_modifiers(event.modifiers) {
             self.nav
                 .toggle(w.viewport_size().width < px(NARROW), w.is_fullscreen());
             cx.notify()
@@ -346,6 +405,11 @@ impl Workspace {
                         _ => cur.map_or(len - 1, |i| (i + len - 1) % len),
                     };
                     self.nav.row = Some(choices[next]);
+                    if let Some(panel) = self.nav.panel {
+                        let back = narrow && panel != Panel::Top;
+                        self.nav.scroll[usize::from(panel.sub())]
+                            .scroll_to_item(choices[next] + usize::from(back));
+                    }
                 }
             }
             "right" if matches!(action, Some(Cmd::Panel(_))) => {
@@ -383,6 +447,17 @@ impl Workspace {
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
         self.nav.alt = false;
+        if self.alias.is_some() {
+            match event.keystroke.key.as_str() {
+                "enter" | "escape" => {
+                    self.finish_alias(event.keystroke.key == "enter", true, w, cx);
+                    cx.stop_propagation();
+                    w.prevent_default()
+                }
+                _ => {}
+            }
+            return;
+        }
         if self.annotation_key(&event.keystroke, w, cx) {
             cx.stop_propagation();
             w.prevent_default();
@@ -432,7 +507,7 @@ impl Workspace {
             cx.stop_propagation();
             w.prevent_default();
             return;
-        } else if k == "escape" && self.clear_filter(w, cx) {
+        } else if k == "escape" && !self.nav.revealed && self.clear_filter(w, cx) {
         } else if self.tab_menu.is_some() {
             if !event.is_held || matches!(k, "up" | "down") {
                 self.popup_key(k, w, cx)
@@ -546,7 +621,11 @@ impl Workspace {
             .h(px(BAR))
             .bg(p.panel)
             .on_close_window(cx.listener(|this, _, w, cx| this.run(Cmd::Exit, w, cx)))
-            .child(img(self.logo.clone()).size(px(24.)));
+            .child(
+                div()
+                    .on_mouse_up(MouseButton::Right, cx.listener(Self::system_menu))
+                    .child(img(self.logo.clone()).size(px(24.))),
+            );
         for (i, name) in TITLES.iter().enumerate() {
             if narrow && i > 0 {
                 break;
@@ -562,9 +641,14 @@ impl Workspace {
                     .h(px(28.))
                     .rounded_sm()
                     .text_color(p.muted)
-                    .when(self.nav.group == Some(i), |d| {
-                        d.bg(p.hover).text_color(p.ink)
-                    })
+                    .when(
+                        if narrow {
+                            self.nav.panel.is_some()
+                        } else {
+                            self.nav.group == Some(i)
+                        },
+                        |d| d.bg(p.hover).text_color(p.ink),
+                    )
                     .hover(move |d| d.bg(p.hover).text_color(p.ink))
                     .child(if narrow { "☰" } else { *name })
                     .on_click(cx.listener(move |this, _, _, cx| {
@@ -587,44 +671,74 @@ impl Workspace {
                     })),
             );
         }
-        bar.child(
-            div()
-                .flex_1()
-                .min_w_0()
-                .truncate()
-                .text_center()
-                .text_size(px(13.))
-                .text_color(p.muted)
-                .child(self.caption()),
-        )
+        bar.child(self.caption_view(cx))
     }
-    pub fn popup(&self, panel: Panel, w: &Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let p = self.p;
-        let width: f32 = w.viewport_size().width.into();
+    pub fn popup(&self, panel: Panel, w: &Window, cx: &mut Context<Self>) -> Vec<AnyElement> {
+        let width = f32::from(w.viewport_size().width);
         let narrow = width < NARROW;
-        let size: f32 = if narrow {
-            420.
-        } else if panel == Panel::Recent {
-            560.
+        let group = self.nav.group.unwrap_or_default();
+        let paired = !narrow && panel.sub();
+        let size = if narrow {
+            420.0_f32.min(width - 12.)
         } else {
             260.
         };
-        let size = size.min(width - 12.);
-        let left = if narrow {
-            6.
-        } else {
-            (36. + 70. * self.nav.group.unwrap_or_default() as f32).min(width - size - 6.)
+        let base = Sheet {
+            x: if narrow {
+                6.
+            } else {
+                (36. + 70. * group as f32).min(width - size - 6.)
+            },
+            y: BAR,
+            width: size,
+            parent: paired,
         };
         let rows = self.rows(panel, w.is_fullscreen(), cx);
-        let sub = matches!(
-            panel,
-            Panel::Themes | Panel::Recent | Panel::Export | Panel::Chats
-        );
+        let mut layers = vec![];
+        let mut target = base;
+        if paired {
+            let parent = Panel::Group(group);
+            let list = self.rows(parent, w.is_fullscreen(), cx);
+            let height = |r: &Row| if r.cmd.is_none() { 9. } else { 28. };
+            let offset = list
+                .iter()
+                .take_while(|r| r.cmd != Some(Cmd::Panel(panel)))
+                .map(height)
+                .sum::<f32>()
+                + f32::from(self.nav.scroll[0].offset().y);
+            target = base.cascade(
+                width,
+                f32::from(w.viewport_size().height),
+                if panel == Panel::Recent { 560. } else { 260. },
+                offset,
+                10. + rows.iter().map(height).sum::<f32>(),
+            );
+            layers.push(self.sheet(parent, list, base, w, cx).into_any_element());
+        }
+        layers.push(self.sheet(panel, rows, target, w, cx).into_any_element());
+        layers
+    }
+    fn sheet(
+        &self,
+        panel: Panel,
+        rows: Vec<Row>,
+        placement: Sheet,
+        w: &Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.p;
+        let narrow = w.viewport_size().width < px(NARROW);
+        let selected = if placement.parent {
+            self.nav.parent_row
+        } else {
+            self.nav.row
+        };
+        let depth = usize::from(panel.sub());
         div()
             .absolute()
-            .top(px(BAR))
-            .left(px(left))
-            .w(px(size))
+            .top(px(placement.y))
+            .left(px(placement.x))
+            .w(px(placement.width))
             .occlude()
             .shadow_lg()
             .border_1()
@@ -634,10 +748,11 @@ impl Workspace {
             .p_1()
             .child(
                 div()
-                    .id("menu-list")
+                    .id(("menu-list", depth))
+                    .track_scroll(&self.nav.scroll[depth])
                     .max_h(w.viewport_size().height - px(BAR + 16.))
                     .overflow_y_scroll()
-                    .when(sub || (narrow && panel != Panel::Top), |d| {
+                    .when(narrow && panel != Panel::Top, |d| {
                         d.child(self.button("← 返回", Cmd::Back, true, cx))
                     })
                     .children(rows.into_iter().enumerate().map(|(i, r)| {
@@ -658,7 +773,7 @@ impl Workspace {
                             .px_2()
                             .rounded_sm()
                             .text_color(if enabled { p.ink } else { p.disabled })
-                            .when(self.nav.row == Some(i) && enabled, |d| d.bg(p.hover))
+                            .when(selected == Some(i) && enabled, |d| d.bg(p.hover))
                             .child(div().w(px(22.)).text_color(p.accent).child(if r.checked {
                                 "✓"
                             } else {
@@ -672,10 +787,28 @@ impl Workspace {
                                     .child(key),
                             )
                             .when(enabled, |d| {
+                                let submenu = match &cmd {
+                                    Cmd::Panel(sub) if !narrow && sub.sub() => Some(*sub),
+                                    _ => None,
+                                };
                                 d.on_hover(cx.listener(move |this, over, _, cx| {
-                                    if *over {
-                                        this.nav.row = Some(i);
-                                        cx.notify()
+                                    if !*over {
+                                        return;
+                                    }
+                                    if let Some(sub) = submenu {
+                                        if this.nav.panel != Some(sub) {
+                                            this.nav.row = Some(i);
+                                            this.nav.show(sub);
+                                            cx.notify()
+                                        }
+                                    } else {
+                                        if placement.parent {
+                                            this.nav.back(false)
+                                        }
+                                        if placement.parent || this.nav.row != Some(i) {
+                                            this.nav.row = Some(i);
+                                            cx.notify()
+                                        }
                                     }
                                 }))
                                 .on_click(
@@ -703,4 +836,34 @@ fn alt_navigation() {
     assert_eq!(nav.panel, Some(Panel::Top));
     nav.back(true);
     assert_eq!(nav.panel, None);
+}
+
+#[::core::prelude::v1::test]
+fn only_an_uninterrupted_alt_gesture_can_toggle_the_menu() {
+    let mut nav = Navigation::default();
+    let alt = Modifiers {
+        alt: true,
+        ..Default::default()
+    };
+    let empty = Modifiers::default();
+    for second in [
+        Modifiers { shift: true, ..alt },
+        Modifiers {
+            control: true,
+            ..alt
+        },
+        Modifiers {
+            platform: true,
+            ..alt
+        },
+    ] {
+        for m in [alt, second, alt, empty, second, alt, empty] {
+            assert!(!nav.change_modifiers(m))
+        }
+    }
+    assert!(!nav.change_modifiers(alt));
+    nav.close();
+    assert!(!nav.change_modifiers(empty));
+    assert!(!nav.change_modifiers(alt));
+    assert!(nav.change_modifiers(empty));
 }

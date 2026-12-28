@@ -1,4 +1,29 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f3") && std::path::Path::new("alt-test").is_file(){
+    let chord=k=="f2";
+    let access=k=="f3";
+    w.defer(cx,move|w,cx|{
+        let alt=Modifiers{alt:true,..Default::default()};
+        let mut send=|modifiers| {
+            w.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent{
+                modifiers,capslock:Default::default()
+            }),cx);
+        };
+        send(alt);
+        if chord {
+            send(Modifiers{shift:true,..alt});
+            send(alt);
+        }
+        if access {
+            w.dispatch_keystroke(Keystroke::parse("alt-v").unwrap(),cx);
+        }
+        w.dispatch_event(PlatformInput::ModifiersChanged(ModifiersChangedEvent{
+            modifiers:Default::default(),capslock:Default::default()
+        }),cx);
+    });
+    cx.stop_propagation();
+    return
+}
 if matches!(k,"f1"|"f2"|"f3") && std::path::Path::new("paste-test").is_file(){
     std::fs::write("paste-test",k).unwrap();
     w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-v").unwrap(),cx);});

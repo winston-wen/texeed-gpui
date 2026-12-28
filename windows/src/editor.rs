@@ -123,7 +123,6 @@ impl Workspace {
         Ok(())
     }
     pub fn attach(&mut self, doc: Document, w: &mut Window, cx: &mut Context<Self>) -> usize {
-        let theme = &self.settings.theme_id;
         let editor = cx.new(|cx| {
             let mut state = EditorState::new(w, cx)
                 .line_number(true)
@@ -131,7 +130,7 @@ impl Workspace {
                 .auto_close(false)
                 .soft_wrap(self.settings.word_wrap)
                 .default_value(doc.text.clone());
-            syntax::install(&mut state, &doc.path, theme, cx);
+            syntax::install(&mut state, &doc.path, cx);
             state.lsp_mut().completion_menu.max_width = px(360.);
             state
         });
@@ -551,6 +550,7 @@ impl Workspace {
                 let weak = cx.weak_entity();
                 let id = tab.editor.entity_id();
                 let wheel = weak.clone();
+                let visible = weak.clone();
                 let last = tab.pages.zoom.last;
                 // The cache can finish before the window has reached its final
                 // size. Capture the old paper point before GPUI relays out the
@@ -611,7 +611,32 @@ impl Workspace {
                         }
                         w.insert_hitbox(Bounds::new(b.origin, size), HitboxBehavior::Normal)
                     },
-                    move |_, hit, w, _| {
+                    move |_, hit, w, cx| {
+                        // Cropping, zoom and scrollbar drags can all change the
+                        // nearest page without generating a wheel event. Query
+                        // the measured children, not the previous frame.
+                        let different = visible
+                            .read_with(cx, |ws, _| {
+                                ws.tabs
+                                    .get(i)
+                                    .filter(|t| t.editor.entity_id() == id)
+                                    .is_some_and(|t| {
+                                        t.visible_pdf_page().is_some_and(|n| n != t.pages.current)
+                                    })
+                            })
+                            .unwrap_or(false);
+                        if different {
+                            w.on_next_frame(move |w, cx| {
+                                let _ = visible.update(cx, |ws, cx| {
+                                    if let Some(t) = ws.tabs.get_mut(i)
+                                        && t.editor.entity_id() == id
+                                        && let Some(n) = t.visible_pdf_page()
+                                    {
+                                        t.pages.set_visible(n, w, cx);
+                                    }
+                                });
+                            });
+                        }
                         // Native scroll is applied before div.on_scroll. Consume
                         // modified wheel events during capture, before it moves.
                         w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {

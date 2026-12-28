@@ -1,4 +1,4 @@
-param([ValidateSet('legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('alt','title','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
@@ -249,6 +249,12 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content $file @('\documentclass{article}','\begin{document}','Page one.\newpage','\input{part}','\newpage Page three.','\end{document}') -Encoding utf8NoBOM
         Set-Content "$project/part.tex" @('% child','Second page.') -Encoding utf8NoBOM
     }
+    if($Scene -eq 'print'){
+        # Keep the viewport center inside page one after automatic margin
+        # cropping. Three nearly blank pages can all fit in half a pane.
+        $body=('Detailed sample for print preview.\par'+"`n")*23
+        (Get-Content $file -Raw).Replace('\end{document}',$body+'\end{document}') | Set-Content $file
+    }
     if($Scene -eq 'print' -and $Probe -eq 'keys'){
         $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
         Set-Content "$fixture/print-test" 'Printing with Ctrl+P'
@@ -359,6 +365,26 @@ if($Scene -eq 'legacy'){
         if($Probe -eq 'send'){Set-Content "$state/legacy-test" 'send'}
     }
     $file=Join-Path $state $(if($Restore){'renamed/main.tex'}else{'renamed/note.md'})
+    $startArgs.ArgumentList='"'+$file+'"'
+}
+if($Scene -eq 'title'){
+    $project=Join-Path $state 'project'
+    $file=Join-Path $project 'note.md'
+    if($Probe -eq 'themes'){
+        $theme="$state/app/Themes/bamboo.json"
+        if(!$Restore){
+            New-Item "$state/app/Themes" -ItemType Directory -Force|Out-Null
+            Copy-Item $exe "$state/app/texeed.exe"
+            Set-Content $theme '{"id":"bamboo","name":"青竹","isDark":true,"colors":{"EditorBackground":"#204634","Accent":"#75FFC8"}}' -Encoding utf8NoBOM
+            Set-Content "$state/app/Themes/invalid.json" '{"id":"invalid","name":"无效主题","isDark":true,"colors":{"Invalid":"#ffeeff"}}' -Encoding utf8NoBOM
+        }
+        $exe="$state/app/texeed.exe"
+    }
+    if(!$Restore){
+        New-Item -ItemType Directory "$project/.texeed" -Force|Out-Null
+        Set-Content $file '# 原有项目'
+        Set-Content "$project/.texeed/project.json" '{"Name":"例题","Extra":37}' -Encoding utf8NoBOM
+    }
     $startArgs.ArgumentList='"'+$file+'"'
 }
 if($Scene -in 'budget','proof'){
@@ -2618,7 +2644,105 @@ try{
         Save-Frame 'saved'
         if($early -or !(Get-Content $file -First 1).StartsWith(' ')){throw 'Expected a pending draft followed by live save'}
     }
-    if($Scene -eq 'narrow'){Send-WindowClick 540 730;Save-Frame 'next'}
+    if($Scene -eq 'narrow'){
+        Send-WindowClick 540 730
+        Save-Frame next
+        Send-WindowClick 54 20
+        Save-Frame top
+        Send-WindowClick 158 114
+        Save-Frame view
+        Send-WindowClick 156 86
+        Save-Frame themes
+        Send-WindowKey 27
+        Save-Frame back
+        Send-WindowClick 88 58
+        Save-Frame parent
+        Send-WindowKey 27
+        Save-Frame closed
+    }
+    if($Scene -eq 'alt'){
+        Set-Content "$fixture/alt-test" 'keys'
+        Send-WindowKey 113
+        Save-Frame chord
+        Send-WindowKey 112
+        Save-Frame focused
+        Send-WindowKey 40
+        Save-Frame opened
+        Send-WindowKey 112
+        Save-Frame hidden
+        Send-WindowKey 114
+        Save-Frame view
+        Send-WindowKey 39
+        Save-Frame cascade
+        Send-WindowKey 37
+        Save-Frame parent
+        Send-WindowClick 663 18
+        Save-Frame dismissed
+    }
+    if($Scene -eq 'title' -and $Probe -eq 'themes' -and !$Restore){
+        function Show-Themes{
+            Send-WindowClick 207 20
+            Send-Pointer 0x200 0 222 57
+            Start-Sleep -Milliseconds 500
+        }
+        Show-Themes
+        Save-Frame choices
+        Send-WindowClick 504 115
+        Save-Frame custom
+        $prefs=Get-Content "$state/settings.json" -Raw | ConvertFrom-Json
+        if($prefs.ThemeId -ne 'bamboo' -or !$prefs.InvertPdfColors){throw 'Custom dark theme not applied'}
+        $lightThemeFile='{"id":"bamboo","name":"青竹","isDark":false,"colors":{"EditorBackground":"#FFF4DD","EditorForeground":"#113023","Ink":"#113023","PanelBackground":"#F9EDD8","SidebarBackground":"#E2EADB","Muted":"#396258","Accent":"#126549","ChatQuestionBackground":"#EAE8D8"}}'
+        Set-Content $theme $lightThemeFile -Encoding utf8NoBOM
+        Show-Themes
+        Send-WindowClick 524 152
+        Save-Frame reloaded
+        Show-Themes
+        Set-Content $theme '{"id":"bamboo","name":"失败","colors":{"Invalid":"#000000"}}' -Encoding utf8NoBOM
+        Send-WindowClick 524 152
+        Save-Frame rejected
+        Set-Content $theme $lightThemeFile -Encoding utf8NoBOM
+    }
+    if($Scene -eq 'title' -and $Probe -ne 'themes' -and !$Restore){
+        function Edit-Alias([string]$Name){
+            $xy=([int](760*$scale))+([int](20*$scale) -shl 16)
+            [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
+            foreach($click in 1..2){
+                [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
+                [void][WindowCheck]::PostMessage($hwnd,0x202,0,$xy)
+                Start-Sleep -Milliseconds 65
+            }
+            Start-Sleep -Milliseconds 540
+            if($Name){Send-ChatText $Name}else{Send-WindowKey 8}
+        }
+        function Check-Alias([string]$Name){
+            $data=Get-Content "$project/.texeed/project.json" -Raw|ConvertFrom-Json
+            if($data.Name -ne $Name -or $data.Extra -ne 37){throw "Expected alias '$Name', found '$($data.Name)'"}
+        }
+        Edit-Alias '第一章'
+        Save-Frame typing
+        Send-WindowKey 13
+        Save-Frame saved
+        Check-Alias '第一章'
+        Edit-Alias '撤回'
+        Send-WindowKey 27
+        Save-Frame cancel
+        Check-Alias '第一章'
+        Edit-Alias ''
+        Send-WindowClick 480 123
+        Save-Frame folder
+        Check-Alias ''
+        Send-WindowClick 207 20
+        Save-Frame view
+        Send-Pointer 0x200 0 222 57
+        Start-Sleep -Milliseconds 450
+        Save-Frame cascade
+        foreach($x in 285,390,430,439,466,490){
+            Send-Pointer 0x200 0 $x 57
+            Start-Sleep -Milliseconds 70
+        }
+        Send-WindowClick 497 87
+        Save-Frame chosen
+    }
     if($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
     if($Scene -eq 'light'){Send-WindowClick 55 668;Save-Frame 'selection';Send-WindowClick 198 672;Save-Frame 'removed'}
     if($Scene -eq 'editing'){[void][WindowCheck]::PostMessage($hwnd,0x102,37,1);Start-Sleep -Milliseconds 400;Save-Frame 'edited';Start-Sleep -Milliseconds 4000;Save-Frame 'failure';if(!(Get-Content -LiteralPath $file -First 1).StartsWith('%')){throw 'Live save missing'}}
@@ -2648,6 +2772,7 @@ if($Scene -eq 'instant'){
     if(!$actual.Replace([string][char]13,'').Contains("结尾。继续`n`n另起一段")){throw "Wrong paragraph separator"}
 }
 $settings=Get-Content "$state/settings.json" -Raw | ConvertFrom-Json
+if($Scene -eq 'title' -and $Probe -ne 'themes' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme cascade did not change the theme'}
 if($Scene -eq 'keyboard' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme did not change'}
 if($Scene -eq 'light' -and $settings.RecentProjects.Count -ne 0){throw 'Recent items not removed'}
 
@@ -2668,6 +2793,11 @@ function Get-AnswerRows([string]$Name){
         }
     }finally{$image.Dispose()}
 }
+function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]$W,[double]$H,[bool]$Equal=$true){
+    $first=Get-PreviewPixels $From $X $Y $W $H
+    $last=Get-PreviewPixels $To $X $Y $W $H
+    if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
 function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[double]$W=0.337,[double]$H=0.82){
     $image=[Drawing.Bitmap]::new("$fixture/$Name.png")
     try{
@@ -2681,6 +2811,35 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
+}
+if($Scene -eq 'alt'){
+    Compare-Region initial chord 0.03 0 0.42 0.42
+    Compare-Region initial focused 0.03 0 0.06 0.05 $false
+    Compare-Region initial opened 0.04 0.06 0.17 0.25 $false
+    Compare-Region initial hidden 0.03 0 0.42 0.42
+    Compare-Region initial view 0.165 0.07 0.16 0.14 $false
+    Compare-Region view cascade 0.39 0.06 0.15 0.17 $false
+    Compare-Region view parent 0.16 0.06 0.18 0.15
+    Compare-Region initial dismissed 0.03 0 0.42 0.42
+}
+if($Scene -eq 'narrow'){
+    Compare-Region next top 0.04 0.08 0.4 0.16 $false
+    Compare-Region top view 0.04 0.08 0.4 0.16 $false
+    Compare-Region view themes 0.04 0.08 0.4 0.16 $false
+    Compare-Region view back 0.06 0.18 0.43 0.057
+    Compare-Region view back 0.06 0.105 0.43 0.02 $false
+    Compare-Region top parent 0.06 0.18 0.43 0.08
+    Compare-Region next closed 0.04 0.08 0.54 0.31
+}
+if($Scene -eq 'title' -and $Probe -eq 'themes'){
+    if(!$settings.InvertPdfColors -or $settings.ThemeId -ne 'bamboo'){throw 'Reload changed PDF inversion or settings'}
+    if(!$Restore){
+        Compare-Region initial custom 0.51 0.28 0.22 0.21 $false
+        Compare-Region custom reloaded 0.51 0.28 0.22 0.21 $false
+        Compare-Region reloaded rejected 0.51 0.28 0.22 0.21
+        & $PSCommandPath -Scene title -WaitMs 1500 -Probe themes -Restore $state
+        Compare-Region reloaded restored 0.51 0.28 0.22 0.21
+    }
 }
 if($Scene -eq 'legacy'){
     & "$PSScriptRoot/legacy-fixture.ps1" -State $state -Verify
@@ -2696,11 +2855,7 @@ if($Scene -eq 'editing' -and (Get-PreviewPixels 'initial') -ne (Get-PreviewPixel
     throw 'The last successfully rendered PDF changed after a compilation error'
 }
 
-function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]$W,[double]$H,[bool]$Equal=$true){
-    $first=Get-PreviewPixels $From $X $Y $W $H
-    $last=Get-PreviewPixels $To $X $Y $W $H
-    if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
-}
+
 if($Scene -eq 'budget'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state budget
     if($LASTEXITCODE){throw 'Summary did not match source context'}

@@ -157,8 +157,11 @@ impl Navigation {
         {
             i += 1
         }
-        if self.current != i + 1 {
-            self.current = i + 1;
+        self.set_visible(i + 1, w, cx)
+    }
+    pub fn set_visible(&mut self, page: usize, w: &mut Window, cx: &mut Context<Workspace>) {
+        if self.current != page {
+            self.current = page;
             if !self.edited(cx) {
                 self.display(w, cx)
             }
@@ -399,4 +402,13 @@ fn dark_palette_preserves_alpha_and_channel_order() {
         pixels,
         [200, 204, 216, 255, 37, 37, 44, 255, 37, 37, 216, 42]
     );
+}
+
+impl Tab {
+    pub(super) fn visible_pdf_page(&self) -> Option<usize> {
+        let pdf = self.pdf.as_ref()?;
+        self.pages
+            .anchor(&pdf.pages, self.pages.scroll.bounds().center())
+            .map(|a| a.page + 1)
+    }
 }
