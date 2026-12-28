@@ -12,10 +12,13 @@ use std::{
 };
 
 type Outcome = Result<Asset, SharedString>;
+type Report = Result<(), SharedString>;
+type Reply = futures_channel::oneshot::Sender<Report>;
 #[derive(Default)]
 struct State {
     pending: VecDeque<Formula>,
     waiting: HashMap<Formula, Vec<Target>>,
+    reports: HashMap<Formula, Vec<Reply>>,
     ready: HashMap<Formula, Outcome>,
     order: VecDeque<Formula>,
     bytes: usize,
@@ -30,6 +33,9 @@ fn size(v: &Outcome) -> usize {
 impl State {
     fn push(&mut self, key: Formula, value: Outcome) -> Vec<Target> {
         let waiting = self.waiting.remove(&key).unwrap_or_default();
+        for sender in self.reports.remove(&key).unwrap_or_default() {
+            let _ = sender.send(value.as_ref().map(|_| ()).map_err(Clone::clone));
+        }
         self.bytes += size(&value);
         self.order.push_back(key.clone());
         self.ready.insert(key, value);
@@ -83,6 +89,26 @@ fn render(batch: &[Formula]) -> Vec<Outcome> {
     }
 }
 pub fn request(key: &Formula, target: &Target, cx: &mut App) -> Option<Outcome> {
+    enqueue(key, Some(target), cx)
+}
+// A proofread request shares the rendering queue with visible rows. The
+// caller waits on a reply, without polling the window or retaining a row.
+pub(crate) fn check(key: &Formula, cx: &mut App) -> futures_channel::oneshot::Receiver<Report> {
+    let (tx, rx) = futures_channel::oneshot::channel();
+    if let Some(outcome) = enqueue(key, None, cx) {
+        let _ = tx.send(outcome.map(|_| ()));
+    } else {
+        cx.global::<Pool>()
+            .0
+            .borrow_mut()
+            .reports
+            .entry(key.clone())
+            .or_default()
+            .push(tx);
+    }
+    rx
+}
+fn enqueue(key: &Formula, target: Option<&Target>, cx: &mut App) -> Option<Outcome> {
     if !cx.has_global::<Pool>() {
         cx.set_global(Pool::default())
     }
@@ -92,12 +118,16 @@ pub fn request(key: &Formula, target: &Target, cx: &mut App) -> Option<Outcome> 
             return Some(hit.clone());
         }
         if let Some(waiters) = state.waiting.get_mut(key) {
-            if !waiters.iter().any(|t| t.same(target)) {
+            if let Some(target) = target
+                && !waiters.iter().any(|t| t.same(target))
+            {
                 waiters.push(target.clone());
             }
             return None;
         }
-        state.waiting.insert(key.clone(), vec![target.clone()]);
+        state
+            .waiting
+            .insert(key.clone(), target.cloned().into_iter().collect());
         state.pending.push_back(key.clone());
         if state.workers >= 2 {
             return None;

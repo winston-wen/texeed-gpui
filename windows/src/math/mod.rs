@@ -1,6 +1,7 @@
 mod breaks;
 pub(crate) use breaks::spaced;
 mod cache;
+pub(crate) use cache::check;
 pub(crate) mod notation;
 pub(crate) use tex::{Asset, Formula, compile};
 mod reference;

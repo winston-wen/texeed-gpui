@@ -44,18 +44,27 @@ fn prepare(source: &str, args: &Value) -> Result<Option<Replacement>> {
 fn check_markdown(old: &str, next: &str) -> Result<()> {
     use math::notation::{scan, unclosed};
     ensure!(
+        crate::markdown::open_fences(next) <= crate::markdown::open_fences(old),
+        "新增的代码围栏未闭合，请在代码结束处补齐对应围栏。"
+    );
+    ensure!(
         !unclosed(next) || unclosed(old),
         "Markdown 数学定界符未闭合，请修正格式。"
     );
-    let before = scan(std::iter::once(old))
+    let mut before = scan(std::iter::once(old))
         .into_iter()
         .filter_map(|t| t.formula)
         .collect::<std::collections::HashSet<_>>();
     let mut changed = scan(std::iter::once(next))
         .into_iter()
         .filter_map(|t| t.formula)
-        .filter(|f| !before.contains(f))
+        .filter(|f| before.insert(f.clone()))
+        .take(257)
         .collect::<Vec<_>>();
+    ensure!(
+        changed.len() <= 256,
+        "本次更改的公式超过 256 个，无法一次校对。"
+    );
     while let Some(f) = changed.pop() {
         let mut batch = vec![f];
         while batch.len() < 24
@@ -339,6 +348,26 @@ impl Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn protect_markdown_before_any_write() {
+        assert!(
+            check_markdown("", "~~~rust\n$ab")
+                .unwrap_err()
+                .to_string()
+                .contains("代码围栏")
+        );
+        assert!(check_markdown("", "~~~rust\n$ab\n~~~").is_ok());
+        assert!(check_markdown("~~~rust", "~~~rust\n内容").is_ok());
+        assert!(check_markdown("", "~~~rust\n~~~js\n~~~").is_err());
+        assert!(check_markdown("$bad$", "$bad$ ".repeat(300).as_str()).is_ok());
+        let many = (0..257).map(|i| format!("$x{i}$ ")).collect::<String>();
+        assert!(
+            check_markdown("", &many)
+                .unwrap_err()
+                .to_string()
+                .contains("256")
+        );
+    }
     #[::core::prelude::v1::test]
     fn reject_overlapping_matches_and_invalid_hash() -> Result<()> {
         assert!(prepare("aaa", &json!({"old_text":"aa","new_text":"b"})).is_err());

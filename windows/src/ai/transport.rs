@@ -11,7 +11,7 @@ pub(super) enum Progress {
     Delta(String),
     Reset,
 }
-type Stream = UnboundedSender<Progress>;
+pub(super) type Stream = UnboundedSender<Progress>;
 const MAX_EVENT: usize = 8_000_000;
 const MAX_TEXT: usize = 200_000;
 
@@ -214,7 +214,12 @@ async fn request(
     }
     Ok(v)
 }
-async fn retry(url: &str, key: &str, body: &[u8], out: &Stream, guidance: bool) -> Result<Value> {
+pub(super) async fn retry(
+    connection: &send::Connection,
+    body: &[u8],
+    out: &Stream,
+    guidance: bool,
+) -> Result<Value> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(30))
@@ -227,7 +232,9 @@ async fn retry(url: &str, key: &str, body: &[u8], out: &Stream, guidance: bool) 
         } else {
             status(out, format!("正在重试 · 第 {attempt} 次"))
         }
-        let error = match request(&client, url, key, body, out).await {
+        let target = connection.clone();
+        let (url, key) = tokio::task::spawn_blocking(move || target.endpoint()).await??;
+        let error = match request(&client, &url, &key, body, out).await {
             Ok(v) => return Ok(v),
             Err(e) => e,
         };
@@ -254,8 +261,7 @@ async fn retry(url: &str, key: &str, body: &[u8], out: &Stream, guidance: bool) 
     }
 }
 pub(super) fn run(
-    url: &str,
-    key: &str,
+    connection: &send::Connection,
     payload: Value,
     out: Stream,
     cancel: oneshot::Receiver<()>,
@@ -268,7 +274,7 @@ pub(super) fn run(
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let work = Box::pin(retry(url, key, &body, &out, guidance));
+        let work = Box::pin(retry(connection, &body, &out, guidance));
         match select(cancel, work).await {
             Either::Left(_) => anyhow::bail!("任务已结束"),
             Either::Right((v, _)) => v,
@@ -276,7 +282,7 @@ pub(super) fn run(
     })
 }
 
-pub(super) fn bounded(url: &str, key: &str, payload: Value) -> Result<Value> {
+pub(super) fn bounded(connection: &send::Connection, payload: Value) -> Result<Value> {
     let (out, _) = futures_channel::mpsc::unbounded();
     let body = serde_json::to_vec(&payload)?;
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -285,7 +291,7 @@ pub(super) fn bounded(url: &str, key: &str, payload: Value) -> Result<Value> {
     rt.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(120),
-            retry(url, key, &body, &out, false),
+            retry(connection, &body, &out, false),
         )
         .await
         .context("AI 修正行内公式超时。")?

@@ -425,8 +425,9 @@ mod tests {
         assert_eq!(m.usage(&h), "6.7%");
         h["SelectedModelId"] = json!("b");
         assert_eq!(m.usage(&h), "—");
+        assert!(Connection::from_profile(&json!({"Id":"other","Kind":"unknown","BaseUrl":"http://localhost:9090/v1","Model":"b"})).is_err());
         let mut c = Connection::from_profile(
-            &json!({"Id":"mine","BaseUrl":"http://localhost:9090/v1","Model":"b"}),
+            &json!({"Id":"mine","Kind":"magpie","BaseUrl":"http://localhost:9090/v1","Model":"b"}),
         )?;
         let turn = json!({"ConnectionProfileId":"mine","Model":"a","ReasoningEffort":"low"});
         c.choose(&h, Some(&turn), &m)?;

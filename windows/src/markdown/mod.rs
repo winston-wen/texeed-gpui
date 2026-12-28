@@ -1,6 +1,7 @@
 //! The GPUI editor owns the source, selections, IME and undo stack in both
 //! modes. The reading surface projects source spans to measured glyphs.
 mod block;
+pub(crate) use block::open_fences;
 mod edit;
 mod formula;
 mod grid;

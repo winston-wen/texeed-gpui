@@ -1,7 +1,9 @@
+mod activity;
 mod annotation;
 mod attachments;
 mod branch;
 mod branch_links;
+mod budget;
 mod context;
 mod decision;
 mod document;
@@ -14,8 +16,10 @@ mod host;
 mod library;
 mod marks;
 mod models;
+mod oauth;
 mod paste;
 mod profiles;
+mod proofread;
 mod queue;
 mod reading;
 mod revision;
@@ -56,6 +60,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    details: HashMap<(usize, usize), activity::Details>,
     grants: std::collections::HashSet<String>,
     writing: Option<Entity<EditorState>>,
 
@@ -368,6 +373,7 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                details: Default::default(),
                 grants: Default::default(),
                 writing: None,
                 exclude_source: false,

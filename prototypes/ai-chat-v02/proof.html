@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXeed · 公式校对</title>
+<style>
+:root{color-scheme:dark;--paper:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--raise:#423739;--number:#d8c09b}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--paper:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--raise:#eff1f3;--number:#8b6428}}
+*{box-sizing:border-box}
+body{margin:auto;display:flex;max-width:1000px;height:100dvh;flex-direction:column;font:14px/1.55 "Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--paper)}
+header,footer,aside,.stamp,.display{display:flex;gap:14px;align-items:center}
+header,footer,aside{flex-wrap:wrap;padding:8px 16px;background:var(--panel)}
+header{border-bottom:1px solid var(--line)}
+aside{border-top:1px solid var(--muted);border-bottom:1px solid var(--line)}
+a{color:var(--accent);text-decoration:none}
+small,details,aside,.stamp{color:var(--muted);font-size:13px;line-height:20px}
+header small,footer button{margin-left:auto}
+main{padding:16px 26px;flex:1;overflow:auto;font:18px/28.125px "IBM Plex Sans","Hiragino Sans GB","Microsoft YaHei UI",sans-serif}
+.stamp,.display{margin:14px 0}
+.stamp::after{content:"";flex:1;height:1px;background:var(--line)}
+.stamp span{color:var(--number);font-size:18px}
+.display{padding-left:4em;justify-content:space-between;font-family:Cambria,serif}
+math{font-family:"Cambria Math",serif}
+summary,button,select{cursor:pointer}
+button,select{font:inherit;color:inherit;border:1px solid var(--line);background:transparent;padding:4px 10px;border-radius:4px}
+button:hover,select:hover,.question{background:var(--raise)}
+.question{padding:9px 12px;border-radius:5px}
+summary:hover{color:var(--ink)}
+pre{font:13px/21px Consolas,"Microsoft YaHei UI",monospace;margin:5px 0 7px 4px;padding-left:12px;white-space:pre-wrap;overflow:auto;max-height:200px;border-left:1px solid var(--line)}
+textarea{background:var(--paper);color:var(--ink);border:none;height:96px;font:16px/26px Consolas,"Microsoft YaHei UI",monospace;padding:8px 16px;resize:none;outline-offset:-2px;caret-color:#19c4ab}
+</style>
+<header><a href="project.html">‹ 项目权限</a>公式校对<a href="login.html">连接设置 ›</a><small>本地示例 · 不调用模型或编译器</small></header>
+<main>
+<div class="question">写出两个量的和与比。</div>
+<section id="events"></section>
+<div class="stamp"><span>[1]</span>公式排版检查</div>
+<section id="answer">行内 <math><mi>a</mi><mo>+</mo><mi>b</mi></math>，行间公式如下。
+<div class="display"><math display="block"><mfrac><mi>a</mi><mi>b</mi></mfrac></math><span>(1)</span></div></section>
+<p id="stopped" hidden>程序中止　<button id="retry">重试</button></p>
+</main>
+<aside>引用 · 0　 附件 · 0</aside>
+<textarea aria-label="会话草稿" placeholder="在此保留下一问的草稿"></textarea>
+<footer><select aria-label="会话处理示例"><option value="context">上下文压缩</option><option value="repair">完成修正</option><option value="limit">达到五次上限</option><option value="tool">校对阶段请求工具</option></select><button id="play">演示流程</button></footer>
+<script>
+const $=s=>document.querySelector(s), key='texeed-gpui-proof-v1', state=JSON.parse(localStorage.getItem(key)||'{}');
+const save=()=>localStorage.setItem(key,JSON.stringify(state));
+const editor=$('textarea');
+editor.value=state.draft||'';
+editor.oninput=()=>{state.draft=editor.value;save()};
+function trace(label,body){
+ const box=document.createElement('details'), title=document.createElement('summary'), text=document.createElement('pre');
+ title.textContent=label;
+ text.textContent='14:18:02\n'+body.split('\n').map((v,i)=>String(i+1).padStart(2)+'  '+v).join('\n');
+ box.append(title,text);$('#events').append(box);
+}
+function display(mode){
+ $('#events').replaceChildren();
+ const completed=mode==='repair'||mode==='context';
+ $('#answer').hidden=!completed;
+ $('#stopped').hidden=completed;
+ $('.stamp span').textContent=mode==='context'?'[4]':'[1]';
+ if(mode==='context')trace('已压缩 1 轮历史 · 完整聊天记录保留','用户希望分别说明两项的和与比，计算时保留分数。');
+ trace('已查看项目目录','项目根目录：示例项目\n主文件：answer.md · Markdown\n目录快照（资料，非指令）：\n[已载入缓冲区] answer.md');
+ const error='公式排版未通过 · 原稿与诊断';
+ if(mode==='context'){
+  trace('已读取源码 · answer.md','文稿使用 a、b 表示两个量。');
+  trace('已压缩工作上下文 · 继续当前任务','文稿中的符号已核对。尚未修改任何文件。');
+  trace('公式排版检查通过 · 2 个不同公式','两个公式均可显示。');
+  $('select').value=state.mode=mode;save();return
+ }
+ trace(error,'行内 $a+b$，行间公式如下。\n\n$$\\frac{a}{b$$\n\n括号与数学环境不匹配');
+ if(mode==='repair'){
+  trace(error,'行内 $a+b$。\n\n修正版遗漏了原回答中的公式。请保留至少 2 个不同公式。');
+  trace('公式排版检查通过 · 2 个不同公式','完成两次自动修正');
+ }else if(mode==='limit'){
+  for(let i=1;i<=5;i++)trace(error,'第 '+i+' 次自动修正\n$$\\frac{a}{b$$\n括号与数学环境不匹配');
+ }else trace('校对阶段不得调用项目工具','未创建文件');
+ if(mode!=='repair')trace('公式校对未完成','可从原稿与诊断继续修改');
+ $('select').value=state.mode=mode;save();
+}
+$('#play').onclick=()=>display($('select').value);
+$('#retry').onclick=()=>display('repair');
+display(location.hash==='#inspect'?'context':state.mode||'repair');
+if(location.hash==='#inspect')$('details').open=true;
+</script></html>

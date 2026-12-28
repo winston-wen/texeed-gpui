@@ -6174,6 +6174,7 @@ dependencies = [
  "reqwest",
  "resvg",
  "rfd",
+ "ring",
  "rusqlite",
  "serde",
  "serde_json",

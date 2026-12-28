@@ -1,4 +1,4 @@
-//! Application-wide Magpie profiles. DPAPI binds a key to its owner, profile and endpoint.
+//! Application-wide connection profiles. DPAPI binds a key to its owner, profile and endpoint.
 use super::*;
 use anyhow::{Context as _, ensure};
 use gpui_component::{
@@ -72,7 +72,33 @@ pub(super) fn secret(input: &[u8], binding: &str, protect: bool) -> Result<Vec<u
 fn file() -> PathBuf {
     storage::home().join("ai/profiles.json")
 }
-fn read() -> Result<Value> {
+pub(super) fn lock(name: &str, timeout: std::time::Duration) -> Result<std::fs::File> {
+    let dir = storage::home().join("ai");
+    std::fs::create_dir_all(&dir)?;
+    let f = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.join(name))?;
+    let start = std::time::Instant::now();
+    loop {
+        match f.try_lock() {
+            Ok(()) => return Ok(f),
+            Err(std::fs::TryLockError::WouldBlock) if start.elapsed() < timeout => {
+                std::thread::sleep(std::time::Duration::from_millis(40))
+            }
+            Err(_) => anyhow::bail!("另一窗口正在更新该连接，请稍后重试。"),
+        }
+    }
+}
+pub(super) fn writer() -> Result<std::fs::File> {
+    lock("profiles.lock", std::time::Duration::from_secs(3))
+}
+pub(super) fn store(data: &Value) -> Result<()> {
+    storage::replace(&file(), &serde_json::to_vec_pretty(data)?)
+}
+pub(super) fn read() -> Result<Value> {
     let path = file();
     if !path.try_exists()? {
         return Ok(json!({"Profiles":[],"ActiveProfileId":null}));
@@ -89,6 +115,8 @@ fn read() -> Result<Value> {
     Ok(v)
 }
 struct Edit {
+    authorized: bool,
+    description: String,
     profile: Value,
     name: Entity<InputState>,
     url: Entity<InputState>,
@@ -119,6 +147,12 @@ impl Edit {
                 })
         });
         Self {
+            authorized: v["Kind"] == "chatgpt" && oauth::ready(&v),
+            description: if v["Kind"] == "chatgpt" {
+                oauth::description(&v)
+            } else {
+                String::new()
+            },
             profile: v,
             name,
             url,
@@ -130,6 +164,14 @@ impl Edit {
     fn save(&self, cx: &App) -> Result<Value> {
         let mut v = self.profile.clone();
         let value = |e: &Entity<InputState>| e.read(cx).value().trim().to_owned();
+        if v["Kind"] == "chatgpt" {
+            v["Name"] = json!(value(&self.name));
+            v["Model"] = json!(value(&self.model));
+            v["ReasoningEffort"] = json!(value(&self.effort));
+            ensure!(!text(&v["Name"]).is_empty(), "请输入连接名称。");
+            return Ok(v);
+        }
+        ensure!(v["Kind"] == "magpie", "无法编辑此连接类型。");
         let (base, _) = Connection::address(&value(&self.url))?;
         let key = value(&self.key);
         if !key.is_empty() {
@@ -150,7 +192,21 @@ impl Edit {
         Ok(v)
     }
 }
+struct Pending {
+    id: String,
+    cancel: Option<oauth::Cancel>,
+    editor: Option<Edit>,
+}
+impl Drop for Pending {
+    fn drop(&mut self) {
+        if let Some(c) = &self.cancel {
+            c.stop();
+        }
+    }
+}
 pub(super) struct Manager {
+    pending: Option<Pending>,
+    notice: String,
     parent: WeakEntity<Workspace>,
     data: Value,
     edit: Option<Edit>,
@@ -158,15 +214,161 @@ pub(super) struct Manager {
     p: Palette,
 }
 impl Manager {
-    fn write(&mut self, next: Value, cx: &mut Context<Self>) -> Result<()> {
+    fn finish(&mut self, task: &str, result: Result<String>, cx: &mut Context<Self>) {
+        if !self.pending.as_ref().is_some_and(|p| p.id == task) {
+            return;
+        }
+        let mut done = self.pending.take().unwrap();
+        let refreshed = read().and_then(|v| self.show_saved(v, cx));
+        self.notice.clear();
+        self.error.clear();
+        match refreshed.and(result) {
+            Ok(message) => self.notice = message,
+            Err(e) => {
+                if self.edit.is_none() {
+                    self.error = format!("{e:#}");
+                    self.edit = done.editor.take()
+                } else {
+                    self.notice = format!("ChatGPT 授权未完成。{e:#}");
+                }
+            }
+        }
+        cx.notify()
+    }
+    fn cancel(&mut self, cx: &mut Context<Self>) {
+        if let Some(p) = &self.pending
+            && let Some(c) = &p.cancel
+        {
+            if !c.stop() {
+                return;
+            }
+            let task = p.id.clone();
+            self.finish(&task, Err(anyhow::anyhow!("登录已取消。")), cx);
+            self.error.clear();
+            if self
+                .edit
+                .as_ref()
+                .is_some_and(|e| e.profile["Kind"] != "chatgpt")
+            {
+                self.notice = "已取消 ChatGPT 登录".into()
+            }
+        }
+    }
+    fn start(&mut self, logout: bool, cx: &mut Context<Self>) -> Result<()> {
+        ensure!(self.pending.is_none(), "请先取消或完成当前授权。");
+        let edit = self.edit.as_ref().context("未选择连接。")?;
+        let mut item = if logout {
+            edit.profile.clone()
+        } else {
+            edit.save(cx)?
+        };
+        let mut next = self.data.clone();
+        oauth::host(&mut next);
+        if next != self.data {
+            self.write(next, cx)?;
+        }
+        let host = text(&self.data["HostId"]).to_owned();
+        let id = text(&item["Id"]).to_owned();
+        if let Some(current) = array(&self.data["Profiles"]).iter().find(|p| p["Id"] == id) {
+            ensure!(
+                current["Kind"] == "chatgpt" && current["Registration"] == item["Registration"],
+                "该连接已改变。"
+            );
+            item["ProtectedAccount"] = current["ProtectedAccount"].clone()
+        }
+        let task = uid();
+        let cancel = oauth::Cancel::default();
+        self.pending = Some(Pending {
+            id: task.clone(),
+            cancel: (!logout).then_some(cancel.clone()),
+            editor: self.edit.take(),
+        });
+        self.error.clear();
+        self.notice.clear();
+        if logout {
+            let work =
+                cx.background_spawn(async move { oauth::logout(&id, text(&item["Registration"])) });
+            cx.spawn(async move |this, cx| match work.await {
+                Err(e) => {
+                    let _ = this.update(cx, |m, cx| m.finish(&task, Err(e), cx));
+                }
+                Ok((_, revoke)) => {
+                    let _ = this.update(cx, |m, cx| {
+                        m.finish(&task, Ok("已清除本机登录，正在确认撤销授权…".into()), cx)
+                    });
+                    let message = cx.background_spawn(async move { revoke() }).await;
+                    let _ = this.update(cx, |m, cx| {
+                        if m.notice == "已清除本机登录，正在确认撤销授权…" {
+                            m.notice = message;
+                            cx.notify()
+                        }
+                    });
+                }
+            })
+            .detach();
+            cx.notify();
+            return Ok(());
+        }
+        let (tx, rx) = futures_channel::oneshot::channel::<url::Url>();
+        let worker = cx.background_spawn(async move {
+            oauth::login(item, host, cancel, |url| {
+                tx.send(url).map_err(|_| anyhow::anyhow!("登录已取消。"))
+            })?;
+            Ok("已登录 ChatGPT".to_owned())
+        });
+        cx.spawn(async move |this, cx| {
+            if let Ok(url) = rx.await {
+                let _ = this.update(cx, |m, cx| {
+                    if m.pending.as_ref().is_some_and(|p| p.id == task) {
+                        cx.open_url(url.as_str());
+                    }
+                });
+            }
+            let result = worker.await;
+            let _ = this.update(cx, |m, cx| m.finish(&task, result, cx));
+        })
+        .detach();
+        cx.notify();
+        Ok(())
+    }
+    fn auth(&mut self, logout: bool, cx: &mut Context<Self>) {
+        if let Err(e) = self.start(logout, cx) {
+            self.error = format!("{e:#}");
+            cx.notify()
+        }
+    }
+
+    fn write(&mut self, mut next: Value, cx: &mut Context<Self>) -> Result<()> {
+        let _lock = lock("profiles.lock", std::time::Duration::ZERO)?;
+        let current = read()?;
+        // A refresh doesn't edit the user's model, name or activation choices.
+        let mut expected = self.data.clone();
+        for p in array(&current["Profiles"])
+            .iter()
+            .filter(|p| p["Kind"] == "chatgpt")
+        {
+            for data in [&mut expected, &mut next] {
+                if let Some(row) = data["Profiles"]
+                    .as_array_mut()
+                    .unwrap()
+                    .iter_mut()
+                    .find(|r| r["Id"] == p["Id"] && r["Registration"] == p["Registration"])
+                {
+                    row["ProtectedAccount"] = p["ProtectedAccount"].clone()
+                }
+            }
+        }
         ensure!(
-            read()? == self.data,
+            current == expected,
             "连接列表已在其他窗口更新，请重新打开设置。"
         );
+        Connection::active(&next)?;
+        store(&next)?;
+        drop(_lock);
+        self.show_saved(next, cx)
+    }
+    fn show_saved(&mut self, next: Value, cx: &mut Context<Self>) -> Result<()> {
         let active = Connection::active(&next)?;
-        let path = file();
-        std::fs::create_dir_all(path.parent().unwrap())?;
-        storage::replace(&path, &serde_json::to_vec_pretty(&next)?)?;
         self.data = next;
         self.parent.update(cx, |this, cx| {
             this.change_connection(active, cx);
@@ -223,30 +425,110 @@ impl Render for Manager {
     fn render(&mut self, _w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = self.p;
         let mut panel = v_flex().gap_3().w_full();
+        if let Some(task) = &self.pending {
+            let login = task.cancel.is_some();
+            panel = panel.child(
+                h_flex()
+                    .gap_2()
+                    .child(div().flex_1().child(if login {
+                        "请在系统浏览器中选择 ChatGPT 账号和工作区。"
+                    } else {
+                        "正在退出 ChatGPT…"
+                    }))
+                    .when(login, |d| {
+                        d.child(
+                            Button::new("cancel-login")
+                                .small()
+                                .label("取消登录")
+                                .on_click(cx.listener(|this, _, _, cx| this.cancel(cx))),
+                        )
+                    }),
+            );
+        } else if !self.notice.is_empty() {
+            panel = panel.child(div().text_color(p.muted).child(self.notice.clone()))
+        }
         if let Some(e) = &self.edit {
-            panel =
-                panel
-                    .child(
-                        v_form()
-                            .child(field().label("名称").child(Input::new(&e.name)))
-                            .child(field().label("Magpie 网关").child(Input::new(&e.url)))
-                            .child(field().label("网关密钥").child(Input::new(&e.key)))
-                            .child(field().label("默认模型").child(Input::new(&e.model)))
-                            .child(field().label("默认推理强度").child(Input::new(&e.effort))),
-                    )
-                    .child(
-                        h_flex()
-                            .gap_2()
-                            .justify_end()
-                            .child(Button::new("back").label("取消").on_click(cx.listener(
-                                |this, _, _, cx| {
-                                    this.edit = None;
-                                    this.error.clear();
-                                    cx.notify()
-                                },
-                            )))
-                            .child(Button::new("save").primary().label("保存").on_click(
-                                cx.listener(|this, _, _, cx| {
+            let oauth = e.profile["Kind"] == "chatgpt";
+            let creating = oauth && e.profile["ProtectedAccount"].is_null();
+            let authorized = e.authorized;
+            let info = if creating {
+                "在系统浏览器中选择 ChatGPT 账号和工作区。".into()
+            } else if oauth {
+                e.description.clone()
+            } else {
+                String::new()
+            };
+            if oauth {
+                panel = panel.child(
+                    v_flex()
+                        .gap_2()
+                        .child("ChatGPT OAuth")
+                        .child(div().text_color(p.muted).child(info))
+                        .when(!creating, |d| {
+                            d.child(
+                                h_flex()
+                                    .gap_2()
+                                    .child(
+                                        Button::new("new-grant")
+                                            .small()
+                                            .label(if authorized {
+                                                "重新授权"
+                                            } else {
+                                                "登录 ChatGPT"
+                                            })
+                                            .on_click(
+                                                cx.listener(|this, _, _, cx| this.auth(false, cx)),
+                                            ),
+                                    )
+                                    .when(authorized, |r| {
+                                        r.child(
+                                            Button::new("logout")
+                                                .small()
+                                                .label("退出登录")
+                                                .on_click(cx.listener(|this, _, _, cx| {
+                                                    this.auth(true, cx)
+                                                })),
+                                        )
+                                    }),
+                            )
+                        }),
+                );
+            }
+            panel = panel
+                .child(
+                    v_form()
+                        .child(field().label("名称").child(Input::new(&e.name)))
+                        .when(!oauth, |form| {
+                            form.child(field().label("Magpie 网关").child(Input::new(&e.url)))
+                                .child(field().label("网关密钥").child(Input::new(&e.key)))
+                        })
+                        .child(field().label("默认模型").child(Input::new(&e.model)))
+                        .child(field().label("默认推理强度").child(Input::new(&e.effort))),
+                )
+                .child(
+                    h_flex()
+                        .gap_2()
+                        .justify_end()
+                        .child(Button::new("back").label("取消").on_click(cx.listener(
+                            |this, _, _, cx| {
+                                this.edit = None;
+                                this.error.clear();
+                                cx.notify()
+                            },
+                        )))
+                        .child(
+                            Button::new("save")
+                                .primary()
+                                .label(if creating {
+                                    "登录并保存"
+                                } else {
+                                    "保存"
+                                })
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    if creating {
+                                        this.auth(false, cx);
+                                        return;
+                                    }
                                     let item = this.edit.as_ref().unwrap().save(cx);
                                     this.apply(
                                         |v| {
@@ -265,9 +547,9 @@ impl Render for Manager {
                                         },
                                         cx,
                                     )
-                                }),
-                            )),
-                    );
+                                })),
+                        ),
+                );
         } else {
             let mut list = v_flex()
                 .id("profile-list")
@@ -278,6 +560,11 @@ impl Render for Manager {
                 let active = item["Id"] == self.data["ActiveProfileId"];
                 let id = text(&item["Id"]).to_owned();
                 let delete = id.clone();
+                let service = if item["Kind"] == "chatgpt" {
+                    "ChatGPT"
+                } else {
+                    "Magpie"
+                };
                 list = list.child(
                     h_flex()
                         .gap_2()
@@ -299,7 +586,7 @@ impl Render for Manager {
                                         .truncate()
                                         .text_size(px(12.))
                                         .text_color(p.muted)
-                                        .child(format!("Magpie · {}", text(&item["Model"]))),
+                                        .child(format!("{service} · {}", text(&item["Model"]))),
                                 ),
                         )
                         .child(
@@ -342,6 +629,9 @@ impl Render for Manager {
             panel=panel.child(list).when(self.data["ActiveProfileId"].is_null(),|d|d.child(div().text_color(p.muted).child("当前没有激活的连接")))
                 .child(h_flex().justify_end().gap_2()
 
+                .child(Button::new("chatgpt").label("添加 ChatGPT").on_click(cx.listener(|this,_,w,cx|{
+                    this.edit=Some(Edit::new(json!({"Id":uid(),"Kind":"chatgpt","Name":"ChatGPT"}),w,cx));cx.notify()
+                })))
                 .child(Button::new("add").primary().label("添加 Magpie").on_click(cx.listener(|this,_,w,cx|{
                     this.edit=Some(Edit::new(json!({"Id":uid(),"Kind":"magpie","Name":"Magpie","BaseUrl":"http://127.0.0.1:3425/v1"}),w,cx));cx.notify()
                 }))));
@@ -360,6 +650,8 @@ impl Workspace {
         let parent = cx.weak_entity();
         let manager = cx.new(|_| Manager {
             data,
+            pending: None,
+            notice: String::new(),
             parent,
             p: self.p,
             error: String::new(),

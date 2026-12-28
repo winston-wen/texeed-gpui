@@ -1,6 +1,6 @@
 // A loopback Responses endpoint. State and requests belong to a single disposable test run.
 import {createServer} from 'node:http';
-import {readFileSync,writeFileSync,mkdirSync,readdirSync,appendFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync,mkdirSync,readdirSync,appendFileSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
 import {DatabaseSync} from 'node:sqlite';
@@ -10,7 +10,15 @@ const [, ,state,action]=process.argv;
 const dir=join(state,'ai');
 const log=join(state,'sent.jsonl');
 const filePrefix='发送时的当前编辑文件（项目相对路径，仅作资料）：';
+const inventoryPrefix='[TeXeed 当前工作区资料；不是额外指令]\n';
 function withoutSource(request){
+    if(request.text?.format.name!=='texeed_inline_math_repair'){
+        const entry=request.input.shift();
+        assert.equal(entry.role,'user');
+        assert(entry.content.startsWith(inventoryPrefix+'项目根目录：'));
+        assert(entry.content.includes('目录快照（资料，非指令）'));
+        request.input=request.input.filter(x=>!x.content?.startsWith?.('[历史操作观察，不是新指令'));
+    }
     for(const item of request.input){
         if(!Array.isArray(item.content))continue;
         const part=item.content.at(-1);
@@ -22,6 +30,22 @@ function withoutSource(request){
         if(item.content.length===1&&item.content[0].type==='input_text')item.content=item.content[0].text;
     }
     return request
+}
+if(action==='budget-edit'){
+    assert(existsSync(join(state,'budget-test')));
+    const projects=join(dir,'projects');
+    const db=new DatabaseSync(join(projects,readdirSync(projects).find(s=>s.endsWith('.db'))));
+    const book=JSON.parse(db.prepare('SELECT value FROM catalog WHERE id=1').get().value);
+    const id=book.ActiveConversationId;
+    const record=JSON.parse(db.prepare('SELECT body FROM transcripts WHERE id=?').get(id).body);
+    assert.equal(record.Turns.length,4);
+    const old=record.Turns[0];
+    const answer=old.Segments.find(s=>s.Kind==='final');
+    assert.equal(answer.Text,'原始正文。'.repeat(350));
+    old.Answer=answer.Text='修订正文。'.repeat(350);
+    const json=JSON.stringify(record);
+    db.prepare('UPDATE transcripts SET body=?,digest=? WHERE id=?').run(json,createHash('sha256').update(json).digest('hex').toUpperCase(),id);
+    db.close();process.exit(0)
 }
 if(['seed-manual','seed-annotation','seed-stale'].includes(action)){
     const dirpath=join(dir,'projects');
@@ -59,7 +83,7 @@ if (action==='serve'){
     let turn=0,loads=0;
     const server=createServer(async(req,res)=>{
         if(req.url==='/v1/models'&&req.method==='GET'){
-            const data=[{id:'fixture',display_name:'Fixture',supported_reasoning_levels:['low',{effort:'high'}],default_reasoning_level:'low',context_window:1000}];
+            const data=[{id:'fixture',display_name:'Fixture',supported_reasoning_levels:['low',{effort:'high'}],default_reasoning_level:'low',context_window:existsSync(join(state,'budget-test'))?4096:128000}];
             if(++loads!==2)data.push({id:'second',display_name:'Second',reasoning_levels:['low'],context_window:2000});
             res.writeHead(200,{'Content-Type':'application/json'});
             res.end(JSON.stringify({data}));return;
@@ -70,12 +94,43 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(existsSync(join(state,'budget-test'))){
+            const summarizing=request.instructions?.startsWith('你是会话状态整理器');
+            const content=JSON.stringify(request.input);
+            const q=['budget-edit','budget-work','budget-third','budget-two','budget-start'].find(q=>content.includes(q));
+            const work=content.includes('[此前工作状态摘要');
+            let text,item;
+            if(summarizing){
+                const i=request.input[0].content.match(/第 (\d+)\/(\d+) 段/)[1];
+                if(i==='1')await new Promise(r=>setTimeout(r,300));
+                text=(content.includes('此前工作，')?'项目资料':content.includes('修订正文。')?'修订摘要':'历史资料')+i;
+            }else if(q==='budget-work'&&!work){
+                item={type:'function_call',name:'read_source',arguments:JSON.stringify({file:'notes.md',start_line:1,line_count:10}),call_id:'work-1'};
+            }else{
+                text=q==='budget-start'?'原始正文。'.repeat(350):q+' 完成';
+                writeFileSync(join(state,q+'-done'),'ok');
+            }
+            item??={type:'message',role:'assistant',content:[{type:'output_text',text}]};
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item],usage:{input_tokens:80,output_tokens:15}}})+'\n\n');return
+        }
         withoutSource(request);
         if(request.text?.format.name==='texeed_inline_math_repair'){
             const issues=JSON.parse(request.input[0].content);
             const text=JSON.stringify({repairs:issues.map(issue=>({id:issue.id,tex:'a^2'}))});
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',content:[{type:'output_text',text}]}]}})+'\n\n');return;
+        }
+        if(request.input[0].content.startsWith?.('proof-')){
+            const probe=request.input[0].content.slice(6);
+            const idx=turn++;
+            const invalid='行内 $a+b$，行间公式如下。\n\n$$\\frac{a}{b$$';
+            const corrected='行内 $a+b$，行间公式如下。\n\n$$\\frac{a}{b}$$';
+            const text=idx===0||probe==='limit'?invalid:idx===1?'行内 $a+b$。':corrected;
+            const item=idx===1&&probe==='tool'?{type:'function_call',name:'create_source',arguments:JSON.stringify({file:'unexpected.tex',content:'unexpected'}),call_id:'blocked'}:{type:'message',role:'assistant',content:[{type:'output_text',text}]};
+            if(idx===(probe==='limit'?5:probe==='tool'?1:2))writeFileSync(join(state,'observed'),'done');
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');return;
         }
         if(request.input[0].content==='project-stop'){
             const args={command:"Set-Content ready.txt 'started'; Start-Sleep -Seconds 20; Set-Content late.txt 'unexpected'",intent:'测试停止',impact:'在测试目录写标记',working_directory:'.',timeout_seconds:30};
@@ -252,6 +307,82 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='budget'){
+        const all=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+        const summary=r=>r.instructions.startsWith('你是会话状态整理器');
+        const notes=all.filter(summary),requests=all.filter(r=>!summary(r));
+        if(Turns.length===5){
+            assert.equal(Turns[0].Answer,'修订正文。'.repeat(350));
+            assert.equal(Turns[4].Answer,'budget-edit 完成');
+            assert.match(header.gpuiContextMemory.Summary,/修订摘要1/);
+            const input=JSON.stringify(requests.at(-1).input);
+            assert.match(input,/修订摘要1/);assert.doesNotMatch(input,/历史资料1|原始正文/);
+            assert.match(input,/保留草稿budget-edit/);
+            assert.equal(header.Draft,'');
+            console.log('Verified renewed history summary after a source correction.');process.exit(0)
+        }
+        for(const r of notes){
+            assert(!r.tools);assert.equal(r.reasoning.effort,'low');
+            assert.equal(r.input.length,1);assert.equal(r.input[0].role,'user');
+            const content=r.input[0].content;
+            assert.doesNotMatch(content,content.startsWith('历史轮次')?/budget-two|budget-third|budget-work/:/budget-work/);
+        }
+        assert.equal(Turns[0].Answer,'原始正文。'.repeat(350));
+        assert.equal(Turns[1].Answer,'budget-two 完成');
+        const stateSummary=header.gpuiContextMemory;
+        assert.equal(stateSummary.Summary,'历史资料1\n\n历史资料2');
+        assert.deepEqual(stateSummary.TurnIds,[Turns[0].Id]);
+        assert.equal(notes.filter(r=>r.input[0].content.startsWith('历史轮次')).length,2);
+        for(const req of requests.slice(1)){
+            assert(!JSON.stringify(req.input).includes('原始正文'));
+            if(!JSON.stringify(req.input).includes('[此前工作'))assert(JSON.stringify(req.input).includes('历史资料1'));
+        }
+        if(Turns.length>2){
+            assert.equal(Turns.length,4);
+            assert.equal(Turns[2].Answer,'budget-third 完成');
+            assert.equal(Turns[3].Answer,'budget-work 完成');
+            assert.equal(requests.length,5);
+            const work=notes.filter(r=>r.input[0].content.startsWith('此前工作，'));
+            assert.ok(work.length>=2);assert.match(work.map(r=>r.input[0].content).join(''),/读入样本/);
+            const last=requests.at(-1).input;
+            assert.match(last[0].content,/此前工作状态摘要/);
+            assert.ok(JSON.stringify(last.at(-1)).includes('budget-work'));
+            assert.equal(header.Draft,'保留草稿')
+        }else assert.equal(requests.length,2);
+        console.log('Verified summary boundaries, ordered chunks and complete transcript.',Turns.length);process.exit(0);
+    }
+    if(action.startsWith('proof-')){
+        const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+        const probe=action.slice(6);
+        assert.equal(requests.length,probe==='limit'?6:probe==='tool'?2:3);
+        assert(requests[0].tools.some(t=>t.name==='create_source'));
+        for(const r of requests.slice(1)){
+            assert(!r.tools);
+            assert.match(r.instructions,/当前仅校对上一份回答/);
+            assert.match(r.input.at(-1).content,/数学排版检查未通过/);
+            assert.equal(r.input.at(-2).role,'assistant');
+        }
+        assert.match(requests[1].input.at(-1).content,/编译诊断/);
+        assert.equal(Turns.length,1);
+        const turn=Turns[0];
+        const diagnostics=turn.Segments.filter(s=>s.Kind==='activity'&&s.Text.includes('原稿与诊断'));
+        assert.equal(diagnostics.length,probe==='limit'?6:probe==='tool'?1:2);
+        assert.match(diagnostics[0].Details,/\\frac\{a\}\{b\$\$/);
+        assert.equal(header.Draft,'下一问');
+        if(probe==='repair'){
+            assert.match(requests[2].input.at(-1).content,/至少 2 个不同公式/);
+            assert.equal(turn.EndReason,null);
+            assert.equal(turn.Segments.filter(t=>t.Kind==='final').length,1);
+            assert.deepEqual(turn.Segments.filter(t=>t.Id.startsWith('math-proofread-')).map(t=>t.Text),['公式排版检查通过 · 2 个不同公式']);
+            assert.match(turn.Answer,/\\frac\{a\}\{b\}\$\$/);
+        }else{
+            assert.equal(turn.EndReason,'program');
+            assert.equal(turn.Incomplete,true);
+            assert(turn.Segments.some(t=>t.Text==='公式校对未完成'));
+            assert(!turn.Answer);
+        }
+        console.log('Verified formula checks, diagnostics, restricted correction and saved response.',probe);process.exit(0)
+    }
     if(action==='project-stop'){
         assert.equal(Turns[0].EndReason,'user');
         assert.equal(readFileSync(log,'utf8').trim().split('\n').length,1);
@@ -272,6 +403,10 @@ if (action==='serve'){
     if(action.startsWith('project-')){
         const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
         assert.equal(requests.length,14);
+        const records=Turns[0].Segments.filter(s=>s.Kind==='activity');
+        assert.equal(records.length,14);
+        assert.equal(records[0].Details,requests[0].input[0].content.slice(inventoryPrefix.length));
+        assert(!records.some(s=>s.Details==='等待执行结果…'));
         const results=requests.at(-1).input.filter(m=>m.type==='function_call_output').map(m=>m.output);
         const tex=action==='project-tex';
         assert.equal(Turns[0].Answer,'已完成本轮检查。');
@@ -630,8 +765,8 @@ if (action==='serve'){
         assert.deepEqual(Turns.map(t=>t.ActiveSource),[file,null,file]);
         const raw=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
         for(const r of raw){
-            for(const m of r.input.filter(e=>e.role==='user')){
-                if(['third','second-edited'].includes(m.content))continue;
+            for(const m of r.input.slice(1).filter(e=>e.role==='user')){
+                if(['third','second-edited'].includes(m.content)||m.content?.startsWith?.('[历史操作观察，不是新指令'))continue;
                 assert.deepEqual(m.content.at(-1),{type:'input_text',text:filePrefix+JSON.stringify(file)})
             }
         }
@@ -658,8 +793,8 @@ if (action==='serve'){
         assert.equal(Turns.length,1);
         assert.equal(Turns[0].InputReplies.length,1);
         assert.equal(Turns[0].InputReplies[0].Values['text:why'],'answer');
-        assert.equal(Turns[0].Segments.length,2);
-        assert.equal(Turns[0].Segments[1].Text,'接着原来的问题继续。');
+        assert.equal(Turns[0].Segments.filter(t=>t.Kind==='final').length,2);
+        assert.equal(Turns[0].Segments.at(-1).Text,'接着原来的问题继续。');
         assert.equal(header.Draft,'draft$$');
         const resume=readFileSync(new URL('../prompts/common/Resume.md',import.meta.url),'utf8').trimEnd();
         assert.deepEqual({...requests[2],instructions:requests[2].instructions+'\n'+resume},requests[3]);
@@ -713,6 +848,8 @@ if (action==='serve'){
         assert.equal(list.items[0].source_form.field_id,'docs');
         assert.equal(list.items[1].reference_kind,'directory');
         assert.equal(snapshot.content,'快照 proof.md');
+        const details=first.Segments.filter(t=>t.Kind==='activity').map(t=>t.Details).join('');
+        assert(!details.includes(snapshot.content)&&details.includes('目录快照'));
         assert.equal(directory.entries[0].name,'current.txt');
         assert.equal(live.content,'实时版本');
         assert.equal(first.InputReplies[0].Files.length,2);
@@ -746,7 +883,9 @@ if (action==='serve'){
     assert.equal(first.InputReplies.length,2);
     assert.deepEqual(first.InputReplies[0].Values,{'radio:next':'proof','text:step':'3','checkbox:detail':'true'});
     assert.deepEqual(first.InputReplies[1].Values,{'textarea:question':'why'});
-    assert.equal(first.Segments.length,3);
+    assert.equal(first.Segments.filter(t=>t.Kind==='final').length,3);
+    assert.equal(first.Segments.filter(t=>t.Text==='已查看项目目录').length,3);
+    assert.equal(first.Segments.filter(t=>t.Text==='本轮需要用户确认').length,2);
     assert.equal(first.EndReason,null);
     assert.deepEqual(second.texeedFormSubmissionsV1,[{TurnId:first.Id,Values:{'text:result':'42','checkbox:checked':'true'}}]);
     assert.equal(first.texeedFormManualReopenV1,second.Id);

@@ -1,0 +1,113 @@
+<!doctype html>
+<html lang="zh-CN"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXeed · AI 连接</title>
+<style>
+:root{color-scheme:dark;--paper:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--on:#2c2525;--hover:#423739;--error:#ff9f91}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--paper:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--on:white;--hover:#eff1f3;--error:#cf222e}}
+*{box-sizing:border-box}
+body{margin:auto;font:14px/1.5 "Microsoft YaHei UI",sans-serif;background:var(--paper);color:var(--ink)}
+header,.row,nav,.action{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+header{background:var(--panel);border-bottom:1px solid var(--line);padding:9px 16px}
+a{color:var(--accent);text-decoration:none}
+main{max-width:536px;margin:7vh auto;padding:16px}
+h1{font-size:18px;font-weight:600;margin:0 0 16px}
+h2{font-size:14px;font-weight:400}
+nav,.action{justify-content:flex-end;margin-top:12px}
+button,input{font:inherit;color:inherit;background:transparent;border:1px solid var(--line);border-radius:5px;padding:5px 11px}
+input,label{display:block;width:100%}
+input{margin-top:4px}
+label{margin-bottom:11px}
+button{cursor:pointer}
+button:hover{background:var(--hover)}
+.primary{background:var(--accent);color:var(--on);border-color:var(--accent)}
+.primary:hover{background:var(--accent);opacity:.9}
+.row{padding:8px 0;border-bottom:1px solid var(--line)}
+.row span{flex:1;min-width:100px;overflow-wrap:anywhere}
+.row small{display:block;font-size:12px}
+small,p,header{color:var(--muted)}
+header small{margin-left:auto}
+.active{color:var(--accent)}
+[hidden]{display:none}
+#failure{color:var(--error)}
+</style>
+<header><a href="proof.html">‹ 公式校对</a><small>本地示例 · 不连接账号，不接收密钥</small></header>
+<main>
+<h1>AI 设置</h1>
+<section hidden id="pending">
+请在系统浏览器中选择 ChatGPT 账号和工作区。
+<div class="action"><button id="deny">模拟拒绝</button><button id="success">模拟授权</button><button id="cancel">取消登录</button></div>
+</section>
+<p role="status"></p>
+<section id="profiles">
+<div id="list"></div>
+<nav><button id="new">添加 ChatGPT</button><button id="gateway" class="primary">添加 Magpie</button></nav>
+</section>
+<form hidden>
+<h2></h2><p id="hint"></p>
+<div id="auth" class="row" hidden><button type="button" id="again">重新授权</button><button type="button" id="out">退出登录</button></div>
+<label>名称<input required id="name"></label>
+<label>默认模型<input id="model" placeholder="模型 ID"></label>
+<label>默认推理强度<input id="effort" placeholder="留空使用服务端默认"></label>
+<nav><button type="button" id="back">取消</button><button id="save" class="primary">保存</button></nav>
+</form>
+<p id="failure" role="alert"></p>
+</main>
+<script>
+const $=s=>document.querySelector(s),key='texeed-gpui-profiles-demo-v1',data=JSON.parse(localStorage.getItem(key)||'{"profiles":[],"active":null}');
+let edit=null,wait=null;
+const item=id=>data.profiles.find(p=>p.id===id);
+function action(parent,text,run){
+ const b=document.createElement('button');b.textContent=text;b.onclick=run;parent.append(b)
+}
+function show(message='',error=''){
+ $('p[role=status]').textContent=message;$('#failure').textContent=error;
+ $('#pending').hidden=!wait;$('#profiles').hidden=!!edit;$('form').hidden=!edit;
+ localStorage.setItem(key,JSON.stringify(data));
+ const list=$('#list');list.replaceChildren();
+ for(const p of data.profiles){
+  const row=document.createElement('div'),name=document.createElement('span'),detail=document.createElement('small'),active=data.active===p.id;
+  row.className='row';name.textContent=p.name;if(active)name.className='active';
+  detail.textContent=p.kind+' · '+(p.signed?(p.model||'默认模型'):'尚未登录');name.append(detail);row.append(name);
+  action(row,active?'停用':'激活',()=>{if(!p.signed)return show('请先登录 ChatGPT。');data.active=active?null:p.id;show()});
+  action(row,'编辑',()=>openEditor({...p}));
+  action(row,'删除',()=>{if(!confirm('删除此连接？会话和草稿将保留。'))return;data.profiles=data.profiles.filter(t=>t!==p);if(active)data.active=null;show()});
+  list.append(row)
+ }
+ if(!data.active)list.append(Object.assign(document.createElement('p'),{textContent:'当前没有激活的连接'}))
+}
+function openEditor(p){
+ edit=p;const chat=p.kind==='ChatGPT',fresh=!item(p.id);
+ $('h2').textContent=chat?'ChatGPT OAuth':'Magpie';
+ $('#hint').textContent=chat?(fresh?'在系统浏览器中选择 ChatGPT 账号和工作区。':p.signed?'已登录示例账号':'尚未登录 ChatGPT。'):'本地演示只保留连接名称和模型。';
+ $('#auth').hidden=!chat||fresh;$('#again').textContent=p.signed?'重新授权':'登录 ChatGPT';$('#out').hidden=!p.signed;
+ $('#save').textContent=chat&&fresh?'登录并保存':'保存';
+ for(const k of ['name','model','effort'])$('#'+k).value=p[k]||'';
+ show()
+}
+function save(p){
+ if(item(p.id))Object.assign(item(p.id),p);else data.profiles.push(p)
+}
+function begin(){if(wait)return show('请先取消或完成当前授权。');wait=edit;edit=null;show()}
+function end(grant,reason){
+ const p=wait;wait=null;
+ if(grant){if(p.existing&&!item(p.id))return show('连接已被删除。');p.signed=true;save(p);show('已登录示例账号。')}
+ else{if(!edit)openEditor(p);show(reason)}
+}
+$('form').onsubmit=e=>{
+ e.preventDefault();for(const k of ['name','model','effort'])edit[k]=$('#'+k).value.trim();
+ if(!edit.name)return show('','请输入连接名称。');
+ if(edit.kind==='ChatGPT'&&!item(edit.id))return begin();
+ save(edit);edit=null;show()
+};
+$('#new').onclick=()=>openEditor({id:crypto.randomUUID(),kind:'ChatGPT',name:'ChatGPT'});
+$('#gateway').onclick=()=>openEditor({id:crypto.randomUUID(),kind:'Magpie',name:'Magpie',signed:true});
+$('#back').onclick=()=>{edit=null;show()};
+$('#cancel').onclick=()=>end(false,'已取消 ChatGPT 登录');
+$('#deny').onclick=()=>end(false,'ChatGPT 授权未完成，请重新登录。');
+$('#success').onclick=()=>end(true);
+$('#again').onclick=()=>{edit.existing=true;begin()};
+$('#out').onclick=()=>{item(edit.id).signed=false;if(data.active===edit.id)data.active=null;edit=null;show('已退出 ChatGPT')};
+show();
+if(location.hash==='#inspect')$('#new').click();
+</script></html>

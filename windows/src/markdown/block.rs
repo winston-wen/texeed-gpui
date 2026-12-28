@@ -46,6 +46,28 @@ pub(super) fn fence(raw: &str) -> Option<&str> {
     let n = s.chars().take_while(|ch| *ch == c).count();
     (n >= 3 && (c != '\x60' || !s[n..].contains(c))).then(|| &s[..n])
 }
+// Count unmatched openings with the same delimiter rules used in Document.
+// An opening with a language name starts a new block, never closes an earlier one.
+pub(crate) fn open_fences(source: &str) -> usize {
+    let mut count = 0;
+    let mut last: Option<&str> = None;
+    for line in source.lines() {
+        let Some(mark) = fence(line) else { continue };
+        if let Some(prev) = last {
+            if !mark.starts_with(prev) {
+                continue;
+            }
+            if line.trim() == mark {
+                last = None;
+                count -= 1;
+                continue;
+            }
+        }
+        last = Some(mark);
+        count += 1;
+    }
+    count
+}
 pub(super) fn cells(raw: &str, start: usize) -> Vec<Range<usize>> {
     let mut cuts = vec![];
     let mut escape = false;

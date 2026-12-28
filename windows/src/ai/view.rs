@@ -551,18 +551,33 @@ impl Workspace {
                                 .child(short_path(name))
                         }),
                 )
-            })
-            .child(bar.on_mouse_up(
-                MouseButton::Right,
-                cx.listener(move |ws, e: &MouseUpEvent, w, cx| {
-                    ws.revision_menu(i, n, e.position, w, cx)
-                }),
-            ));
+            });
+        let mut cursor = 0;
+        if !collapsed
+            && turn["EndReason"].is_null()
+            && turn["AnsweredAt"].is_string()
+            && let Some(process) = self.process_row(i, n, turn, &mut cursor, cx)
+        {
+            block = block.child(process)
+        } else {
+            cursor = 0
+        }
+        block = block.child(bar.on_mouse_up(
+            MouseButton::Right,
+            cx.listener(move |ws, e: &MouseUpEvent, w, cx| {
+                ws.revision_menu(i, n, e.position, w, cx)
+            }),
+        ));
         if !collapsed {
             if let Some(state) = chat.revisions.get(&n) {
                 block = block.child(self.revision_view(i, n, state, cx));
             } else {
                 for (s, segment) in row.form.segments.iter().enumerate() {
+                    if (s > 0 || cursor == 0)
+                        && let Some(group) = self.process_row(i, n, turn, &mut cursor, cx)
+                    {
+                        block = block.child(group)
+                    }
                     block = block.child(
                         div().id(("part", s)).child(
                             Section {
@@ -579,6 +594,11 @@ impl Workspace {
                         ),
                     )
                 }
+            }
+            if !chat.revisions.contains_key(&n)
+                && let Some(process) = self.process_row(i, n, turn, &mut cursor, cx)
+            {
+                block = block.child(process);
             }
             if chat.unlock == Some(n) {
                 block = block.child(

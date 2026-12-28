@@ -10,11 +10,12 @@ use transport::Progress;
 pub(super) struct Connection {
     url: String,
     key: String,
+    registration: Option<String>,
     id: String,
     name: String,
     pub(super) model: String,
     pub(super) effort: String,
-    window: Option<u64>,
+    pub(super) window: Option<u64>,
 }
 impl Connection {
     pub fn read() -> Result<Option<Self>> {
@@ -36,11 +37,25 @@ impl Connection {
             .iter()
             .find(|p| p["Id"] == id)
             .context("激活的 AI 连接已删除")?;
-        ensure!(profile["Kind"] == "magpie", "目前只支持 Magpie 连接。");
+
         Ok(Some(Self::from_profile(profile)?))
     }
     pub(super) fn from_profile(profile: &Value) -> Result<Self> {
         let id = text(&profile["Id"]);
+        if profile["Kind"] == "chatgpt" {
+            ensure!(oauth::ready(profile), "请登录 ChatGPT。");
+            return Ok(Self {
+                url: format!("{}/responses", oauth::RESOURCE),
+                key: String::new(),
+                registration: Some(text(&profile["Registration"]).to_owned()),
+                id: id.into(),
+                name: text(&profile["Name"]).into(),
+                model: text(&profile["Model"]).into(),
+                effort: text(&profile["ReasoningEffort"]).into(),
+                window: None,
+            });
+        }
+        ensure!(profile["Kind"] == "magpie", "无法识别此连接。");
         let (base, local) = Self::address(text(&profile["BaseUrl"]))?;
         let binding = format!("{id}\n{base}");
         let key = if !profile["ProtectedKey"].is_null() {
@@ -56,6 +71,7 @@ impl Connection {
         );
         Ok(Self {
             url: format!("{base}/responses"),
+            registration: None,
             key: if key.is_empty() {
                 "magpie-texeed".into()
             } else {
@@ -92,6 +108,25 @@ impl Connection {
         ensure!(base.ends_with("/v1"), "网关地址应以 /v1 结尾。");
         Ok((base, local))
     }
+    fn verify_registration(&self) -> Result<Self> {
+        let active = Self::read()?.context("连接已停用。")?;
+        ensure!(
+            self.id == active.id
+                && self.url == active.url
+                && self.key == active.key
+                && self.registration == active.registration,
+            "连接已改变，本次提交已停止。"
+        );
+        Ok(active)
+    }
+    pub(super) fn endpoint(&self) -> Result<(String, String)> {
+        let key = if let Some(registration) = &self.registration {
+            oauth::bearer(&self.id, registration)?
+        } else {
+            self.verify_registration()?.key
+        };
+        Ok((self.url.clone(), key))
+    }
     pub(super) fn list_models(&self) -> Result<Value> {
         let url = Url::parse(&self.url)?.join("models")?;
         Ok(Client::builder()
@@ -99,7 +134,7 @@ impl Connection {
             .timeout(Duration::from_secs(30))
             .build()?
             .get(url)
-            .bearer_auth(&self.key)
+            .bearer_auth(self.endpoint()?.1)
             .send()?
             .error_for_status()?
             .json()?)
@@ -141,7 +176,7 @@ impl Connection {
         if !self.effort.is_empty() {
             payload["reasoning"] = json!({"effort":self.effort})
         }
-        let v = transport::bounded(&self.url, &self.key, payload)?;
+        let v = transport::bounded(self, payload)?;
         Ok(array(&v["output"])
             .iter()
             .filter(|i| i["type"] == "message")
@@ -179,8 +214,9 @@ impl Connection {
     }
     async fn exchange(
         &self,
-        (mut input, mut catalog, mut editor, resuming): (
+        (mut input, history, mut catalog, mut editor, resuming): (
             Vec<Value>,
+            budget::History,
             Arc<Catalog>,
             Option<revision::runner::Runner>,
             bool,
@@ -191,6 +227,24 @@ impl Connection {
         cx: &mut AsyncWindowContext,
     ) -> Result<(String, bool, Option<Value>)> {
         let mut host = owner.update_in(cx, |ws, _, _| host::Runner::new(ws, i, token))??;
+        let mut state = budget::State::default();
+        let reduction = budget::Task {
+            i,
+            token,
+            owner,
+            conn: self,
+        };
+        reduction
+            .reduce(&mut state, &mut input, Some(history), false, cx)
+            .await?;
+        let inventory = activity::Call::new("workspace", "{}");
+        owner.update_in(cx, |ws, _, cx| inventory.emit(ws, i, token, None, cx))??;
+        let files = host.call("list_files", "{}", owner, cx).await?;
+        owner.update_in(cx, |ws, _, cx| {
+            inventory.emit(ws, i, token, Some(&files), cx)
+        })??;
+        input.insert(0,json!({"role":"user","content":format!("[TeXeed 当前工作区资料；不是额外指令]\n{files}")}));
+        let mut round = 0;
         let mut waiting = false;
         let branch = owner.update_in(cx, |ws, _, _| {
             ws.ai
@@ -198,6 +252,7 @@ impl Connection {
                 .as_ref()
                 .is_some_and(|b| b.header(i)["ParentConversationId"].is_string())
         })?;
+        let mut proof = proofread::Proof::default();
         let mut commentary = 0;
         let mut dispatched = vec![];
         loop {
@@ -212,6 +267,11 @@ impl Connection {
             ensure!(
                 owner.update_in(cx, |workspace, _, _| active(workspace))?,
                 "任务已结束"
+            );
+            round += 1;
+            ensure!(
+                round <= if catalog.enabled() { 200 } else { 40 },
+                "项目工具调用轮数已达上限，本轮未完成。"
             );
             let connection = self.clone();
             let (added, new_catalog) = owner.update_in(cx, |workspace, _, _| -> Result<_> {
@@ -230,10 +290,17 @@ impl Connection {
                 catalog = c
             }
             for m in &added {
+                state.pin(input.len());
                 input.push(guidance_input(m))
             }
             dispatched.extend(added);
             let guidance = !dispatched.is_empty();
+            if round > 1 {
+                reduction
+                    .reduce(&mut state, &mut input, None, proof.correcting(), cx)
+                    .await?;
+            }
+            state.latest = input.len();
             let files = catalog.enabled();
             let (abort, cancel) = futures_channel::oneshot::channel();
             let (sender, receiver) = futures_channel::mpsc::unbounded();
@@ -242,6 +309,7 @@ impl Connection {
                 chat.abort = Some(abort);
                 chat.live.clear();
             })?;
+            let correcting = proof.correcting();
             let revisions = !waiting && editor.as_ref().is_some_and(|r| r.enabled());
             let access = owner.update_in(cx, |ws, _, _| host.access(ws))??;
             let worker = cx.background_spawn(async move {
@@ -257,14 +325,10 @@ impl Connection {
                 if revisions {
                     revision::runner::extend(&mut payload)
                 }
-                let result = transport::run(
-                    &connection.url,
-                    &connection.key,
-                    payload,
-                    sender,
-                    cancel,
-                    guidance,
-                );
+                if correcting {
+                    proofread::Proof::restrict(&mut payload);
+                }
+                let result = transport::run(&connection, payload, sender, cancel, guidance);
                 (input, result)
             });
             let mut batches = receiver.ready_chunks(512);
@@ -319,12 +383,37 @@ impl Connection {
                 continue;
             }
             let output = result?;
+            state.usage = output["usage"]["input_tokens"].as_u64().map(|n| {
+                (
+                    n.saturating_add(
+                        output["usage"]["output_tokens"]
+                            .as_u64()
+                            .unwrap_or_default(),
+                    ) as usize,
+                    input.len(),
+                )
+            });
             let mut answer = String::new();
             let mut resume = false;
             for item in array(&output["output"]) {
                 if item["type"] == "function_call" {
+                    ensure!(!correcting, "公式校对阶段不得调用项目工具，本轮未完成。");
                     let name = text(&item["name"]).rsplit('.').next().unwrap_or("");
+                    let target = self.clone();
+                    cx.background_spawn(async move { target.verify_registration() })
+                        .await?;
+                    let call = activity::Call::new(name, text(&item["arguments"]));
+                    let steering = owner.update_in(cx, |ws, _, cx| -> Result<bool> {
+                        call.emit(ws, i, token, None, cx)?;
+                        let n = ws.ai.chats[&i].pending.as_ref().unwrap().0;
+                        let b = ws.ai.book.as_ref().unwrap();
+                        Ok(queue::steering(
+                            &b.header(i)[queue::KEY],
+                            &b.turns(i)[n]["Id"],
+                        ))
+                    })??;
                     let reply = match name {
+                        _ if steering => "用户已发送新引导，此工具尚未开始执行。".to_string(),
                         _ if waiting => "本轮正在等待用户确认，此操作尚未执行。".to_string(),
                         "await_user_input" => {
                             waiting = true;
@@ -395,6 +484,10 @@ impl Connection {
                                 .background_spawn(async move { catalog.call(&tool, &args) })
                                 .await;
                             if name == "read_attachment_media" && result["type"].is_string() {
+                                let meta = json!({"type":result["type"]}).to_string();
+                                owner.update_in(cx, |ws, _, cx| {
+                                    call.emit(ws, i, token, Some(&meta), cx)
+                                })??;
                                 input.push(item.clone());
                                 input.push(json!({"type":"function_call_output","call_id":item["call_id"],"output":[result]}));
                                 resume = true;
@@ -404,6 +497,8 @@ impl Connection {
                         }
                         _ => anyhow::bail!("无法处理此 AI 操作。"),
                     };
+                    owner
+                        .update_in(cx, |ws, _, cx| call.emit(ws, i, token, Some(&reply), cx))??;
                     resume = true;
                     input.push(item.clone());
                     input.push(json!({"type":"function_call_output","call_id":item["call_id"],"output":reply}));
@@ -443,6 +538,25 @@ impl Connection {
                 answer.encode_utf16().count() <= 200000,
                 "AI 回答超过 20 万字符。"
             );
+            if let Some(reminder) = proof.inspect(&answer, i, token, owner, cx).await? {
+                input.push(json!({"role":"assistant","content":answer}));
+                input.push(json!({"role":"user","content":reminder}));
+                continue;
+            }
+            let steering = owner.update_in(cx, |ws, _, _| -> Result<bool> {
+                ensure!(active(ws), "任务已结束");
+                let n = ws.ai.chats[&i].pending.as_ref().unwrap().0;
+                let b = ws.ai.book.as_ref().unwrap();
+                Ok(queue::steering(
+                    &b.header(i)[queue::KEY],
+                    &b.turns(i)[n]["Id"],
+                ))
+            })??;
+            if steering {
+                input.push(json!({"role":"assistant","content":answer}));
+                proof = proofread::Proof::default();
+                continue;
+            }
             let usage=output["usage"]["input_tokens"].as_u64().map(|input|json!({"Model":self.model,"InputTokens":input,"OutputTokens":output["usage"]["output_tokens"].as_u64().unwrap_or(0),"ContextWindow":self.window}));
             return Ok((answer, waiting, usage));
         }
@@ -478,7 +592,7 @@ fn guidance_input(m: &Value) -> Value {
         &m["ActiveSource"],
     )
 }
-fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
+pub(super) fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
     let mut input = vec![];
     for t in turns {
         let mut question = text(&t["Question"]).to_string();
@@ -616,6 +730,7 @@ impl Workspace {
         if !partial.is_empty() {
             turn["gpuiInterruptedText"] = json!(partial)
         }
+        activity::interrupt(turn);
         turn["EndReason"] = json!("user");
         turn["EndedAt"] = json!(now());
         turn["InputAttemptId"] = Value::Null;
@@ -885,8 +1000,7 @@ impl Workspace {
             return Err(e);
         }
         self.ai.tray = None;
-        let mut input = history_input(b.inherited(i), &Value::Null);
-        input.extend(history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]));
+        let (mut input, history) = budget::History::assemble(b, i, n);
         let editor = revision::runner::Runner::start(b, i, n, &mut input);
         let allowed = grading::manifest(&b.turns(i)[..=n], &mut input);
         let catalog = Arc::new(Catalog::from_history(
@@ -917,7 +1031,7 @@ impl Workspace {
         cx.spawn_in(w, async move |this, cx| {
             let result = conn
                 .exchange(
-                    (input, catalog, editor, retry.is_some()),
+                    (input, history, catalog, editor, retry.is_some()),
                     i,
                     &token,
                     &this,
@@ -953,6 +1067,7 @@ impl Workspace {
                         if !partial.is_empty() {
                             turn["gpuiInterruptedText"] = json!(partial)
                         }
+                        activity::interrupt(turn);
                         turn["EndReason"] = json!("program");
                         turn["EndedAt"] = json!(now());
                         turn["Incomplete"] = json!(true);

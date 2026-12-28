@@ -25,10 +25,19 @@ try {
         if($code.Split($key).Length -ne 2){throw 'Could not locate paste dispatch'}
         $bridge=Get-Content "$PSScriptRoot/paste-probe.rs" -Raw
         $code.Replace($key,('({'+$bridge+'})'))|Set-Content $path -NoNewline
+        $path=Join-Path $folder 'windows/src/ai/profiles.rs'
+        $code=Get-Content $path -Raw
+        $key='cx.open_url(url.as_str());'
+        if($code.Split($key).Length -ne 2){throw 'Could not locate browser handoff'}
+        # Record the local redirect only. This isolated copy cannot launch a browser.
+        $bridge=Get-Content "$PSScriptRoot/login-probe.rs" -Raw
+        $code.Replace($key,$bridge)|Set-Content $path -NoNewline
         $features=if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){@('--features','window-capture')}
         cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
+        (Get-FileHash "$root/target/debug/texeed-source-test.exe" -Algorithm SHA256).Hash|Set-Content "$root/target/debug/texeed-source-test.login"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene login -WaitMs 1800 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene host -Probe stop -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene host -Probe undo -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene paste -WaitMs 1800
