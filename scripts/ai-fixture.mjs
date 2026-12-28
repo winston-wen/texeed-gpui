@@ -42,6 +42,46 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(request.input[0].content==='recovery'){
+            const output=text=>({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}});
+            const response=[
+                {type:'response.completed',response:{output:[{type:'function_call',name:'await_user_input',arguments:'{}',call_id:'input'}]}},
+                output('下一步 {{text:why}}'),
+                {type:'response.failed',response:{error:{code:'server_is_overloaded'}}},
+                output('接着原来的问题继续。')
+            ][turn++];
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify(response)+'\n\n');return
+        }
+        if(request.input[0].content==='stream'){
+            appendFileSync(join(state,'events.log'),Date.now()+' request-'+turn+'\n');
+            const event=e=>res.write('data: '+JSON.stringify(e)+'\r\n\r\n');
+            const delta=text=>event({type:'response.output_text.delta',delta:text});
+            const complete=output=>{event({type:'response.completed',response:{output}});res.end()};
+            const message=text=>({id:'answer',type:'message',role:'assistant',content:[{type:'output_text',text}]});
+            const step=turn++;
+            if(step===2||step===5){
+                res.writeHead(step===2?503:401,{'Content-Type':'application/json'});
+                res.end(JSON.stringify({error:{message:'Bearer NEVER_SHOW_ME'}}));return;
+            }
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            switch(step){
+                case 0:complete([{type:'function_call',name:'ask_user',arguments:JSON.stringify(scenarios.decision),call_id:'once'}]);break;
+                case 1:delta('断线前的临时片段');res.end();break;
+                case 3:
+                    delta('第一段已经到达。');
+                    setTimeout(()=>{delta('第二段也到达了。');
+                        event({type:'response.output_item.done',output_index:0,item:message('第一段已经到达。第二段也到达了。')});
+                        complete([])},1600);break;
+                case 4:
+                    delta('中止前已收到的部分。');
+                    res.on('close',()=>appendFileSync(join(state,'events.log'),Date.now()+' cancelled\n'));
+                    break;
+                case 6:complete([message('手动重试成功。')]);break;
+                default:res.end();
+            }
+            return;
+        }
         const {wait,answer}=scenarios[Math.min(turn,scenarios.length-1)];
         const decision=wait&&request.tools?.some(t=>t.name==='await_user_input');
         let item=decision?
@@ -104,6 +144,39 @@ if (action==='serve'){
     }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    if(action==='recovery'){
+        assert.equal(requests.length,4);
+        assert.equal(Turns.length,1);
+        assert.equal(Turns[0].InputReplies.length,1);
+        assert.equal(Turns[0].InputReplies[0].Values['text:why'],'answer');
+        assert.equal(Turns[0].Segments.length,2);
+        assert.equal(Turns[0].Segments[1].Text,'接着原来的问题继续。');
+        assert.equal(header.Draft,'draft');
+        assert.deepEqual(requests[2],requests[3]);
+        console.log('Verified cancellation during backoff, original input turn retry, no duplicate confirmation and retained draft.');
+        process.exit(0);
+    }
+    if(action==='stream'){
+        const events=readFileSync(join(state,'events.log'),'utf8').trim().split('\n').map(l=>l.split(' '));
+        const t=Object.fromEntries(events.map(([stamp,kind])=>[kind,Number(stamp)]));
+        assert.equal(requests.length,7);
+        assert(t['request-2']-t['request-1']>=980 && t['request-3']-t['request-2']>=1980);
+        assert(t.cancelled>t['request-4']&&t.cancelled<t['request-5']);
+        assert.deepEqual(requests[1],requests[2]);
+        assert.deepEqual(requests[2],requests[3]);
+        assert.deepEqual(requests[3].input.filter(o=>o.type==='function_call_output').map(o=>[o.call_id,o.output]),[['once','用户选择：做推导']]);
+        assert.equal(Turns.length,4);
+        assert.equal(Turns[0].Answer,'第一段已经到达。第二段也到达了。');
+        assert.equal(Turns[1].EndReason,'user');
+        assert.equal(Turns[1].gpuiInterruptedText,'中止前已收到的部分。');
+        assert.equal(Turns[2].EndReason,'program');
+        assert.equal(Turns[3].Answer,'手动重试成功。');
+        assert.equal(header.Draft,'unsent');
+        assert(!JSON.stringify(requests).includes('unsent'));
+        assert(!JSON.stringify(Turns).includes('NEVER_SHOW_ME'));
+        console.log('Verified streamed completion, two backoff intervals, preserved tool output, cancelled connection, click and keyboard retry, unsent draft.');
+        process.exit(0);
+    }
     if(action==='models'){
         const original=book.Conversations.find(c=>c.Header.Title==='models').Header;
         assert.deepEqual(requests.map(r=>[r.model,r.reasoning?.effort]),[['fixture','high'],['fixture','high'],['fixture','high'],['second',undefined]]);

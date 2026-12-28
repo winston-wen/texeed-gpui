@@ -6,6 +6,7 @@ mod models;
 mod profiles;
 mod send;
 mod store;
+mod transport;
 mod view;
 
 use super::*;
@@ -37,9 +38,12 @@ struct Chat {
     pending: Option<(usize, String)>,
     status: String,
     reading: usize,
+    abort: Option<futures_channel::oneshot::Sender<()>>,
+    live: String,
 }
 struct Row {
     form: Schema,
+    retry: Option<FocusHandle>,
     fields: HashMap<(usize, usize), (Field, Subscription)>,
 }
 enum Field {
@@ -193,7 +197,12 @@ impl Row {
                 fields.insert(slot, pair);
             }
         }
-        Self { form, fields }
+        let retry = send::can_retry(turns, n).then(|| cx.focus_handle());
+        Self {
+            form,
+            fields,
+            retry,
+        }
     }
 }
 impl Workspace {
@@ -287,6 +296,8 @@ impl Workspace {
                 pending: None,
                 status: String::new(),
                 reading: 0,
+                abort: None,
+                live: String::new(),
             },
         );
         self.load_models(cx);

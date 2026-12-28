@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 断线重试</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#332c2c;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:900px;color:var(--ink);background:var(--bg);font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif;display:flex;flex-direction:column;height:100dvh}
+header,footer{background:var(--panel);padding:8px 14px;font-size:14px}a{float:right;color:var(--accent)}main{flex:1;overflow:auto;padding:8px 16px}p{margin:8px 0}
+section{display:flex;align-items:center;justify-content:space-between}aside{font-size:13px;color:var(--muted)}
+button,textarea{background:var(--code);color:var(--ink);border:1px solid var(--line);border-radius:5px;font:14px/22px "Microsoft YaHei UI",sans-serif;padding:4px 9px}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}textarea{font:15px/22px monospace;width:100%;border:0;resize:none;background:transparent}button[type=submit]{background:var(--accent);color:var(--bg)}
+.question{background:var(--code);border-radius:5px;padding:6px 10px;white-space:pre-wrap}.bar{color:var(--accent);display:flex;align-items:center;gap:10px}.bar:after{content:'';flex:1;height:1px;background:var(--line)}
+footer{border-top:1px solid var(--muted)}.progress:before{content:"●";color:var(--accent);padding-right:7px}
+</style>
+<header>TeXeed　/　断线重试<a href="index.html">返回会话表单</a></header>
+<main></main>
+<footer><form><textarea rows="3" aria-label="AI 对话输入"></textarea>
+<section><aside>本地模拟断线与过载，可随时停止，输入内容保存在浏览器中。</aside><button type="submit">发送</button></section></form></footer>
+<script type="module">
+const $=s=>document.querySelector(s), key='texeed-retry-demo-v1';
+const state=JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
+const save=()=>localStorage.setItem(key,JSON.stringify(state));
+const main=$('main'),draft=$('textarea'),send=$('button[type=submit]');
+let busy=false,timer;
+if(state.turns.at(-1)?.running)Object.assign(state.turns.at(-1),{running:false,status:'程序中止',failed:true});
+function node(tag,text,cls=''){
+  const n=document.createElement(tag);n.textContent=text;n.className=cls;main.append(n);return n
+}
+function controls(){send.textContent=busy?'停止':'发送';send.disabled=!busy&&!draft.value.trim()}
+function render(){
+  save();main.replaceChildren();
+  state.turns.forEach((turn,index)=>{
+    node('p',turn.question,'question');node('div','['+(index+1)+']','bar');
+    if(turn.answer)node('p',turn.answer);
+    if(turn.status)node('aside',turn.status,turn.running?'progress':'');
+    if(!busy&&turn.failed&&index===state.turns.length-1){
+      const retry=node('button','重试');
+      retry.onkeydown=retry.onkeyup=e=>{if(e.key===' '||e.key==='Enter'&&e.repeat)e.preventDefault()};
+      retry.onclick=()=>run(turn.question);
+    }
+  });
+  controls();main.scrollTop=main.scrollHeight;
+}
+function run(question){
+  busy=true;
+  const turn={question,answer:'',running:true,status:'等待 AI 响应'};
+  state.turns.push(turn);render();
+  const steps=[[650,'网络连接中断，1 秒后重试 · 第 1 次'],[1000,'服务暂时不可用，2 秒后重试 · 第 2 次'],[1000,'服务暂时不可用，1 秒后重试 · 第 2 次'],[1000,'正在生成回答','第一段已经到达。'],[1600,'','第二段也到达了。']];
+  function tick(){
+    const [delay,status,text]=steps.shift();
+    timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else busy=turn.running=false;render()},delay);
+  }
+  tick();
+}
+draft.value=state.draft;
+draft.oninput=()=>{state.draft=draft.value;save();controls()};
+draft.onkeydown=e=>{if(e.key==='Enter'&&e.ctrlKey&&!busy&&!e.repeat){e.preventDefault();$('form').requestSubmit()}};
+$('form').onsubmit=e=>{
+  e.preventDefault();
+  if(busy){clearTimeout(timer);busy=false;Object.assign(state.turns.at(-1),{running:false,failed:true,status:'用户中止'});render();return}
+  if(draft.value.trim()){const question=draft.value;state.draft=draft.value='';run(question)}
+};
+render();
+</script></html>

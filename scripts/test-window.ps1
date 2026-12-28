@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -96,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -119,7 +119,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision','history','attachments','models'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -in 'ai','decision','history','attachments','models','stream','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
@@ -141,7 +141,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -in 'ai','decision','attachments','models'){
+    if($Scene -in 'ai','decision','attachments','models','stream','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -284,6 +284,68 @@ try{
         Send-WindowClick 1152 737
         Start-Sleep -Milliseconds 620
         Save-Frame 'received'
+    }
+    if($Scene -eq 'recovery' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'recovery'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 500
+        Send-WindowClick 418 194
+        Send-ChatText 'answer'
+        Save-Frame 'ready'
+        Send-WindowClick 478 236
+        Save-Frame 'overload'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 1500
+        Save-Frame 'aborted'
+        if((Get-Content "$state/sent.jsonl").Count -ne 3){throw "A stopped request was retried"}
+        Send-WindowClick 438 663
+        Send-ChatText 'draft'
+        Send-WindowClick 337 271
+        Start-Sleep -Milliseconds 600
+        Save-Frame 'recovered'
+    }
+    if($Scene -eq 'stream' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'stream'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 430
+        Save-Frame 'decision'
+        Send-WindowClick 811 294
+        Save-Frame 'disconnect'
+        Start-Sleep -Milliseconds 1100
+        Save-Frame 'service'
+        Start-Sleep -Milliseconds 1950
+        Save-Frame 'partial'
+        Start-Sleep -Milliseconds 1850
+        Save-Frame 'complete'
+        Send-WindowClick 434 676
+        Send-ChatText 'halt'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 340
+        Save-Frame 'processing'
+        Send-WindowClick 1160 735
+        Send-WindowClick 424 668
+        Send-ChatText 'unsent'
+        Save-Frame 'aborted'
+        Send-WindowClick 339 404
+        Start-Sleep -Milliseconds 1550
+        Save-Frame 'auth-failure'
+        Send-Pointer 0x201 1 339 548
+        Send-Pointer 0x200 1 458 548
+        Send-Pointer 0x202 0 458 548
+        Send-WindowKey 32
+        [void][WindowCheck]::PostMessage($hwnd,0x100,32,1)
+        1..5|ForEach-Object {[void][WindowCheck]::PostMessage($hwnd,0x100,32,1073741825); Start-Sleep -Milliseconds 90}
+        [void][WindowCheck]::PostMessage($hwnd,0x101,32,-1073741823)
+        Start-Sleep -Milliseconds 300
+        Save-Frame 'held'
+        if((Get-Content "$state/sent.jsonl").Count -ne 6){throw 'Space triggered retry or server error repeated'}
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 700
+        Save-Frame 'retried'
     }
     if($Scene -eq 'models' -and !$Restore){
         Send-WindowClick 422 20
@@ -689,4 +751,23 @@ if($Scene -eq 'models' -and !$Restore){
     & $PSCommandPath -Scene models -WaitMs 900 -Restore $state -LightTheme:$LightTheme
     Compare-Region fresh restored 0.26 0.946 0.66 0.04
     Compare-Region asked second 0.82 0.946 0.12 0.04 $false
+}
+if($Scene -eq 'stream' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream
+    if($LASTEXITCODE){throw 'Unexpected retry or interrupted draft'}
+    Compare-Region disconnect service 0.28 0.24 0.18 0.047 $false
+    Compare-Region service partial 0.26 0.23 0.21 0.10 $false
+    Compare-Region partial complete 0.27 0.23 0.24 0.09 $false
+    Compare-Region auth-failure held 0.26 0.70 0.042 0.045 $false
+    & $PSCommandPath -Scene stream -WaitMs 900 -Restore $state -LightTheme:$LightTheme
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream
+    if($LASTEXITCODE){throw 'State changed on reopen'}
+}
+if($Scene -eq 'recovery' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state recovery
+    if($LASTEXITCODE){throw 'Input resumption lost its original turn or draft'}
+    Compare-Region overload aborted 0.265 0.285 0.18 0.105 $false
+    Compare-Region aborted recovered 0.265 0.285 0.18 0.105 $false
+    & $PSCommandPath -Scene recovery -WaitMs 900 -Restore $state -LightTheme:$LightTheme
+    Compare-Region recovered restored 0.266 0.11 0.42 0.28
 }

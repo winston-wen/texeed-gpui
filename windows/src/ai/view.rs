@@ -407,7 +407,28 @@ impl Workspace {
                             ),
                     )
                 }
-                if row.form.waiting {
+                let running = chat
+                    .pending
+                    .as_ref()
+                    .is_some_and(|(target, _)| *target == n);
+                let partial = if running {
+                    &chat.live
+                } else {
+                    text(&turn["gpuiInterruptedText"])
+                };
+                if !partial.is_empty() {
+                    block = block.child(div().w_full().child(partial.to_owned()));
+                }
+                if running {
+                    block = block.child(
+                        h_flex()
+                            .gap_2()
+                            .text_size(px(13.))
+                            .text_color(p.muted)
+                            .child(div().rounded_full().size(px(13.)).bg(p.accent))
+                            .child(chat.status.clone()),
+                    );
+                } else if row.form.waiting {
                     block = block.child(
                         h_flex()
                             .flex_wrap()
@@ -434,14 +455,53 @@ impl Workspace {
                                 cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
                             )),
                     )
-                } else if turn["EndReason"] == "user" || turn["EndReason"] == "program" {
+                } else if turn["EndReason"] == "user"
+                    || turn["EndReason"] == "program"
+                    || send::can_retry(turns, n)
+                {
                     block = block.child(div().text_size(px(13.)).text_color(p.muted).child(
-                        if turn["EndReason"] == "user" {
+                        if turn["EndReason"] == "user" && turn["Incomplete"] == false {
+                            "用户结束本轮"
+                        } else if turn["EndReason"] == "user" {
                             "用户中止"
                         } else {
                             "程序中止"
                         },
                     ));
+                    if chat.pending.is_none()
+                        && send::can_retry(turns, n)
+                        && let Some(focus) = row.retry.clone()
+                    {
+                        let retry = Button::new(("retry", n))
+                            .track_focus(&focus)
+                            .small()
+                            .label("重试")
+                            .on_click(
+                                cx.listener(move |this, _, w, cx| this.retry_chat(i, n, w, cx)),
+                            );
+                        block = block.child(
+                            h_flex()
+                                .self_start()
+                                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
+                                    focus.focus(w, cx)
+                                })
+                                .capture_key_down(|e: &KeyDownEvent, w, cx| {
+                                    if e.keystroke.key == "space"
+                                        || (e.keystroke.key == "enter" && e.is_held)
+                                    {
+                                        w.prevent_default();
+                                        cx.stop_propagation()
+                                    }
+                                })
+                                .capture_key_up(|e: &KeyUpEvent, w, cx| {
+                                    if e.keystroke.key == "space" {
+                                        w.prevent_default();
+                                        cx.stop_propagation()
+                                    }
+                                })
+                                .child(retry),
+                        );
+                    }
                 }
             }
             reading = reading.child(block)
@@ -471,7 +531,7 @@ impl Workspace {
                     .child(notice),
             )
         }
-        if !chat.status.is_empty() {
+        if chat.pending.is_none() && !chat.status.is_empty() {
             panel = panel.child(
                 div()
                     .px_3()
