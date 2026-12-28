@@ -135,6 +135,16 @@ impl Connection {
     fn payload(&self, input: &[Value], waiting: bool, files: bool) -> Value {
         let mut payload = json!({"model":self.model,"stream":true,"store":false,"input":input,
                 "instructions":"使用 Markdown 回答。可使用 {{text:id}}、独占一行的 {{textarea:id}}、{{radio:id:value:标签}}、{{checkbox:id:标签}} 与 {{file:id:用途}}。普通练习随下一条消息提交。答案决定下一步方向时先调用 await_user_input，再在最终答复中给出问题和表单。"});
+        if input
+            .iter()
+            .any(|e| text(&e["content"]).starts_with("可供判题的最近表单快照。"))
+        {
+            payload["instructions"] = json!(format!(
+                "{}\n{}",
+                text(&payload["instructions"]),
+                grading::INSTRUCTIONS
+            ));
+        }
         if !waiting {
             payload["tools"] = json!([{"type":"function","name":"await_user_input","description":"Pause this turn for a user decision. Then present the question with answer controls in the final response.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false},"strict":true},
                 {"type":"function","name":"ask_user","description":"Ask for a meaningful user decision. Offer 2-4 alternatives with tradeoffs, recommended choice first. The user can give custom multiline feedback.","parameters":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"}},"required":["label","description"],"additionalProperties":false}}},"required":["question","options"],"additionalProperties":false},"strict":true}]);
@@ -398,14 +408,22 @@ fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
                 })
                 .map(guidance_input),
         );
+        let graded = grading::applied(t);
+        let body = |v: &Value| {
+            if graded {
+                json!(grading::display(text(v)))
+            } else {
+                v.clone()
+            }
+        };
         if array(&t["Segments"]).is_empty() && !text(&t["Answer"]).is_empty() {
-            input.push(json!({"role":"assistant","content":t["Answer"]}))
+            input.push(json!({"role":"assistant","content":body(&t["Answer"])}))
         }
         for seg in array(&t["Segments"]) {
             if seg["Kind"] != "final" {
                 continue;
             }
-            input.push(json!({"role":"assistant","content":seg["Text"]}));
+            input.push(json!({"role":"assistant","content":body(&seg["Text"])}));
             for r in array(&t["InputReplies"]) {
                 if array(&r["SegmentIds"]).last() == Some(&seg["Id"]) {
                     let data = json!({"Values":r["Values"],"Attachments":r["Attachments"]});
@@ -693,6 +711,7 @@ impl Workspace {
                         changed.push((j, b.turns(i)[j].clone()));
                         let t = &mut b.edit_turns(i)[j];
                         t.as_object_mut().unwrap().remove(form::REOPEN);
+                        grading::close(t);
                         t[form::LOCK] = s.clone();
                         submissions.push(s)
                     }
@@ -743,6 +762,7 @@ impl Workspace {
             return Err(e);
         }
         let mut input = history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]);
+        let allowed = grading::manifest(&b.turns(i)[..=n], &mut input);
         let catalog = Arc::new(Catalog::with_guidance(
             &b.turns(i)[..=n],
             &b.header(i)[queue::KEY],
@@ -796,13 +816,22 @@ impl Workspace {
                         chat.status = format!("{e:#}");
                     }
                 }
+                let mut assessed = if advance {
+                    grading::apply(b.edit_turns(i), n, &allowed)
+                } else {
+                    vec![]
+                };
                 if !advance {
                     queue::suspend(b, i, "上一轮尚未完成，排队已暂停。")
                 }
                 if let Err(e) = b.save() {
                     advance = false;
+                    grading::rollback(b.edit_turns(i), n, std::mem::take(&mut assessed));
                     queue::suspend(b, i, "保存答复失败，排队已暂停。");
                     chat.status = format!("保存答复失败。{e:#}")
+                }
+                for (idx, _) in assessed {
+                    this.rebuild_row(i, idx, w, cx)
                 }
                 this.rebuild_row(i, n, w, cx);
                 this.refresh_history(false, w, cx);

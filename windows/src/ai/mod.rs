@@ -1,6 +1,7 @@
 mod attachments;
 mod decision;
 mod form;
+mod grading;
 mod library;
 mod models;
 mod profiles;
@@ -341,6 +342,8 @@ impl Workspace {
         row.form.values.insert(key.into(), value.clone());
         let turn = &mut self.ai.book.as_mut().unwrap().edit_turns(i)[n];
         turn[DRAFT][key] = json!(value);
+        row.form.feedback.remove(key);
+        grading::invalidate(turn, key);
         for (&(s, at), (field, _)) in &row.fields {
             if !row.form.segments[s]
                 .controls
@@ -393,7 +396,7 @@ impl Workspace {
         self.update_files(i, cx)
     }
     fn update_files(&mut self, i: usize, cx: &mut Context<Self>) {
-        let b = self.ai.book.as_ref().unwrap();
+        let b = self.ai.book.as_mut().unwrap();
         for (n, row) in self
             .ai
             .chats
@@ -403,7 +406,21 @@ impl Workspace {
             .iter_mut()
             .enumerate()
         {
-            refresh_files(&mut row.form, b.header(i), &b.turns(i)[n])
+            let marked = row
+                .form
+                .feedback
+                .keys()
+                .filter_map(|k| k.strip_prefix("file:"))
+                .map(|id| (id.to_owned(), row.form.files.get(id).cloned()))
+                .collect::<Vec<_>>();
+            refresh_files(&mut row.form, b.header(i), &b.turns(i)[n]);
+            for (id, prev) in marked {
+                if prev.as_ref() != row.form.files.get(&id) {
+                    let k = format!("file:{id}");
+                    grading::invalidate(&mut b.edit_turns(i)[n], &k);
+                    row.form.feedback.remove(&k);
+                }
+            }
         }
         self.save_chat_later(cx)
     }

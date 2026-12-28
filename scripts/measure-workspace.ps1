@@ -12,10 +12,12 @@ try{
         New-Item $folder -ItemType Directory | Out-Null
         $ref=if($variant -eq 'base'){$Base}else{$Current}
         if($ref){
-            git archive --format=tar --output="$work/$variant.tar" $ref Cargo.toml Cargo.lock windows
+            $paths=@('Cargo.toml','Cargo.lock','windows')
+            if(git ls-tree --name-only $ref prompts){$paths+='prompts'}
+            git archive --format=tar --output="$work/$variant.tar" $ref @paths
             tar -xf "$work/$variant.tar" -C $folder
         }else{
-            Copy-Item Cargo.toml,Cargo.lock,windows $folder -Recurse
+            Copy-Item Cargo.toml,Cargo.lock,windows,prompts $folder -Recurse
         }
         foreach($name in 'Cargo.toml','Cargo.lock'){
             $p=Join-Path $folder $name

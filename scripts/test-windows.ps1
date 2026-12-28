@@ -12,7 +12,7 @@ try {
     cargo build --locked
     cargo test --locked -- --include-ignored
     if($Windows){
-        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','dock','draft','project','rail','native','sync','options','ai','decision','history','attachments','models','stream','queue','recovery'){
+        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','dock','draft','project','rail','native','sync','options','ai','decision','history','attachments','models','stream','grade','queue','recovery'){
             $wait=if($scene -in 'document','pages','editing','dock','draft','project','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }

@@ -196,6 +196,29 @@ impl Section<'_> {
                 Field::Multi(e) => editor(e, cx).into_any_element(),
             },
         };
+        let widget = if segment.frozen.is_none()
+            && let Some((mark, detail)) = row.form.feedback.get(&c.key)
+        {
+            let detail = detail.clone();
+            let stretch = c.block && matches!(c.kind(), "text" | "textarea");
+            h_flex()
+                .when(stretch, |d| d.w_full())
+                .gap(px(5.))
+                .child(div().min_w_0().when(stretch, |d| d.flex_1()).child(widget))
+                .child(
+                    div()
+                        .id(("grade", start))
+                        .text_size(px(15.))
+                        .text_color(self.p.accent)
+                        .child(*mark)
+                        .tooltip(move |w, cx| {
+                            gpui_component::tooltip::Tooltip::new(detail.clone()).build(w, cx)
+                        }),
+                )
+                .into_any_element()
+        } else {
+            widget
+        };
         if row.form.locked && segment.frozen.is_none() {
             div()
                 .id(("unlock", start))

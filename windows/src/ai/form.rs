@@ -1,4 +1,5 @@
 //! TeXeed answer controls, version 1. Fields belong to a turn, never a screen row.
+use super::grading;
 use markdown::{ParseOptions, mdast::Node};
 use regex::Regex;
 use serde_json::{Value, json};
@@ -155,6 +156,7 @@ pub struct Schema {
     pub segments: Vec<Segment>,
     pub waiting: bool,
     pub locked: bool,
+    pub feedback: BTreeMap<String, (&'static str, String)>,
     pub values: BTreeMap<String, String>,
     pub ambiguous: BTreeMap<String, String>,
     pub files: BTreeMap<String, Vec<String>>,
@@ -166,7 +168,8 @@ impl Schema {
         let waiting = turn["EndReason"] == "input";
         let id = text(&turn["Id"]);
         let last = latest(turns, id);
-        let reopened = turn[REOPEN].as_str() == Some(last.map_or("", |(t, _)| text(&t["Id"])));
+        let reopened = grading::reopened(turns, turn)
+            || turn[REOPEN].as_str() == Some(last.map_or("", |(t, _)| text(&t["Id"])));
         let locked = if waiting || reopened {
             None
         } else {
@@ -176,14 +179,22 @@ impl Schema {
         };
         let mut segments = vec![];
         let parts = array(&turn["Segments"]);
+        let graded = grading::applied(turn);
+        let parse = |id: &str, raw: &str| {
+            if graded {
+                Segment::parse(id, &grading::display(raw), enabled)
+            } else {
+                Segment::parse(id, raw, enabled)
+            }
+        };
         if parts.is_empty() {
-            segments.push(Segment::parse("", text(&turn["Answer"]), enabled))
+            segments.push(parse("", text(&turn["Answer"])))
         }
         for part in parts {
             if part["Kind"] == "activity" {
                 continue;
             }
-            let mut s = Segment::parse(text(&part["Id"]), text(&part["Text"]), enabled);
+            let mut s = parse(text(&part["Id"]), text(&part["Text"]));
             let pending = array(&turn["PendingInputSegmentIds"]).contains(&part["Id"]);
             if let Some(confirmed) = array(&turn["InputReplies"])
                 .iter()
@@ -200,6 +211,7 @@ impl Schema {
             segments,
             waiting,
             locked: locked.is_some(),
+            feedback: BTreeMap::new(),
             values: BTreeMap::new(),
             ambiguous: BTreeMap::new(),
             files: BTreeMap::new(),
@@ -249,6 +261,7 @@ impl Schema {
         schema.values = values;
         schema.ambiguous = ambiguous;
         schema.files = files;
+        schema.feedback = grading::feedback(turns, turn, &schema);
         schema
     }
     pub fn controls(&self) -> impl Iterator<Item = &Control> {

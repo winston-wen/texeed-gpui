@@ -99,7 +99,17 @@ if (action==='serve'){
         let item=decision?
             {type:'function_call',name:'await_user_input',arguments:'{}',call_id:'call-'+turn}:
             {type:'message',role:'assistant',content:[{type:'output_text',text:answer}]};
-        if(request.input[0].content==='models'){
+        if(request.input[0].content==='grade'){
+            let text='2 + 2 = {{text:sum}}\n\n{{checkbox:odd:3 是奇数}}';
+            if(turn===1){
+                const lines=request.input.find(e=>e.content?.startsWith('可供判题的最近表单快照。')).content;
+                const {turn:source,submission}=JSON.parse(lines.split('\n')[1]).forms[0];
+                const fields={'text:sum':{result:'incorrect',comment:'试着把两对物品放在一起。'},'checkbox:odd':{result:'correct',comment:'3 是奇数。'}};
+                text='请再检查第一题。\n\n\x60\x60\x60texeed-grade\n'+JSON.stringify({forms:[{turn:source,submission,fields}]})+'\n\x60\x60\x60';
+            }else if(turn===2)text='我们继续讨论下一步。';
+            item={type:'message',role:'assistant',content:[{type:'output_text',text}]};
+            turn++;
+        }else if(request.input[0].content==='models'){
             if(turn===0)item={type:'function_call',name:'await_user_input',arguments:'{}',call_id:'pick'};
             else item={type:'message',role:'assistant',content:[{type:'output_text',text:turn===1?'下一步 {{text:why}}':'已收到。'}]};
             turn++;
@@ -156,6 +166,30 @@ if (action==='serve'){
     }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    if(action==='grade'){
+        assert.equal(requests.length,3);
+        assert.match(requests[1].instructions,/texeed-grade/);
+        assert.equal(Turns.length,3);
+        const [source,graded,ordinary]=Turns;
+        const state=source.texeedFormGradingV1;
+        const {Records:[record]}=state;
+        assert.equal(state.Records.length,1);
+        assert.equal(record.ReplyId,graded.Id);assert.equal(record.SubmissionId,graded.Id);
+        assert.equal(graded.texeedFormGradingAppliedV1,createHash('sha256').update(graded.Answer).digest('hex').toUpperCase());
+        assert.deepEqual(record.Values,{'checkbox:odd':'true','text:sum':'5'});
+        assert.deepEqual(graded.texeedFormSubmissionsV1[0].Values,record.Values);
+        assert.equal(record.Fields['checkbox:odd'].Result,'correct');
+        assert.equal(record.Fields['text:sum'].Result,'incorrect');
+        assert.deepEqual(state.Invalidated,['text:sum']);
+        assert.equal(state.Reopened,false);
+        assert.equal(ordinary.texeedFormSubmissionsV1[0].Values['text:sum'],'4');
+        assert.equal(source.texeedFormLockedV1.Values['text:sum'],'4');
+        const manifest=JSON.parse(requests[2].input.find(m=>m.content?.startsWith('可供判题的最近表单快照。')).content.split('\n')[1]);
+        assert.equal(manifest.forms[0].submission,ordinary.Id);assert.equal(manifest.forms[0].values['text:sum'],'4');
+        assert(!requests[2].input.some(m=>m.role==='assistant' && m.content?.includes('texeed-grade')));
+        console.log('Verified scoped feedback, first submission, revised draft and ordinary reply.');
+        process.exit(0);
+    }
     if(action==='queue'){
         assert.deepEqual(requests.map(r=>r.input.filter(e=>e.role==='user').map(e=>e.content)),
          [['queue'],['queue'],['queue','third'],['queue','third','guide'],['queue','third','guide','second-edited'],

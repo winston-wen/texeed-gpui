@@ -1,0 +1,79 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 练习判题</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#383031;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:900px;background:var(--bg);color:var(--ink);font:18px/28px "IBM Plex Sans","Microsoft YaHei UI",sans-serif;height:100dvh;display:flex;flex-direction:column}
+main{padding:16px;overflow:auto;flex:1}header,footer{font-size:14px;background:var(--panel);padding:9px 16px;display:flex;align-items:center;gap:12px}header{border-bottom:1px solid var(--line)}footer{border-top:1px solid var(--muted)}
+small{color:var(--muted);margin-left:auto}a{color:inherit;text-decoration:none}div{background:var(--code);padding:6px;border-radius:5px}p{margin:14px 0}
+button,input{font-family:inherit;color:inherit;border:1px solid var(--line);font-size:15px;line-height:22px;background:var(--code);border-radius:5px;padding:4px 8px;accent-color:var(--accent);width:138px}
+button{cursor:pointer;width:auto}button:hover{border-color:var(--accent)}button:disabled{cursor:default;opacity:.5}button:first-child{background:var(--accent);color:var(--bg)}input[type=checkbox]{width:16px;height:16px;margin:0 8px 0 0}
+output,b{font-size:15px;color:var(--accent);margin-left:5px}label{font-size:15px}fieldset{border:none;padding:0;margin:0}
+</style>
+<header><a href="index.html">‹ 会话表单</a>练习判题<small>本地模拟</small></header>
+<main>
+<div>请出两道练习题。</div>
+<p><b>[1]</b></p>
+<form id="practice">
+<fieldset>
+<p>2 + 2 = <input aria-label="和" id="sum" autocomplete="off"><output for="sum"></output></p>
+<p><label><input type="checkbox" id="odd">3 是奇数</label><output for="odd"></output></p>
+</fieldset>
+</form>
+<button id="open" hidden>解锁并继续填写</button>
+<article></article>
+</main>
+<footer><button id="grade">请批改</button><button id="discuss">下一步</button><small>将鼠标停在判定符号上可查看评语</small></footer>
+<script>
+const key='texeed-gpui-grades-v1', $=s=>document.querySelector(s)
+const data=JSON.parse(localStorage.getItem(key))||{values:{sum:'5',odd:true},marks:{},locked:false,log:[]}
+const save=()=>localStorage.setItem(key,JSON.stringify(data))
+function render(){
+  $('#sum').value=data.values.sum
+  $('#odd').checked=data.values.odd
+  $('fieldset').disabled=data.locked
+  $('#open').hidden=!data.locked
+  $('#grade').disabled=$('#discuss').disabled=data.locked
+  for(const mark of document.querySelectorAll('output')){
+    const m=data.marks[mark.getAttribute('for')]
+    mark.textContent=m?.symbol||''
+    mark.title=m?.note||''
+    mark.setAttribute('aria-label',mark.title)
+  }
+  $('article').replaceChildren()
+  for(const r of data.log){
+    const q=document.createElement('div'),a=document.createElement('p')
+    q.textContent=r.question
+    a.textContent=r.answer
+    $('article').append(q,a)
+  }
+  save()
+}
+$('#practice').onsubmit=e=>e.preventDefault()
+$('#practice').oninput=e=>{
+ const id=e.target.id
+ data.values[id]=id==='odd'?e.target.checked:e.target.value
+ delete data.marks[id]
+ render()
+}
+$('#open').onclick=()=>{data.locked=false;render();$('#sum').focus()}
+$('#grade').onclick=()=>{
+ const {sum,odd}=data.values
+ data.marks={
+  sum:sum.trim()==='4'?{symbol:'✓',note:'正确'}:sum.trim()?{symbol:'✕',note:'试着把两对物品放在一起。'}:{symbol:'?',note:'尚未填写'},
+  odd:odd?{symbol:'✓',note:'3 是奇数。'}:{symbol:'✕',note:'3 除以 2 的余数是 1。'}
+ }
+ data.log.push({question:'请批改',answer:'请核对题目旁的标记。',values:{...data.values},marks:{...data.marks}})
+ render()
+}
+$('#discuss').onclick=()=>{
+ data.locked=true
+ data.log.push({question:'下一步',answer:'我们继续讨论下一步。',values:{...data.values}})
+ render()
+}
+render()
+</script>
+</html>

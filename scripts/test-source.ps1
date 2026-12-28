@@ -8,7 +8,7 @@ try {
         # Avoid changing system-wide modifier keys or taking focus from the user's apps.
         $folder=Join-Path $root ('artifacts/probes/'+[guid]::NewGuid().ToString('N'))
         New-Item $folder -ItemType Directory | Out-Null
-        Copy-Item Cargo.toml,Cargo.lock,windows $folder -Recurse
+        Copy-Item Cargo.toml,Cargo.lock,windows,prompts $folder -Recurse
         foreach($name in 'Cargo.toml','Cargo.lock'){
             $path=Join-Path $folder $name
             (Get-Content $path -Raw).Replace('name = "texeed-gpui"','name = "texeed-source-test"')|Set-Content $path -NoNewline
