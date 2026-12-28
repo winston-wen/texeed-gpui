@@ -1,5 +1,7 @@
 use super::*;
+mod equations;
 use block::{BREAK, HEADER, LIST};
+pub(super) use equations::MathHit;
 use gpui_component::{h_flex, v_flex};
 use regex::Regex;
 use std::sync::LazyLock;
@@ -24,6 +26,21 @@ impl Line {
 }
 impl Geometry {
     pub fn nearest(&self, p: Point<Pixels>) -> Option<(usize, bool)> {
+        if let Some(hit) = self
+            .formulas
+            .borrow()
+            .iter()
+            .find(|h| h.bounds.contains(&p))
+        {
+            return Some((
+                if p.x < hit.bounds.center().x {
+                    hit.range.start
+                } else {
+                    hit.range.end
+                },
+                hit.cell,
+            ));
+        }
         self.runs
             .borrow()
             .iter()
@@ -140,9 +157,29 @@ struct Surface {
     cell: Option<usize>,
     font: Font,
     editor: Entity<EditorState>,
+    owner: WeakEntity<Workspace>,
+    tab: usize,
+    epoch: Arc<()>,
+    edited: Option<std::time::Instant>,
+    previews: Vec<(usize, Result<math::Asset, SharedString>)>,
+    editable: bool,
+    width: f32,
 }
 impl Surface {
     fn line(&self, range: Range<usize>, size_px: f32, height: f32, cell: bool, code: bool) -> Div {
+        if !code
+            && !self.doc.formulas.is_empty()
+            && !(cell
+                && self
+                    .cell
+                    .is_some_and(|c| range.contains(&c) || c == range.end))
+            && let Some(mixed) = self.mixed(range.clone(), size_px, height, cell)
+        {
+            return mixed;
+        }
+        self.plain(range, size_px, height, cell, code)
+    }
+    fn plain(&self, range: Range<usize>, size_px: f32, height: f32, cell: bool, code: bool) -> Div {
         let in_range = |n| range.start <= n && n <= range.end;
         let active =
             self.focused && in_range(self.cursor) && (!cell || self.cell.is_some_and(in_range));
@@ -324,6 +361,9 @@ impl Surface {
                 wrap = wrap.child(self.line(self.doc.lines[*n].clone(), 18., 24., false, false))
             }
             Block::Line(n) => wrap = wrap.child(self.prose(*n)),
+            Block::Equation { lines, token } => {
+                wrap = wrap.child(self.display_math(index, lines.clone(), *token))
+            }
             Block::Code(lines) => {
                 let scroll = self
                     .geometry
@@ -454,6 +494,7 @@ impl Workspace {
         let editor = tab.editor.read(cx);
         let geometry = page.geometry.clone();
         geometry.runs.borrow_mut().clear();
+        geometry.formulas.borrow_mut().clear();
         geometry.caret.set(None);
         geometry.set_separator(&page.doc, &page.text, editor.cursor());
         let surface = Surface {
@@ -468,6 +509,13 @@ impl Workspace {
             cell: page.cell,
             font: self.editor_font.clone(),
             editor: tab.editor.clone(),
+            tab: i,
+            owner: cx.weak_entity(),
+            epoch: page.epoch.clone(),
+            edited: page.edited,
+            previews: vec![],
+            editable: editor.is_editable(),
+            width: (f32::from(page.list.viewport_bounds().size.width) - 64.).max(0.),
         };
         let state = page.list.clone();
         let t = tab.editor.clone();
@@ -515,6 +563,18 @@ impl Workspace {
                         cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                             let t = &mut this.tabs[i];
                             let Some(page) = &mut t.markdown else { return };
+                            if !e.modifiers.shift
+                                && let Some(hit) = page.math_hit(e.position)
+                            {
+                                t.sequence.stop(&t.editor, cx);
+                                if page.edit_math(hit, e.modifiers.control, &t.editor, w, cx) {
+                                    this.markdown_caret(i, w, cx);
+                                }
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
                             let Some((pos, cell)) = page.geometry.nearest(e.position) else {
                                 return;
                             };
@@ -594,7 +654,12 @@ impl Workspace {
                             }
                         }),
                     )
-                    .child(list(state.clone(), move |idx, _, _| surface.block(idx)).size_full()),
+                    .child(
+                        list(state.clone(), move |idx, _, cx| {
+                            surface.render_block(idx, cx)
+                        })
+                        .size_full(),
+                    ),
             )
             .child(gpui_component::scroll::Scrollbar::vertical(&state))
     }

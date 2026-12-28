@@ -92,7 +92,17 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
         let indent = &s[..s.len() - s.trim_start().len()];
         return change(selection, format!("\n{indent}"));
     }
-    if soft {
+    if soft
+        || (matches!(doc.block(n), Some(Block::Equation { .. }))
+            && !(selection.is_empty()
+                && matches!(
+                    (
+                        text[r.start..selection.start].trim(),
+                        text[selection.start..r.end].trim()
+                    ),
+                    ("\\[", "\\]") | ("$$", "$$")
+                )))
+    {
         return change(selection, "\n");
     }
     // An auto-paired display delimiter already owns its closer. Split
@@ -238,6 +248,14 @@ impl Page {
         let n = self.doc.line_at(at);
         let row = &self.doc.lines[n];
         if key.modifiers.control {
+            if selected.is_empty()
+                && !key.modifiers.shift
+                && matches!(k, "left" | "right")
+                && let Some(dest) = self.doc.formula_word(&self.text, at, k == "left")
+            {
+                self.select(editor, dest, dest, w, cx);
+                return true;
+            }
             if k == "v"
                 && selected.is_empty()
                 && self.doc.beside_fence(n)

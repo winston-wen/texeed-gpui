@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -14,7 +14,7 @@ if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
 }
-if($Scene -eq 'reading' -and $Probe -in 'base','current'){
+if($Scene -in 'reading','mdmath' -and $Probe -in 'base','current'){
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
 }
 if($Scene -eq 'measure'){
@@ -152,7 +152,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -266,6 +266,29 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','pan',
         $file=Join-Path $project 'table.md'
         [IO.File]::WriteAllText($file,'')
         Set-Content "$fixture/table-test" 'table'
+    }
+    if($Scene -eq 'mdmath'){
+        $file=Join-Path $project 'formula.md'
+        $text=@'
+# 匀速运动
+
+从速度 $v$ 和时间 \(t\) 算出距离 $s=v t$。公式 $\eqref{speed}$ 说明了速度与时间的关系。
+
+$$
+v=\frac{s}{t}\label{speed}\tag{1}$$
+
+把 $s=120$ 米和 $t=4$ 秒代入可得 $v=30$ 米每秒。
+
+\[
+\text{距离}=v t
+\]
+
+| 项目 | 说明 |
+| --- | --- |
+| 速度 $v$ | 单位 $\mathrm{m/s}$ |
+| 距离 $s$ | 显示 `$s$` 源码 |
+'@
+        if(!$Restore){Set-Content $file $text -Encoding utf8NoBOM}
     }
     if($Scene -eq 'instant'){
         $file=Join-Path $project 'instant.md'
@@ -807,6 +830,38 @@ try{
         Send-WindowKey 123
         $expect=if($Probe -eq 'grid'){'| 表头标题 | 值 |'}else{'| 表头标题 | 值 |  |'}
         if($undo.Split([char]10)[0] -ne $expect.Replace('标题','') -or (Get-Content $file -First 1) -ne $(if($Probe -eq 'grid'){'| 改 | 表头标题 |'}else{$expect})){throw "Table, edit, undo or save mismatch $undo"}
+    }
+    if($Scene -eq 'mdmath' -and $Probe -in 'base','current'){
+        Save-Frame "$Probe-instant"
+        foreach($k in 1..22){
+            Send-WindowClick 1080 739
+            Start-Sleep -Milliseconds 440
+            if($k -eq 1){Save-Frame "$Probe-source"}
+        }
+        Save-Frame "$Probe-return"
+    }
+    if($Scene -eq 'mdmath' -and !$Restore -and !$Probe){
+        Send-WindowClick 584 173
+        Save-Frame inline
+        Send-ChatText 's=2vt'
+        Start-Sleep -Milliseconds 1600
+        Save-Frame typed
+        Send-WindowClick 485 296
+        Save-Frame rendered
+        Send-WindowClick 719 234
+        Save-Frame display
+        Send-WindowClick 360 175
+        Save-Frame returned
+        Send-WindowClick 387 443
+        Save-Frame cell
+        Send-WindowKey 27
+        Send-WindowClick 1080 739
+        Save-Frame source
+        Send-WindowClick 1080 739
+        [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        Start-Sleep -Milliseconds 560
+        Save-Frame confirm
+        Send-WindowClick 767 163
     }
     if($Scene -eq 'instant' -and !$Restore){
         Send-WindowClick 390 173
@@ -1848,6 +1903,16 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'mdmath' -and !$Restore -and !$Probe){
+    $actual=(Get-Content $file -Raw).TrimEnd().Replace([char]13+'','')
+    if($actual -cne $text.Replace([char]13+'','').Replace('$s=v t$','$s=2vt$')){throw "Unexpected Markdown save $actual"}
+    & $PSCommandPath -Scene mdmath -WaitMs 6600 -Restore $state -LightTheme:$LightTheme
+    Compare-Region initial inline 0.46 0.247 0.07 0.034 $false
+    Compare-Region initial rendered 0.46 0.21 0.07 0.04 $false
+    Compare-Region rendered display 0.27 0.28 0.25 0.077 $false
+    Compare-Region returned cell 0.28 0.561 0.32 0.04 $false
+    Compare-Region rendered restored 0.28 0.20 0.58 0.15
 }
 if($Scene -eq 'index' -and !$Restore){
     Compare-Region initial collapsed 0.05 0.143 0.17 0.10 $false

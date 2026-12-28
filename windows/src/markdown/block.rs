@@ -13,6 +13,10 @@ pub(super) static HEADER: LazyLock<Regex> =
 pub(super) enum Block {
     Line(usize),
     Code(Range<usize>),
+    Equation {
+        lines: Range<usize>,
+        token: usize,
+    },
     Table {
         lines: Range<usize>,
         cells: Vec<Vec<Range<usize>>>,
@@ -22,13 +26,17 @@ impl Block {
     pub fn start(&self) -> usize {
         match self {
             Self::Line(l) => *l,
-            Self::Code(lines) | Self::Table { lines, .. } => lines.start,
+            Self::Code(lines) | Self::Equation { lines, .. } | Self::Table { lines, .. } => {
+                lines.start
+            }
         }
     }
     pub fn end(&self) -> usize {
         match self {
             Self::Line(l) => *l + 1,
-            Self::Code(lines) | Self::Table { lines, .. } => lines.end,
+            Self::Code(lines) | Self::Equation { lines, .. } | Self::Table { lines, .. } => {
+                lines.end
+            }
         }
     }
 }
@@ -87,6 +95,7 @@ fn rule(s: &str) -> bool {
 pub(super) struct Document {
     pub lines: Vec<Range<usize>>,
     pub blocks: Vec<Block>,
+    pub formulas: Vec<formula::Entry>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -97,6 +106,7 @@ impl Document {
             pos += s.len() + 1
         }
         let line = |i: usize| &text[lines[i].clone()];
+        let formulas = formula::scan(text);
         let mut blocks = vec![];
         let mut i = 0;
         let len = lines.len();
@@ -134,6 +144,22 @@ impl Document {
                     continue;
                 }
             }
+            let token = formulas.partition_point(|f| f.range.start < lines[i].start);
+            if let Some(f) = formulas.get(token)
+                && f.value.display
+                && f.range.start < lines[i].end
+                && text[lines[i].start..f.range.start].trim().is_empty()
+            {
+                let end = lines.partition_point(|l| l.start < f.range.end);
+                if text[f.range.end..lines[end - 1].end].trim().is_empty() {
+                    blocks.push(Block::Equation {
+                        lines: i..end,
+                        token,
+                    });
+                    i = end;
+                    continue;
+                }
+            }
             if i + 1 < len && line(i).contains('|') && line(i + 1).contains('|') {
                 let header = cells(line(i), lines[i].start);
                 let divider = cells(line(i + 1), lines[i + 1].start);
@@ -162,7 +188,11 @@ impl Document {
             blocks.push(Block::Line(i));
             i += 1
         }
-        Self { lines, blocks }
+        Self {
+            lines,
+            blocks,
+            formulas,
+        }
     }
     pub fn beside_fence(&self, n: usize) -> bool {
         self.lines.get(n).is_some_and(Range::is_empty)

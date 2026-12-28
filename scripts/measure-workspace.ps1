@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography,[switch]$Markdown)
 $oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -45,6 +45,9 @@ try{
         $code=Get-Content $p -Raw
         if(!$code.Contains($run)){throw "Workspace::run not found"}
         $code=$code.Replace($run,($run+' if cmd==Cmd::Side(1){probe::start(w,self.side!=1||!self.sidebar);}'))
+        if($Markdown){
+            $code=$code.Replace($run,($run+' if cmd==Cmd::Mode {probe::start(w,!self.current().is_some_and(|t|t.instant()));}'))
+        }
         if($Reading){
             $code=$code.Replace($run,($run+' if let Cmd::Tab(Key::Chat(i))=cmd {probe::start(w,i==1);}'))
         }
@@ -61,6 +64,15 @@ try{
             Set-Content $ai $code -NoNewline
         }
         cargo build --locked @features --target-dir "$root/target" --manifest-path "$folder/Cargo.toml"
+    }
+    if($Markdown){
+        foreach($variant in 'base','current'){
+            & "$PSScriptRoot/test-window.ps1" -Scene mdmath -Probe $variant -WaitMs 6600 | Format-List
+            $data=Get-Content "$root/artifacts/checks/mdmath/stdout.txt" | Where-Object {$_ -match '^(true|false),'} |
+                ConvertFrom-Csv -Header 'Instant','FirstUs','SecondUs','AllocatedBytes'
+            if($data.Count -ne 22){throw "Unexpected number of Markdown switches $($data.Count)"}
+            $data | Export-Csv "$capture/markdown-$variant.csv"
+        }
     }
     foreach($variant in 'base','current'){
         & "$PSScriptRoot/test-window.ps1" -Scene measure -Probe $variant -WaitMs 5500 | Format-List

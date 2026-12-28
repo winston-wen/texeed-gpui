@@ -1,6 +1,8 @@
 mod breaks;
+pub(crate) use breaks::spaced;
 mod cache;
-mod notation;
+pub(crate) mod notation;
+pub(crate) use tex::{Asset, Formula};
 mod reference;
 mod tex;
 pub use reference::{Location, Preview};
@@ -20,14 +22,19 @@ struct Target {
     chat: usize,
     turn: usize,
     identity: Arc<()>,
+    document: bool,
 }
 impl Target {
     fn same(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.identity, &other.identity)
+        self.turn == other.turn && Arc::ptr_eq(&self.identity, &other.identity)
     }
     fn refresh(&self, cx: &mut App) {
         let _ = self.owner.update(cx, |workspace, cx| {
-            workspace.math_ready(self.chat, self.turn, &self.identity, cx)
+            if self.document {
+                workspace.document_formula_ready(self.chat, self.turn, &self.identity, cx)
+            } else {
+                workspace.math_ready(self.chat, self.turn, &self.identity, cx)
+            }
         });
     }
 }
@@ -57,6 +64,7 @@ impl Equations {
             chat,
             turn,
             identity: Arc::new(()),
+            document: false,
         };
         let data = Arc::new(Data {
             target,
@@ -174,7 +182,7 @@ fn slice(a: &tex::Asset, part: Piece, em: Pixels, color: Hsla) -> Div {
         )
 }
 struct Notation<const BLOCK: bool>(Arc<Data>);
-fn glyph(a: &tex::Asset, em: Pixels, color: Hsla) -> Div {
+pub(crate) fn glyph(a: &tex::Asset, em: Pixels, color: Hsla) -> Div {
     div()
         .p(px(1.))
         .flex_none()
@@ -291,4 +299,48 @@ impl<const BLOCK: bool> MarkdownPlugin for Notation<BLOCK> {
         }
         self.0.reference(part.index, em, cx)
     }
+}
+pub(crate) fn document(
+    key: &Formula,
+    owner: WeakEntity<Workspace>,
+    tab: usize,
+    block: usize,
+    identity: Arc<()>,
+    cx: &mut App,
+) -> Option<Result<Asset, SharedString>> {
+    cache::request(
+        key,
+        &Target {
+            owner,
+            chat: tab,
+            turn: block,
+            identity,
+            document: true,
+        },
+        cx,
+    )
+}
+pub(crate) fn ready(key: &Formula, cx: &App) -> Option<Asset> {
+    cache::ready(key, cx)
+}
+pub(crate) fn slices<'a>(a: &'a Asset, em: Pixels, color: Hsla) -> impl Iterator<Item = Div> + 'a {
+    let mut left = 0.;
+    a.cuts
+        .iter()
+        .map(|&(_, x)| x)
+        .chain([0.])
+        .map(move |right| {
+            let d = slice(
+                a,
+                Piece {
+                    index: 0,
+                    left,
+                    right,
+                },
+                em,
+                color,
+            );
+            left = right;
+            d
+        })
 }

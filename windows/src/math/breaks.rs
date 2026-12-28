@@ -232,6 +232,52 @@ pub fn edges(
     }
     cuts
 }
+// Word motion also counts relation signs inside parentheses, but ignores
+// command arguments, scripts, and punctuation without binary spacing.
+pub fn spaced(source: &str) -> usize {
+    let mut s = source;
+    let mut count = 0;
+    let mut operand = false;
+    while !s.is_empty() {
+        let t = token(&mut s);
+        match t {
+            "%" => {
+                s = s.trim_start_matches(|c| !matches!(c, '\r' | '\n'));
+                continue;
+            }
+            "{" => {
+                s = &source[source.len() - s.len() - 1..];
+                skip(&mut s);
+                operand = true;
+                continue;
+            }
+            "^" | "_" | r"\left" | r"\right" | r"\middle" => {
+                skip(&mut s);
+                continue;
+            }
+            "," | "/" => {
+                operand = false;
+                continue;
+            }
+            _ => (),
+        }
+        if matches!(t, "=" | "<" | ">" | "+" | "-" | "*")
+            || t.strip_prefix('\\').is_some_and(|k| OPS.contains(k))
+        {
+            if operand
+                && !s.trim().is_empty()
+                && !s.trim_start().starts_with(['^', '_', '\'', '=', '>', '<'])
+                && !s.trim_start().starts_with(r"\nobreak")
+            {
+                count += 1
+            }
+            operand = false
+        } else {
+            operand = true
+        }
+    }
+    count
+}
 #[cfg(test)]
 mod tests {
     use super::*;

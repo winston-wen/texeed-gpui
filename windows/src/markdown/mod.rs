@@ -2,6 +2,7 @@
 //! modes. The reading surface projects source spans to measured glyphs.
 mod block;
 mod edit;
+mod formula;
 mod grid;
 pub(crate) use grid::cell_input;
 mod table;
@@ -17,6 +18,7 @@ use view::Line;
 #[derive(Clone, Default)]
 pub(crate) struct Geometry {
     runs: Rc<RefCell<Vec<Line>>>,
+    formulas: Rc<RefCell<Vec<view::MathHit>>>,
     pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub in_cell: bool,
     gap: Rc<Cell<Option<Separator>>>,
@@ -69,6 +71,8 @@ pub(crate) struct Page {
     pub focused: bool,
     pub focus: Option<Subscription>,
     text: SharedString,
+    epoch: Arc<()>,
+    edited: Option<std::time::Instant>,
     doc: Rc<Document>,
     list: ListState,
     geometry: Geometry,
@@ -84,6 +88,8 @@ impl Page {
         Self {
             list: ListState::new(doc.blocks.len(), ListAlignment::Top, px(350.)),
             doc: Rc::new(doc),
+            epoch: Arc::new(()),
+            edited: None,
             text: text.to_owned().into(),
             instant: true,
             focused: false,
@@ -151,6 +157,8 @@ impl Page {
             }
         }
         self.text = text;
+        self.epoch = Arc::new(());
+        self.edited = Some(std::time::Instant::now());
         self.doc = Rc::new(doc);
         if self.cell.is_some_and(|a| self.doc.table(a).is_none()) {
             self.cell = None
