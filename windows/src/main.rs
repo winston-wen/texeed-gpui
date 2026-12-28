@@ -4,6 +4,7 @@ mod ai;
 mod crop;
 mod dock;
 mod history;
+mod image_preview;
 mod latex;
 mod markdown;
 mod math;

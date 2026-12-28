@@ -391,6 +391,7 @@ impl Workspace {
                         .aria_label("源码")
                         .into_any_element()
                 })
+                .when(md, |el| self.image_drop_target(i, el, cx))
                 .child(typing::input_layer(
                     tab,
                     self.settings.replace_currency_symbols,

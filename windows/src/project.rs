@@ -71,6 +71,7 @@ pub struct Project {
     filter: Option<Entity<InputState>>,
     subscription: Option<Subscription>,
     task: Option<Task<()>>,
+    preview: Option<Task<()>>,
     scroll: UniformListScrollHandle,
 }
 
@@ -245,6 +246,36 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> Result<()> {
         let name = path.strip_prefix(&self.project.root)?;
+        // A later file click or closing the project cancels an outstanding preview.
+        self.project.preview = None;
+        if path
+            .extension()
+            .is_some_and(|s| s.eq_ignore_ascii_case("svg"))
+        {
+            anyhow::ensure!(
+                latex::safe(&self.project.root, path),
+                "文件不在项目目录内或路径中包含符号链接"
+            );
+            let title = path
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned();
+            let load = image_preview::Local::load(path.to_owned(), cx);
+            let work = cx.background_spawn(load);
+            self.project.preview = Some(cx.spawn_in(w, async move |this, cx| {
+                let picture = work.await;
+                let _ = this.update_in(cx, |this, w, cx| {
+                    if let Some(picture) = picture {
+                        image_preview::open(picture, title, w, cx)
+                    } else {
+                        this.message = format!("无法预览 SVG：{title}");
+                        cx.notify()
+                    }
+                });
+            }));
+            return Ok(());
+        }
         if !storage::editable(path) {
             self.message = format!("项目资源：{}", name.display());
             return Ok(());

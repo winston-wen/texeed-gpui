@@ -257,6 +257,9 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if image_preview::invalidate(|p| batch.includes(p), cx) {
+            cx.notify()
+        }
         let mut changes = vec![];
         for (i, p, v, result) in updates {
             let Some(tab) = self.tabs.get(i).filter(|t| t.doc.path == p) else {

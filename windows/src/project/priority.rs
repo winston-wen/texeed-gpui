@@ -57,7 +57,7 @@ pub fn save(root: &Path, items: &[PathBuf]) -> Result<()> {
 }
 
 #[derive(Clone)]
-pub(super) struct Link(pub PathBuf, pub Palette, pub Point<Pixels>);
+pub(crate) struct Link(pub PathBuf, pub Palette, pub Point<Pixels>);
 impl Render for Link {
     fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
         div()

@@ -4,6 +4,7 @@ mod block;
 mod edit;
 mod formula;
 mod grid;
+mod picture;
 pub(crate) use grid::cell_input;
 mod table;
 mod view;
@@ -19,6 +20,7 @@ use view::Line;
 pub(crate) struct Geometry {
     runs: Rc<RefCell<Vec<Line>>>,
     formulas: Rc<RefCell<Vec<view::MathHit>>>,
+    pictures: Rc<RefCell<Vec<view::PictureHit>>>,
     pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub in_cell: bool,
     gap: Rc<Cell<Option<Separator>>>,
@@ -81,6 +83,7 @@ pub(crate) struct Page {
     show_caret: bool,
     blink: Option<Task<()>>,
     panning: Option<ScrollHandle>,
+    drop_caret: Cell<Option<Point<Pixels>>>,
 }
 impl Page {
     pub fn new(text: &str) -> Self {
@@ -100,6 +103,7 @@ impl Page {
             show_caret: true,
             blink: None,
             panning: None,
+            drop_caret: Cell::new(None),
         }
     }
     fn horizontal(&self, p: Point<Pixels>) -> Option<ScrollHandle> {

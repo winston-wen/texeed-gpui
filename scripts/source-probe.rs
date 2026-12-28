@@ -1,4 +1,11 @@
 // Inject only in the temporary keyboard test executable.
+if k=="f3" && self.project.root.join("media.md").is_file(){
+    let bytes=std::fs::read(self.project.root.join("logo.png")).unwrap();
+    let item=ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png,bytes));
+    self.paste_markdown_picture(&item,w,cx);
+    cx.stop_propagation();
+    return
+}
 if k=="f2" && std::path::Path::new("print-test").is_file(){
     w.defer(cx,move|w,cx|{
         w.dispatch_keystroke(Keystroke::parse("ctrl-p").unwrap(),cx);
@@ -58,7 +65,9 @@ if k == "f2" {
 }
 if k=="f12"&&std::path::Path::new("drop-test").is_file(){
     let root=self.project.root.clone();
-    let paths=ExternalPaths([root.join("note.md"),root.join("note.md"),root.join("main.tex"),root.join(".texeed"),root.parent().unwrap().join("outside.md")].into_iter().collect());
+    let paths=if root.join("media.md").is_file(){
+        ExternalPaths([root.join("示意 图.svg"),root.join("logo.png")].into_iter().collect())
+    }else{ExternalPaths([root.join("note.md"),root.join("note.md"),root.join("main.tex"),root.join(".texeed"),root.parent().unwrap().join("outside.md")].into_iter().collect())};
     w.defer(cx,move|w,cx|{
         let position=w.mouse_position();
         for event in [FileDropEvent::Entered{position,paths},FileDropEvent::Pending{position}]{

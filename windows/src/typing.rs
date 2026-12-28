@@ -475,6 +475,7 @@ impl Workspace {
                     | "pagedown"
                     | "enter"
                     | "tab"
+                    | "insert"
                     | "escape"
                     | "backspace"
                     | "delete"

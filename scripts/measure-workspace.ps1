@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography,[switch]$Markdown)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography,[switch]$Markdown,[switch]$Media)
 $oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -45,7 +45,7 @@ try{
         $code=Get-Content $p -Raw
         if(!$code.Contains($run)){throw "Workspace::run not found"}
         $code=$code.Replace($run,($run+' if cmd==Cmd::Side(1){probe::start(w,self.side!=1||!self.sidebar);}'))
-        if($Markdown){
+        if($Markdown -or $Media){
             $code=$code.Replace($run,($run+' if cmd==Cmd::Mode {probe::start(w,!self.current().is_some_and(|t|t.instant()));}'))
         }
         if($Reading){
@@ -65,13 +65,16 @@ try{
         }
         cargo build --locked @features --target-dir "$root/target" --manifest-path "$folder/Cargo.toml"
     }
-    if($Markdown){
+    New-Item $capture -ItemType Directory -Force|Out-Null
+    foreach($mode in 'markdown','media'){
+        if(($mode -eq 'markdown' -and !$Markdown) -or ($mode -eq 'media' -and !$Media)){continue}
+        $scene=if($mode -eq 'markdown'){'mdmath'}else{'media'}
         foreach($variant in 'base','current'){
-            & "$PSScriptRoot/test-window.ps1" -Scene mdmath -Probe $variant -WaitMs 6600 | Format-List
-            $data=Get-Content "$root/artifacts/checks/mdmath/stdout.txt" | Where-Object {$_ -match '^(true|false),'} |
+            & "$PSScriptRoot/test-window.ps1" -Scene $scene -Probe $variant -WaitMs 6600 | Format-List
+            $data=Get-Content "$root/artifacts/checks/$scene-measure/stdout.txt" | Where-Object {$_ -match '^(true|false),'} |
                 ConvertFrom-Csv -Header 'Instant','FirstUs','SecondUs','AllocatedBytes'
             if($data.Count -ne 22){throw "Unexpected number of Markdown switches $($data.Count)"}
-            $data | Export-Csv "$capture/markdown-$variant.csv"
+            $data | Export-Csv "$capture/$mode-$variant.csv"
         }
     }
     foreach($variant in 'base','current'){

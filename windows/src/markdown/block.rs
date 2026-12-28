@@ -96,6 +96,7 @@ pub(super) struct Document {
     pub lines: Vec<Range<usize>>,
     pub blocks: Vec<Block>,
     pub formulas: Vec<formula::Entry>,
+    pub pictures: Vec<picture::Picture>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -106,7 +107,14 @@ impl Document {
             pos += s.len() + 1
         }
         let line = |i: usize| &text[lines[i].clone()];
-        let formulas = formula::scan(text);
+        let pictures = picture::scan(text);
+        let mut formulas = formula::scan(text);
+        formulas.retain(|f| {
+            let pos = pictures.partition_point(|p| p.range.end <= f.range.start);
+            pictures
+                .get(pos)
+                .is_none_or(|p| p.range.start >= f.range.end)
+        });
         let mut blocks = vec![];
         let mut i = 0;
         let len = lines.len();
@@ -192,6 +200,7 @@ impl Document {
             lines,
             blocks,
             formulas,
+            pictures,
         }
     }
     pub fn beside_fence(&self, n: usize) -> bool {

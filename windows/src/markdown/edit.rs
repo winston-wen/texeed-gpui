@@ -388,13 +388,21 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) -> bool {
         let i = self.active;
-        let Some(t) = self
+        let Some(_) = self
             .tabs
-            .get_mut(i)
+            .get(i)
             .filter(|t| t.instant() && t.editor.read(cx).focus_handle(cx).is_focused(w))
         else {
             return false;
         };
+        if ((key.key == "v" && key.modifiers == Modifiers::control())
+            || (key.key == "insert" && key.modifiers == Modifiers::shift()))
+            && let Some(item) = cx.read_from_clipboard()
+            && self.paste_markdown_picture(&item, w, cx)
+        {
+            return true;
+        }
+        let t = &mut self.tabs[i];
         t.sequence.stop(&t.editor, cx);
         let page = t.markdown.as_mut().unwrap();
         let taken = page.key(&t.editor, key, w, cx);

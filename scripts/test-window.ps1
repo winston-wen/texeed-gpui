@@ -1,10 +1,10 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
 if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -eq 'priority' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -14,7 +14,8 @@ if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
 }
-if($Scene -in 'reading','mdmath' -and $Probe -in 'base','current'){
+if($Scene -in 'media','mdmath' -and $Probe -in 'base','current'){$fixture+="-measure"}
+if($Scene -in 'reading','mdmath','media' -and $Probe -in 'base','current'){
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
 }
 if($Scene -eq 'measure'){
@@ -152,7 +153,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -266,6 +267,14 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         $file=Join-Path $project 'table.md'
         [IO.File]::WriteAllText($file,'')
         Set-Content "$fixture/table-test" 'table'
+    }
+    if($Scene -eq 'media'){
+        New-Item "$project/assets" -ItemType Directory -Force | Out-Null
+        $file=Join-Path $project 'media.md'
+        Copy-Item "$root/windows/assets/TeXeed.png" "$project/logo.png" -Force
+        Set-Content "$project/示意 图.svg" '<svg width="240" height="120" xmlns="http://www.w3.org/2000/svg"><rect x="2" y="2" width="236" height="116" rx="10" fill="#135d6b"/><path d="M26 91L93 30L146 71L210 26" fill="none" stroke="#eec976" stroke-width="5"/></svg>'
+        $text=@('# 图文混排','','在下图中，观察 $v$ 的方向。','','![速度](示意%20图.svg)','','下一行是表格。','','| 名称 | 说明 |','| --- | --- |','| 局部 | ![矢量](示意%20图.svg) |','','![缺失](missing.png)','','![图标](logo.png)')
+        Set-Content $file $text -Encoding utf8NoBOM
     }
     if($Scene -eq 'mdmath'){
         $file=Join-Path $project 'formula.md'
@@ -831,7 +840,74 @@ try{
         $expect=if($Probe -eq 'grid'){'| 表头标题 | 值 |'}else{'| 表头标题 | 值 |  |'}
         if($undo.Split([char]10)[0] -ne $expect.Replace('标题','') -or (Get-Content $file -First 1) -ne $(if($Probe -eq 'grid'){'| 改 | 表头标题 |'}else{$expect})){throw "Table, edit, undo or save mismatch $undo"}
     }
-    if($Scene -eq 'mdmath' -and $Probe -in 'base','current'){
+    if($Scene -eq 'media' -and $Probe -notin 'base','current'){
+        if($Probe -eq 'keys'){
+            Send-Pointer 0x200 0 720 260
+            Send-WindowKey 113
+            Save-Frame zoom
+            Send-WindowKey 187
+            Save-Frame plus
+            Send-WindowKey 27
+            Save-Frame closed
+        }
+        Send-WindowClick 710 260
+        Save-Frame edit
+        Send-ChatText '线图'
+        Save-Frame label
+        Send-WindowClick 380 175
+        Save-Frame reading
+        $svg="$project/示意 图.svg"
+        (Get-Content $svg -Raw).Replace('#135d6b','#914e86')|Set-Content $svg
+        Start-Sleep -Milliseconds 2100
+        Save-Frame recolor
+        Send-WindowClick 20 94
+        Save-Frame files
+        Send-WindowClick 114 298
+        Start-Sleep -Milliseconds 730
+        Save-Frame explorer
+        Send-WindowKey 27
+        Start-Sleep -Milliseconds 380
+        if($Probe -eq 'keys'){
+            Send-WindowClick 420 369
+            Set-Content "$fixture/drop-test" "Image"
+            Send-Pointer 0x200 0 542 369
+            Send-WindowKey 123
+            Send-Pointer 0x200 1 555 369
+            Start-Sleep -Milliseconds 460
+            Save-Frame marker
+            Send-Pointer 0x202 0 555 369
+            Start-Sleep -Milliseconds 1100
+            Save-Frame dropped
+            Remove-Item -LiteralPath "$fixture/drop-test"
+            Send-WindowKey 123
+            $value=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            Send-WindowKey 116
+            Send-WindowKey 123
+            $undo=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            Send-WindowKey 116
+            Save-Frame undone
+            Send-WindowKey 114
+            Start-Sleep -Milliseconds 1200
+            Save-Frame pasted
+            Send-WindowKey 123
+            $paste=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            Send-WindowKey 116
+        }
+        Send-WindowClick 1080 739
+        Save-Frame source
+        if($Probe -eq 'keys'){
+            Send-Drag 119 298 523 198 inserted
+            Send-WindowKey 123
+            $raw=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+            Send-WindowKey 116
+            Save-Frame reverted
+        }
+        [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        Start-Sleep -Milliseconds 560
+        Save-Frame confirm
+        Send-WindowClick 767 163
+    }
+    if($Scene -in 'media','mdmath' -and $Probe -in 'base','current'){
         Save-Frame "$Probe-instant"
         foreach($k in 1..22){
             Send-WindowClick 1080 739
@@ -1903,6 +1979,21 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'media' -and $Probe -notin 'base','current'){
+    $actual=(Get-Content $file -Raw).TrimEnd().Replace([char]13+'','')
+    if($actual -cne ($text -join "`n").Replace('![速度]','![线图]')){throw "Unexpected image edit $actual"}
+    Compare-Region initial edit 0.28 0.274 0.25 0.036 $false
+    Compare-Region initial reading 0.53 0.30 0.15 0.10
+    Compare-Region reading recolor 0.53 0.30 0.15 0.10 $false
+    Compare-Region files explorer 0.53 0.30 0.15 0.10 $false
+    if($Probe -eq 'keys'){
+        Compare-Region zoom plus 0.36 0.42 0.04 0.13 $false
+        Compare-Region initial closed 0.53 0.30 0.15 0.10
+        if(!$raw.Contains('![示意 图](file:///')){throw "Source-mode drop failed $raw"}
+        if($paste -notmatch '!\[图片\]\((assets/image-[a-z0-9]+\.png)\)' -or !(Test-Path -LiteralPath "$project/$($Matches[1])")){throw "Invalid bitmap $paste"}
+        if(!$value.Contains('![示意 图](file:///') -or !$value.Contains('![logo](file:///') -or !$undo.Contains('![示意 图](file:///') -or $undo.Contains('![logo](file:///')){throw "Image drop or undo failed $value / $undo"}
+    }
 }
 if($Scene -eq 'mdmath' -and !$Restore -and !$Probe){
     $actual=(Get-Content $file -Raw).TrimEnd().Replace([char]13+'','')

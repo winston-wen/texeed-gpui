@@ -1,8 +1,10 @@
 use super::*;
 mod equations;
+mod media;
 use block::{BREAK, HEADER, LIST};
 pub(super) use equations::MathHit;
 use gpui_component::{h_flex, v_flex};
+pub(super) use media::PictureHit;
 use regex::Regex;
 use std::sync::LazyLock;
 static INLINE: LazyLock<Regex> = LazyLock::new(|| {
@@ -26,6 +28,14 @@ impl Line {
 }
 impl Geometry {
     pub fn nearest(&self, p: Point<Pixels>) -> Option<(usize, bool)> {
+        if let Some(hit) = self
+            .pictures
+            .borrow()
+            .iter()
+            .find(|h| h.bounds.contains(&p))
+        {
+            return Some((hit.start, hit.cell));
+        }
         if let Some(hit) = self
             .formulas
             .borrow()
@@ -164,9 +174,21 @@ struct Surface {
     previews: Vec<(usize, Result<math::Asset, SharedString>)>,
     editable: bool,
     width: f32,
+    path: Rc<PathBuf>,
+    images: Vec<(usize, media::Loaded)>,
 }
 impl Surface {
     fn line(&self, range: Range<usize>, size_px: f32, height: f32, cell: bool, code: bool) -> Div {
+        if !code
+            && !self.images.is_empty()
+            && !(cell
+                && self
+                    .cell
+                    .is_some_and(|c| c >= range.start && c <= range.end))
+            && let Some(mixed) = self.with_images(range.clone(), size_px, height, cell)
+        {
+            return mixed;
+        }
         if !code
             && !self.doc.formulas.is_empty()
             && !(cell
@@ -454,7 +476,13 @@ impl Surface {
                             if self.cell.is_some_and(|a| a >= r.start && a <= r.end) {
                                 cell = cell.bg(p.raised).border_color(p.accent)
                             }
-                            cell = cell.child(self.line(r.clone(), 17., 27., true, false));
+                            cell = cell.child(if self.images.is_empty() {
+                                self.line(r.clone(), 17., 27., true, false)
+                            } else {
+                                let mut content = self.clone();
+                                content.width = (self.width / width as f32).max(104.) - 19.;
+                                content.line(r.clone(), 17., 27., true, false)
+                            });
                         }
                         horizontal = horizontal.child(cell)
                     }
@@ -495,6 +523,7 @@ impl Workspace {
         let geometry = page.geometry.clone();
         geometry.runs.borrow_mut().clear();
         geometry.formulas.borrow_mut().clear();
+        geometry.pictures.borrow_mut().clear();
         geometry.caret.set(None);
         geometry.set_separator(&page.doc, &page.text, editor.cursor());
         let surface = Surface {
@@ -514,6 +543,8 @@ impl Workspace {
             epoch: page.epoch.clone(),
             edited: page.edited,
             previews: vec![],
+            path: Rc::new(tab.doc.path.clone()),
+            images: vec![],
             editable: editor.is_editable(),
             width: (f32::from(page.list.viewport_bounds().size.width) - 64.).max(0.),
         };
@@ -655,8 +686,8 @@ impl Workspace {
                         }),
                     )
                     .child(
-                        list(state.clone(), move |idx, _, cx| {
-                            surface.render_block(idx, cx)
+                        list(state.clone(), move |idx, w, cx| {
+                            surface.render_with_images(idx, w, cx)
                         })
                         .size_full(),
                     ),
