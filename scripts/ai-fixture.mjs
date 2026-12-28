@@ -329,6 +329,16 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='find'){
+        assert.equal(book.ActiveConversationId,'c1');
+        assert.deepEqual(Turns.slice(0,3).map(t=>t.Collapsed),[true,false,true]);
+        assert.ok(Turns.slice(0,3).every(t=>!t.FoldGroup));
+        assert.equal(header.Draft,'新草稿 1');
+        assert.ok(Turns.every(t=>!t.Answer.includes('nomatch')));
+        assert.equal(book.Conversations.find(c=>c.Header.Id==='c2').Header.Draft,'草稿 2');
+        console.log('Verified target-only expansion, adjacent folds, input focus and both drafts.');
+        process.exit(0);
+    }
     if(action==='budget'){
         const all=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
         const summary=r=>r.instructions.startsWith('你是会话状态整理器');

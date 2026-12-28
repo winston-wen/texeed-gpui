@@ -8,6 +8,7 @@ mod context;
 mod decision;
 mod document;
 mod equations;
+mod find;
 mod folding;
 mod form;
 mod grading;
@@ -28,6 +29,7 @@ mod sections;
 mod send;
 mod store;
 mod transport;
+mod turn;
 mod typography;
 mod view;
 
@@ -61,6 +63,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    search: Option<find::Search>,
     details: HashMap<(usize, usize), activity::Details>,
     grants: std::collections::HashSet<String>,
     writing: Option<Entity<EditorState>>,
@@ -86,7 +89,7 @@ struct Row {
     math: Option<math::Equations>,
     form: Schema,
     retry: Option<FocusHandle>,
-    fold: [FocusHandle; 2],
+    fold: [FocusHandle; 3],
     fields: HashMap<(usize, usize), (Field, Subscription)>,
 }
 enum Field {
@@ -268,7 +271,7 @@ impl Row {
             ),
             form,
             fields,
-            fold: [cx.focus_handle(), cx.focus_handle()],
+            fold: std::array::from_fn(|_| cx.focus_handle()),
             retry,
         }
     }
@@ -383,6 +386,7 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                search: None,
                 details: Default::default(),
                 grants: Default::default(),
                 writing: None,
@@ -392,8 +396,8 @@ impl Workspace {
                 links: branch_links::Links::build(b, i, &rows),
                 composer,
                 _subscription: sub,
+                viewport: reading::Reading::new(b, i, &rows, cx)?,
                 rows,
-                viewport: reading::Reading::new(b, i, cx)?,
                 unlock: None,
                 pending: None,
                 status: String::new(),
@@ -474,6 +478,9 @@ impl Workspace {
             let ix = folding::visible(&chat.viewport.items, n);
             chat.viewport.list.remeasure_items(ix..ix + 1);
             chat.rows[n] = row
+        }
+        if let Some(s) = &mut chat.search {
+            s.refresh(self.ai.book.as_ref().unwrap().turns(i), cx)
         }
         cx.notify()
     }

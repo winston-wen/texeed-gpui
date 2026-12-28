@@ -210,7 +210,7 @@ impl Workspace {
             let mut item = v_flex().w_full().gap_1().child(
                 h_flex()
                     .id(("activity", k))
-                    .min_h(px(21.))
+                    .min_h(px(turn::META))
                     .items_center()
                     .gap_1()
                     .cursor_pointer()
@@ -258,7 +258,7 @@ impl Workspace {
                     v_flex()
                         .w_full()
                         .text_size(px(13.))
-                        .line_height(px(20.))
+                        .line_height(px(turn::META))
                         .text_color(p.muted)
                 })
                 .child(item),

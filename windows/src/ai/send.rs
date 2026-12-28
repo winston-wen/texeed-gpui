@@ -564,18 +564,7 @@ impl Connection {
 }
 pub(super) fn can_retry(turns: &[Value], n: usize) -> bool {
     let t = &turns[n];
-    let incomplete = t["Incomplete"].as_bool().unwrap_or_else(|| {
-        t["AnsweredAt"].is_null()
-            && (text(&t["Answer"]).trim().is_empty()
-                || text(&t["Answer"]).starts_with("[本轮未完成]")
-                || array(&t["Segments"]).iter().any(|s| {
-                    s["Kind"] == "activity"
-                        && (s["Id"] == "failure"
-                            || text(&s["Text"]).starts_with("已停止。")
-                            || text(&s["Text"]).starts_with("本轮未完成："))
-                }))
-    });
-    incomplete
+    turn::incomplete(t)
         && t["EndReason"] != "input"
         && (n + 1 == turns.len() || !array(&t["InputReplies"]).is_empty())
 }

@@ -482,6 +482,11 @@ impl Workspace {
         if !m.modified() && self.intercept_mark_key(k, w, cx) {
             return;
         }
+        if self.message_key(&event.keystroke, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if !(m.control
             || m.alt
             || m.platform

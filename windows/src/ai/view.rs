@@ -456,88 +456,34 @@ impl Workspace {
         let turns = self.ai.book.as_ref().unwrap().turns(i);
         let turn = &turns[n];
         let collapsed = turn["Collapsed"] == true;
-        let stamp = folding::stamp(
-            turn.get("SentAt")
-                .filter(|v| v.is_string())
-                .unwrap_or(&turn["CreatedAt"]),
-        );
-        let tip = if item.compact {
-            "双击或按 Enter、空格展开为逐条折叠"
-        } else if collapsed {
-            "双击或按 Enter、空格展开这一轮"
-        } else {
-            "双击或按 Enter、空格收起本轮回答"
-        };
-        let line = || div().flex_1().min_w_0().h(px(1.)).bg(p.line);
-        let mut bar = self
-            .fold_action(i, item, false, cx)
-            .flex()
-            .items_center()
-            .w_full()
-            .h(px(if collapsed { 28. } else { 32. }))
-            .gap_2()
-            .overflow_hidden()
-            .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(tip).build(w, cx))
-            .child(div().flex_none().text_color(p.heading).child(item.label()));
+        let running = chat
+            .pending
+            .as_ref()
+            .is_some_and(|(target, _)| *target == n);
+        let show_on_answer = !collapsed
+            && !running
+            && !turn::incomplete(turn)
+            && row.form.segments.iter().any(|s| s.final_answer);
+        let mut block = v_flex().id(("turn", n)).w_full().relative();
         if collapsed {
-            if let Some(label) = item.hint() {
-                bar = bar
-                    .child(div().flex_initial().w(px(72.)).h(px(1.)).bg(p.line))
-                    .child(
-                        self.fold_action(i, item, true, cx)
-                            .tooltip(move |w, cx| {
-                                gpui_component::tooltip::Tooltip::new(if item.compact {
-                                    "双击或长按后左右轻抖，展开为逐条折叠"
-                                } else {
-                                    "双击或长按后左右轻抖，收纳这段连续折叠"
-                                })
-                                .build(w, cx)
-                            })
-                            .text_color(p.muted)
-                            .text_size(px(12.8))
-                            .px_1()
-                            .hover(move |s| s.text_color(p.ink))
-                            .child(label),
-                    );
-            }
-            bar = bar.child(line())
+            block = block.child(self.folded_row(i, item, cx));
         } else {
-            bar = bar
-                .child(
+            block = block.pl(px(turn::gutter(item)));
+            if !show_on_answer {
+                block = block.child(
                     div()
-                        .text_size(px(13.))
-                        .text_color(p.muted)
-                        .truncate()
-                        .child(format!("{stamp} 发送")),
-                )
-                .child(line());
-            if turn["AnsweredAt"].is_string() && turn["EndReason"].is_null() {
-                bar = bar.child(
-                    div()
-                        .text_size(px(13.))
-                        .text_color(p.muted)
-                        .truncate()
-                        .child(format!("{} 答复", folding::stamp(&turn["AnsweredAt"]))),
-                )
+                        .relative()
+                        .w_full()
+                        .h(px(0.))
+                        .child(self.ordinal(i, item, false, cx)),
+                );
             }
         }
-        let mut block = v_flex()
-            .id(("turn", n))
-            .w_full()
-            .gap_2()
+        let mut block = block
             .when(!collapsed && !text(&turn["Question"]).is_empty(), |d| {
-                d.child(
-                    div()
-                        .bg(p.code)
-                        .p_2()
-                        .rounded_md()
-                        .child(marks::Rich::question(
-                            cx.weak_entity(),
-                            i,
-                            n,
-                            text(&turn["Question"]),
-                        )),
-                )
+                d.child(div().bg(p.code).ml(px(-8.)).p_2().rounded_md().child(
+                    marks::Rich::question(cx.weak_entity(), i, n, text(&turn["Question"])),
+                ))
             })
             .when(!collapsed, |d| {
                 d.children(
@@ -566,33 +512,32 @@ impl Workspace {
                 )
             });
         let mut cursor = 0;
-        if !collapsed
-            && turn["EndReason"].is_null()
-            && turn["AnsweredAt"].is_string()
-            && let Some(process) = self.process_row(i, n, turn, &mut cursor, cx)
-        {
-            block = block.child(process)
-        } else {
-            cursor = 0
-        }
-        block = block.child(bar.on_mouse_up(
-            MouseButton::Right,
-            cx.listener(move |ws, e: &MouseUpEvent, w, cx| {
-                ws.revision_menu(i, n, e.position, w, cx)
-            }),
-        ));
         if !collapsed {
+            let stamp = folding::stamp(
+                turn.get("SentAt")
+                    .filter(|v| v.is_string())
+                    .unwrap_or(&turn["CreatedAt"]),
+            );
+            block =
+                block.child(self.metadata(i, item, turn::Part::Sent, format!("{stamp} 发送"), cx));
+            let mut number = show_on_answer;
             if let Some(state) = chat.revisions.get(&n) {
+                if let Some(group) = self.process_row(i, n, turn, &mut cursor, cx) {
+                    block = block.child(group);
+                }
+                block = block.child(self.divider(i, item, number, cx));
                 block = block.child(self.revision_view(i, n, state, cx));
             } else {
                 for (s, segment) in row.form.segments.iter().enumerate() {
-                    if (s > 0 || cursor == 0)
-                        && let Some(group) = self.process_row(i, n, turn, &mut cursor, cx)
-                    {
+                    if let Some(group) = self.process_row(i, n, turn, &mut cursor, cx) {
                         block = block.child(group)
                     }
+                    if segment.final_answer {
+                        block = block.child(self.divider(i, item, number, cx));
+                        number = false;
+                    }
                     block = block.child(
-                        div().id(("part", s)).child(
+                        div().id(("part", s)).pt(px(2.)).child(
                             Section {
                                 i,
                                 n,
@@ -622,10 +567,6 @@ impl Workspace {
                         .on_click(cx.listener(move |this, _, w, cx| this.reopen_form(i, n, w, cx))),
                 )
             }
-            let running = chat
-                .pending
-                .as_ref()
-                .is_some_and(|(target, _)| *target == n);
             let partial = if running {
                 &chat.live
             } else {
@@ -649,7 +590,13 @@ impl Workspace {
                         }
                         .render(cx)
                     });
-                block = block.child(div().id("partial-answer").w_full().child(preview));
+                block = block.child(
+                    div()
+                        .id("partial-answer")
+                        .w_full()
+                        .pt(px(2.))
+                        .child(preview),
+                );
             }
             if running {
                 block = block.child(
@@ -664,7 +611,7 @@ impl Workspace {
                                 .relative()
                                 .top(px(2.))
                                 .size(px(13.))
-                                .child(live::Lamp(p.accent)),
+                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"])),
                         ),
                 );
             } else if row.form.waiting {
@@ -681,7 +628,7 @@ impl Workspace {
                                 .relative()
                                 .top(px(2.))
                                 .size(px(13.))
-                                .child(live::Lamp(p.accent)),
+                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"])),
                         )
                         .child(
                             Button::new("resume")
@@ -707,18 +654,13 @@ impl Workspace {
                                 ),
                         ),
                 )
-            } else if turn["EndReason"] == "user"
-                || turn["EndReason"] == "program"
-                || send::can_retry(turns, n)
-            {
-                block = block.child(div().text_size(px(13.)).text_color(p.muted).child(
-                    if turn["EndReason"] == "user" && turn["Incomplete"] == false {
-                        "用户结束本轮"
-                    } else if turn["EndReason"] == "user" {
-                        "用户中止"
-                    } else {
-                        "程序中止"
-                    },
+            } else {
+                let mut footer = h_flex().w_full().flex_wrap().gap_x_2().child(self.metadata(
+                    i,
+                    item,
+                    turn::Part::Footer,
+                    turn::footer(turn),
+                    cx,
                 ));
                 if chat.pending.is_none()
                     && send::can_retry(turns, n)
@@ -729,9 +671,8 @@ impl Workspace {
                         .small()
                         .label("重试")
                         .on_click(cx.listener(move |this, _, w, cx| this.retry_chat(i, n, w, cx)));
-                    block = block.child(
+                    footer = footer.child(
                         h_flex()
-                            .self_start()
                             .on_mouse_down(MouseButton::Left, move |_, w, cx| focus.focus(w, cx))
                             .capture_key_down(|e: &KeyDownEvent, w, cx| {
                                 if e.keystroke.key == "space"
@@ -750,11 +691,13 @@ impl Workspace {
                             .child(retry),
                     );
                 }
+                block = block.child(footer)
             }
+            block = block.child(turn::rule(cx).mt(px(16.)));
         }
         v_flex()
             .w_full()
-            .px_4()
+            .pr_4()
             .on_scroll(cx.listener(move |this, e, _, cx| {
                 this.ai.end_press();
                 this.ai.dismiss_math();
@@ -874,6 +817,7 @@ impl Workspace {
             .min_h_0()
             .bg(p.bg)
             .text_color(p.ink)
+            .children(self.message_search(i, cx))
             .child(
                 div()
                     .id(("chat", i))

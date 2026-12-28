@@ -32,6 +32,7 @@ impl Wheel {
 }
 pub(super) struct Reading {
     pub focus: FocusHandle,
+    pub line: Rc<marks::Line>,
     wheel: Wheel,
     pub list: ListState,
     pub items: Rc<Vec<folding::Item>>,
@@ -52,24 +53,23 @@ fn restore(saved: &Value, turns: &[Value]) -> Option<Anchor> {
     Some((n, px(y as f32)))
 }
 impl Reading {
-    pub fn new(book: &Book, i: usize, cx: &mut App) -> Result<Self> {
+    pub fn new(book: &Book, i: usize, rows: &[Row], cx: &mut App) -> Result<Self> {
         let turns = book.turns(i);
         let path = book.position_path(i);
         // Keep the adjacent viewport measured so a reverse wheel burst or
         // two-button drag can cross an unseen turn without losing distance.
         let items = Rc::new(folding::items(turns));
         let list = ListState::new(items.len(), ListAlignment::Top, px(1200.));
-        let mark = if path.try_exists()? {
-            serde_json::from_slice::<Value>(&std::fs::read(&path)?)
-                .ok()
-                .and_then(|v| restore(&v, turns))
+        let saved = if path.try_exists()? {
+            serde_json::from_slice::<Value>(&std::fs::read(&path)?).unwrap_or_default()
         } else {
             let h = book.header(i);
-            restore(
-                &json!({"TurnId":h["ReadingTurnId"],"TurnOffset":h["ReadingTurnOffset"]}),
-                turns,
-            )
+            json!({"TurnId":h["ReadingTurnId"],"TurnOffset":h["ReadingTurnOffset"]})
         };
+        let mark = restore(&saved, turns);
+        let line = mark
+            .map(|(n, offset)| marks::Line::load(&saved["gpuiLine"], rows, n, offset))
+            .unwrap_or_default();
         if let Some((n, offset_in_item)) = mark {
             list.scroll_to(ListOffset {
                 item_ix: folding::visible(&items, n),
@@ -78,6 +78,7 @@ impl Reading {
         }
         Ok(Self {
             focus: cx.focus_handle(),
+            line: Rc::new(line),
             wheel: Wheel::default(),
             items,
             list,
@@ -100,6 +101,7 @@ impl Reading {
                 .lines(p.y, self.list.viewport_bounds().size.height),
         };
         if d != px(0.) {
+            self.line.clear();
             self.list.scroll_by(d);
             cx.notify()
         }
@@ -121,11 +123,12 @@ impl Reading {
             "end" => self.list.scroll_to_end(),
             _ => return,
         }
+        self.line.clear();
         w.prevent_default();
         cx.stop_propagation();
         cx.notify()
     }
-    pub fn store(&self, turns: &[Value]) -> Result<()> {
+    pub fn store(&self, turns: &[Value], rows: &[Row], cx: &App) -> Result<()> {
         let Some(anchor @ (n, offset)) = self.seen.get() else {
             return Ok(());
         };
@@ -155,6 +158,11 @@ impl Reading {
         {
             contents.as_object_mut().unwrap().remove("Text");
         }
+        if let Some(line) = self.line.save(n, offset, rows, cx) {
+            contents["gpuiLine"] = line;
+        } else {
+            contents.as_object_mut().unwrap().remove("gpuiLine");
+        }
         contents["TurnId"] = json!(id);
         contents["TurnOffset"] = json!(f32::from(offset));
         contents["Offset"] =
@@ -171,6 +179,7 @@ impl Reading {
     ) -> impl IntoElement + use<> {
         let list = self.list.clone();
         let items = self.items.clone();
+        let line = self.line.clone();
         let seen = self.seen.clone();
         let width = self.width.clone();
         let weak = cx.weak_entity();
@@ -188,13 +197,27 @@ impl Reading {
                 // GPUI invalidates every height hint at the first layout and
                 // on width changes. Supply estimates after prepaint so distant
                 // turns remain reachable via the scrollbar.
-                if width.replace(size.width) != size.width {
+                let resized = width.replace(size.width) != size.width;
+                if resized {
                     let _ = list.clone().with_uniform_item_height(size.height);
                 }
                 let Some(row) = items.get(p.item_ix) else {
                     return;
                 };
                 let anchor = (row.n, p.offset_in_item.max(px(0.)));
+                let unchanged = seen.get() == Some(anchor);
+                if line.finish_frame(
+                    row.n,
+                    resized,
+                    idle && seen.get().is_some_and(|(n, _)| n == row.n),
+                    &list,
+                ) {
+                    w.refresh();
+                    return;
+                }
+                if !line.corrected() && !resized && !unchanged {
+                    line.clear();
+                }
                 if seen.replace(Some(anchor)) == Some(anchor) {
                     return;
                 }
@@ -212,7 +235,7 @@ impl Reading {
                         chat.viewport.timer = Some(cx.spawn(async move |this, cx| {
                             delay.await;
                             let _ = this.update(cx, |this, cx| {
-                                if let Err(err) = this.ai.save_position(i) {
+                                if let Err(err) = this.ai.save_position(i, cx) {
                                     this.message = format!("阅读位置未保存。{err:#}");
                                     cx.notify()
                                 }
@@ -227,18 +250,18 @@ impl Reading {
     }
 }
 impl Session {
-    pub fn save_positions(&self) {
+    pub fn save_positions(&self, cx: &App) {
         for &i in self.chats.keys() {
-            if let Err(e) = self.save_position(i) {
+            if let Err(e) = self.save_position(i, cx) {
                 eprintln!("阅读位置未保存。{e:#}")
             }
         }
     }
-    pub fn save_position(&self, i: usize) -> Result<()> {
+    pub fn save_position(&self, i: usize, cx: &App) -> Result<()> {
         if let Some(chat) = self.chats.get(&i)
             && let Some(b) = &self.book
         {
-            chat.viewport.store(b.turns(i))?
+            chat.viewport.store(b.turns(i), &chat.rows, cx)?
         }
         Ok(())
     }

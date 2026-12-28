@@ -11,8 +11,17 @@ header,footer{background:var(--panel);padding:8px 14px;font-size:14px}a{float:ri
 section{display:flex;align-items:center;justify-content:space-between}aside{font-size:13px;color:var(--muted)}
 button,textarea{background:var(--code);color:var(--ink);border:1px solid var(--line);border-radius:5px;font:14px/22px "Microsoft YaHei UI",sans-serif;padding:4px 9px}
 button{cursor:pointer}button:disabled{opacity:.5;cursor:default}textarea{font:15px/22px monospace;width:100%;border:0;resize:none;background:transparent}button[type=submit]{background:var(--accent);color:var(--bg)}
-.question{background:var(--code);border-radius:5px;padding:6px 10px;white-space:pre-wrap}.bar{color:var(--accent);display:flex;align-items:center;gap:10px}.bar:after{content:'';flex:1;height:1px;background:var(--line)}
-footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;vertical-align:-1px;content:"";width:13px;height:13px;box-sizing:border-box;margin-left:7px;border:1.5px solid var(--accent);border-radius:50%;background:var(--accent);animation:pulse .8s linear alternate infinite}
+main{padding:8px 16px 12px 50px;--divider:#443a36;--lamp:#80c693;--number:#d8c09b}
+@media(prefers-color-scheme:light){main{--divider:#8c959f;--lamp:#1a7f37;--number:#8b6428}}
+main aside{line-height:26.5px}main .heading{color:var(--number)}
+.question{position:relative;background:var(--code);border-radius:5px;padding:8px;white-space:pre-wrap;margin:16px 0 0 -8px}
+.ordinal{position:absolute;right:calc(100% + 10px);white-space:nowrap;color:var(--number)}
+.question .ordinal{right:calc(100% + 2px)}
+.bar{height:1px;position:relative;background:var(--divider);margin:8px 0}
+.bar .ordinal{top:50%;transform:translateY(-50%)}
+.ended{display:flex;align-items:center;gap:12px}
+.rule{background:var(--divider);height:1px;margin:16px 0 8px}
+footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;vertical-align:-1px;content:"";width:13px;height:13px;box-sizing:border-box;margin-left:7px;border:1.5px solid var(--lamp);border-radius:50%;background:var(--lamp);animation:pulse .8s linear alternate infinite}
 @keyframes pulse{from{opacity:.35}to{opacity:1}}
 @keyframes blink{50%{background:transparent}}
 @media(prefers-reduced-motion:reduce){.progress:after{animation:blink 1s steps(1) infinite}}
@@ -25,7 +34,7 @@ footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;ve
 <section><aside>本地模拟断线与过载，可随时停止，输入内容保存在浏览器中。</aside><button type="submit">发送</button></section></form></footer>
 <script type="module">
 const $=s=>document.querySelector(s), key='texeed-retry-demo-v1';
-const inspect=location.hash==='#inspect', sample={question:'怎样合并这两段路程？',answer:'第一段',running:true,rich:true,status:'正在生成回答'};
+const inspect=location.hash==='#inspect', sample={sent:Date.now(),question:'怎样合并这两段路程？',answer:'第一段',running:true,rich:true,status:'正在生成回答'};
 const state=inspect?{draft:'',turns:[sample]}:JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
 const save=()=>!inspect&&localStorage.setItem(key,JSON.stringify(state));
 const main=$('main'),draft=$('textarea'),send=$('button[type=submit]');
@@ -35,10 +44,20 @@ function node(tag,text,cls=''){
   const n=document.createElement(tag);n.textContent=text;n.className=cls;main.append(n);return n
 }
 function controls(){send.textContent=busy?'停止':'发送';send.disabled=!busy&&!draft.value.trim()}
+function stamp(time){
+  if(!time)return '未记录';
+  const t=new Date(time),local=new Date(time-t.getTimezoneOffset()*60000).toISOString(),zone=-t.getTimezoneOffset()/60;
+  return local.slice(0,10)+' ('+(zone>=0?'+':'')+zone+') '+local.slice(11,19);
+}
 function render(){
   save();main.replaceChildren();
   state.turns.forEach((turn,index)=>{
-    node('p',turn.question,'question');node('div','['+(index+1)+']','bar');
+    const prompt=node('p',turn.question,'question');
+    node('aside',stamp(turn.sent)+' 发送');
+    const number=document.createElement('span');
+    number.className='ordinal';number.textContent='['+(index+1)+']';
+    if(turn.running||turn.failed)prompt.append(number);
+    else node('div','','bar').append(number);
     if(turn.answer&&turn.rich){
       const title=node('p','合并同类项'),label=document.createElement('span');
       label.className='heading';label.textContent='['+(index+1)+':1]';title.prepend(label);
@@ -49,23 +68,25 @@ function render(){
       for(const item of ['第一段为 20 米','第二段为 30 米']){const li=document.createElement('li');li.textContent=item;list.append(li)}
       if(turn.answer.endsWith('米。'))node('p','总路程为 50 米。');
     }else if(turn.answer)node('p',turn.answer);
-    if(turn.status)node('aside',turn.status,turn.running?'progress':'');
+    const status=node('aside',turn.running?turn.status:stamp(turn.ended)+' '+(turn.status||'答复'),turn.running?'progress':'ended');
     if(!busy&&turn.failed&&index===state.turns.length-1){
       const retry=node('button','重试');
+      status.append(retry);
       retry.onkeydown=retry.onkeyup=e=>{if(e.key===' '||e.key==='Enter'&&e.repeat)e.preventDefault()};
       retry.onclick=()=>run(turn.question);
     }
+    node('div','','rule');
   });
   controls();main.scrollTop=main.scrollHeight;
 }
 function run(question){
   busy=true;
-  const turn={question,rich:true,answer:'',running:true,status:'等待 AI 响应'};
+  const turn={question,sent:Date.now(),rich:true,answer:'',running:true,status:'等待 AI 响应'};
   state.turns.push(turn);render();
   const steps=[[650,'网络连接中断，1 秒后重试 · 第 1 次'],[1000,'服务暂时不可用，2 秒后重试 · 第 2 次'],[1000,'服务暂时不可用，1 秒后重试 · 第 2 次'],[1000,'正在生成回答','第一段'],[3200,'','总路程为 50 米。']];
   function tick(){
     const [delay,status,text]=steps.shift();
-    timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else busy=turn.running=false;render()},delay);
+    timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else{busy=turn.running=false;turn.ended=Date.now()}render()},delay);
   }
   tick();
 }
@@ -74,7 +95,7 @@ draft.oninput=()=>{state.draft=draft.value;save();controls()};
 draft.onkeydown=e=>{if(e.key==='Enter'&&e.ctrlKey&&!busy&&!e.repeat){e.preventDefault();$('form').requestSubmit()}};
 $('form').onsubmit=e=>{
   e.preventDefault();
-  if(busy){clearTimeout(timer);busy=false;Object.assign(state.turns.at(-1),{running:false,failed:true,status:'用户中止'});render();return}
+  if(busy){clearTimeout(timer);busy=false;Object.assign(state.turns.at(-1),{running:false,failed:true,ended:Date.now(),status:'用户中止'});render();return}
   if(draft.value.trim()){const question=draft.value;state.draft=draft.value='';run(question)}
 };
 render();

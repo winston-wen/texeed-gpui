@@ -138,4 +138,18 @@ window.attachTurnGroups = (key, pane) => {
     });
   }
   refresh();
+  return i => {
+    if (!rows[i]) return;
+    if (folds[i] !== undefined) {
+      if (folds[i] > 0) {
+        const [a,b] = range(i);
+        for (let n=a; n<=b; n++) folds[n]=0;
+      }
+      delete folds[i];
+      localStorage.setItem(key + '.folds', JSON.stringify(folds));
+      refresh();
+    }
+    const message = rows[i].previousElementSibling;
+    pane.scrollTop += message.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  };
 };

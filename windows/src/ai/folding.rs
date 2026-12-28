@@ -194,20 +194,21 @@ impl Workspace {
         &self,
         i: usize,
         item: Item,
-        hint: bool,
+        part: turn::Part,
         cx: &Context<Self>,
     ) -> Stateful<Div> {
-        let focus = self.ai.chats[&i].rows[item.n].fold[hint as usize].clone();
+        let hint = part == turn::Part::Hint;
+        let focus = self.ai.chats[&i].rows[item.n].fold[part.focus()].clone();
         let mouse_focus = focus.clone();
         div()
             .id((
-                if hint { "fold-run" } else { "fold-turn" },
+                part.id(),
                 item.compact as usize * 2
                     + usize::from(
                         self.ai.book.as_ref().unwrap().turns(i)[item.n]["Collapsed"] == true,
                     ),
             ))
-            .track_focus(&focus)
+            .when(part != turn::Part::Number, |d| d.track_focus(&focus))
             .cursor_pointer()
             .on_mouse_down(
                 MouseButton::Left,

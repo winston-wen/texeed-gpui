@@ -38,6 +38,7 @@ impl Control {
 }
 #[derive(Debug, Clone)]
 pub struct Segment {
+    pub final_answer: bool,
     pub id: String,
     pub text: String,
     pub headings: Vec<super::sections::Heading>,
@@ -48,6 +49,7 @@ pub struct Segment {
 impl Segment {
     pub(super) fn parse(id: &str, text: &str, enabled: bool) -> Self {
         let mut s = Self {
+            final_answer: false,
             id: id.to_string(),
             text: text.to_string(),
             headings: vec![],
@@ -194,7 +196,9 @@ impl Schema {
             }
         };
         if parts.is_empty() {
-            segments.push(parse("", text(&turn["Answer"])))
+            let mut segment = parse("", text(&turn["Answer"]));
+            segment.final_answer = !segment.text.is_empty();
+            segments.push(segment)
         }
         for part in parts {
             if matches!(text(&part["Kind"]), "activity" | "status")
@@ -204,6 +208,7 @@ impl Schema {
                 continue;
             }
             let mut s = parse(text(&part["Id"]), text(&part["Text"]));
+            s.final_answer = part["Kind"] == "final" || part["Kind"].is_null();
             let pending = array(&turn["PendingInputSegmentIds"]).contains(&part["Id"]);
             if let Some(confirmed) = array(&turn["InputReplies"])
                 .iter()

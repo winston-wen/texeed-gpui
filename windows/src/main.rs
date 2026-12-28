@@ -441,7 +441,7 @@ impl Workspace {
             cx.notify();
             return false;
         }
-        self.ai.save_positions();
+        self.ai.save_positions(cx);
         if let Err(e) = self.ai.flush() {
             self.message = format!("会话草稿未能保存。{e:#}");
             cx.notify();

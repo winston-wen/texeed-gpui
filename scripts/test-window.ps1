@@ -13,6 +13,7 @@ if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -475,7 +476,7 @@ try{
     if($hwnd -eq 0){throw 'No window handle'}
     Start-Sleep -Milliseconds 450
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
-    $width=if($Scene -eq 'narrow'){620}else{1200}
+    $width=if($Scene -eq 'narrow'){620}elseif($Probe -eq 'narrow-read'){900}else{1200}
     [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](760*$scale),18)
     Start-Sleep -Milliseconds 350
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
@@ -1610,7 +1611,7 @@ try{
         Start-Sleep -Milliseconds 380
         Send-WindowClick 475 269
         Save-Frame picking
-        Send-Drag 318 227 466 227 cross
+        Send-Drag 348 227 496 227 cross
         Start-Sleep -Milliseconds 525
         Send-ChatText '保留给乙'
         Save-Frame toOther
@@ -1639,7 +1640,7 @@ try{
         Save-Frame start
         Send-WindowClick 445 242
         Save-Frame marking
-        Send-Drag 318 227 466 227 pen
+        Send-Drag 348 227 496 227 pen
         Start-Sleep -Milliseconds 510
         Send-ChatText '仅批注'
         Save-Frame second
@@ -1650,7 +1651,7 @@ try{
         Save-Frame cleared
     }elseif($Scene -eq 'notes' -and $Restore){
         Save-Frame answer
-        Send-Drag 405 299 497 299 quote
+        Send-Drag 435 299 527 299 quote
         Send-Pointer 0x204 2 471 299
         Send-Pointer 0x205 0 471 299
         Save-Frame menu
@@ -1670,13 +1671,13 @@ try{
     }
     if($Scene -eq 'branch' -and $Probe -eq 'reopen'){
         Save-Frame reopened
-        Send-WindowClick 556 299
+        Send-WindowClick 586 299
         Save-Frame reread
         Send-WindowClick 970 58
         Save-Frame upstream
     }elseif($Scene -eq 'branch' -and $Restore){
         Save-Frame answer
-        Send-Drag 405 299 497 299 quote
+        Send-Drag 435 299 527 299 quote
         Send-Pointer 0x204 2 471 299
         Send-Pointer 0x205 0 471 299
         Save-Frame menu
@@ -1712,13 +1713,13 @@ try{
         Save-Frame sent
         Send-WindowClick 970 58
         Save-Frame source
-        Send-WindowClick 556 299
+        Send-WindowClick 586 299
         Save-Frame inline
         Send-WindowClick 410 147
         Save-Frame cited
         if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
             Set-Content "$state/read-selection" 1
-            Send-Drag 318 299 735 299 selected
+            Send-Drag 348 299 765 299 selected
             $selected=Get-Content "$state/selection.txt" -Raw
             if($selected.Trim() -cne '两次出现。第二次出现。再次核对。'){throw "Inline link leaked into selection $selected"}
         }
@@ -1738,7 +1739,7 @@ try{
         Send-WindowClick 1159 380
         Save-Frame list
         Send-WindowClick 728 499
-        Send-Drag 405 299 497 299 quote
+        Send-Drag 435 299 527 299 quote
         Send-Pointer 0x204 2 471 299
         Send-Pointer 0x205 0 471 299
         Save-Frame menu
@@ -1797,7 +1798,7 @@ try{
             Start-Sleep -Milliseconds 1800
             Save-Frame sentPaste
         }else{
-            Send-Drag 405 299 497 299 quote
+            Send-Drag 435 299 527 299 quote
             Send-Pointer 0x204 2 471 299
             Send-Pointer 0x205 0 471 299
             Send-WindowClick 530 318
@@ -1832,10 +1833,10 @@ try{
             Save-Frame approval
         }
         if($Probe -eq 'clarify'){
-            Send-WindowClick 488 516
+            Send-WindowClick 491 539
             Send-ChatText '采用第二版'
             Save-Frame clarification
-            Send-WindowClick 478 555
+            Send-WindowClick 508 571
             Start-Sleep -Milliseconds 2550
             Save-Frame continued
         }
@@ -1843,22 +1844,22 @@ try{
     if($Scene -eq 'revise' -and $Restore){
         if($Probe -eq 'review'){
             Save-Frame persisted
-            Send-Pointer 0x204 2 428 299
-            Send-Pointer 0x205 0 428 299
+            Send-Pointer 0x204 2 458 299
+            Send-Pointer 0x205 0 458 299
             Send-WindowClick 480 519
             Start-Sleep -Milliseconds 630
             Save-Frame versions
             Send-WindowKey 27
-            Send-Pointer 0x204 2 428 299
-            Send-Pointer 0x205 0 428 299
+            Send-Pointer 0x204 2 458 299
+            Send-Pointer 0x205 0 458 299
             Send-WindowClick 480 492
             Start-Sleep -Milliseconds 580
             Save-Frame request
         }else{
             $resume=$Probe -in 'resume','save-keys'
             if($resume){Save-Frame resuming}else{Save-Frame before}
-            Send-Pointer 0x204 2 428 299
-            Send-Pointer 0x205 0 428 299
+            Send-Pointer 0x204 2 458 299
+            Send-Pointer 0x205 0 458 299
             Save-Frame menu
             Send-WindowClick 483 470
             Start-Sleep -Milliseconds 740
@@ -1910,11 +1911,11 @@ try{
             Save-Frame $frame
         }
         Save-Formula typeset
-        Send-WindowClick 488 228
+        Send-WindowClick 518 226
         Save-Formula preview
         Send-WindowKey 27
         Save-Formula closed
-        Send-WindowClick 562 361
+        Send-WindowClick 592 359
         Save-Formula cjk
         Send-WindowClick 395 403
         Save-Formula hidden
@@ -1923,13 +1924,13 @@ try{
         Send-WindowClick 1060 192
         Send-WindowKey 35
         Save-Formula bottom
-        Send-WindowClick 493 591
+        Send-WindowClick 522 546
         Save-Formula missing
         Send-WindowKey 27
-        Send-WindowClick 411 591
+        Send-WindowClick 441 546
         Save-Formula cross
         Send-WindowKey 27
-        $xy=([int](411*$scale))+([int](591*$scale) -shl 16)
+        $xy=([int](441*$scale))+([int](546*$scale) -shl 16)
         [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
         foreach($click in 1..2){
             [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
@@ -1940,7 +1941,7 @@ try{
         Save-Formula jumped
         if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
             Set-Content "$state/read-selection" 1
-            Send-Drag 318 551 530 583 selected
+            Send-Drag 348 548 610 582 selected
             $selected=Get-Content "$state/selection.txt" -Raw
             $expected='多项式在行末继续排版 $f(x)=a_1 x+a_2 x^2+a_3 x^3+a_4 x^4+a_5 x^5+a_6 x^6+a_7 x^7+a_8 x^8+\frac{1+x}{1-x}+(p+q)^2+a_9 x^9$，然后继续正文。'
             if($selected.Trim() -cne $expected){throw "Unexpected multiline selection $selected"}
@@ -2042,6 +2043,46 @@ try{
         Send-WindowClick 433 54
         Save-Frame 'back'
     }
+    if($Scene -eq 'reading' -and $Restore -and $Probe -eq 'narrow-read'){
+        Save-Frame narrowRead
+        $width=1200
+        [void](Get-TestBounds)
+        Start-Sleep -Milliseconds 1600
+        Save-Frame wideRead
+    }
+    if($Scene -eq 'reading' -and $Restore -and $Probe -eq 'resize-read'){
+        # Move well into the current turn and allow the position sidecar to flush.
+        Send-WindowClick 647 287
+        Send-WindowKey 34
+        Start-Sleep -Milliseconds 1600
+        Save-Frame savedRead
+        $width=900
+        [void](Get-TestBounds)
+        Start-Sleep -Milliseconds 1700
+        Save-Frame resizedRead
+    }
+    if($Scene -eq 'reading' -and $Restore -and $Probe -eq 'find'){
+        Set-Content "$fixture/find-test" 'find'
+        Send-WindowKey 119
+        Start-Sleep -Milliseconds 500
+        Save-Frame findBox
+        Send-ChatText 'NeedLe'
+        Start-Sleep -Milliseconds 600
+        Save-Frame foundQuestion
+        Send-WindowClick 1167 88
+        Save-Frame foundAnswer
+        Send-WindowClick 1167 88
+        Save-Frame wrapped
+        Send-WindowClick 1137 88
+        Save-Frame previous
+        Send-WindowKey 119
+        Start-Sleep -Milliseconds 400
+        Send-ChatText 'nomatch'
+        Save-Frame missing
+        Send-WindowKey 27
+        Send-ChatText '新'
+        Save-Frame continued
+    }
     if($Scene -eq 'reading' -and $Probe -eq 'return'){
         Send-WindowClick 504 54
         Save-Frame 'restored-other'
@@ -2136,7 +2177,7 @@ try{
         if((Get-Content "$state/sent.jsonl").Count -ne 3){throw "A stopped request was retried"}
         Send-WindowClick 438 663
         Send-ChatText 'draft￥€'
-        Send-WindowClick 337 350
+        Send-WindowClick 590 301
         Start-Sleep -Milliseconds 600
         Save-Frame 'recovered'
     }
@@ -2149,13 +2190,13 @@ try{
         Save-Frame 'exercise'
         Send-WindowClick 446 223
         Send-ChatText '5'
-        Send-WindowClick 324 260
+        Send-WindowClick 354 255
         Send-WindowClick 443 670
         Send-ChatText '请批改'
         Send-WindowClick 1160 735
         Start-Sleep -Milliseconds 500
         Save-Frame 'graded'
-        Send-Pointer 0x200 0 538 223
+        Send-Pointer 0x200 0 560 218
         Start-Sleep -Milliseconds 900
         Save-Frame 'comment'
         Send-WindowClick 415 224
@@ -2257,12 +2298,12 @@ try{
         Send-WindowClick 424 668
         Send-ChatText 'unsent'
         Save-Frame 'aborted'
-        Send-WindowClick 339 476
+        Send-WindowClick 590 454
         Start-Sleep -Milliseconds 1550
         Save-Frame 'auth-failure'
-        Send-Pointer 0x201 1 339 563
-        Send-Pointer 0x200 1 458 563
-        Send-Pointer 0x202 0 458 563
+        Send-Pointer 0x201 1 590 544
+        Send-Pointer 0x200 1 697 544
+        Send-Pointer 0x202 0 697 544
         Send-WindowKey 32
         [void][WindowCheck]::PostMessage($hwnd,0x100,32,1)
         1..5|ForEach-Object {[void][WindowCheck]::PostMessage($hwnd,0x100,32,1073741825); Start-Sleep -Milliseconds 90}
@@ -2362,9 +2403,9 @@ try{
         Start-Sleep -Milliseconds 2450
         Save-Frame answered
         if($Probe -eq 'repair'){
-            Send-WindowClick 389 150
+            Send-WindowClick 389 196
             Save-Frame expanded
-            Send-WindowClick 389 150
+            Send-WindowClick 389 196
             Save-Frame collapsed
         }
         Send-WindowClick 461 655
@@ -2474,39 +2515,39 @@ try{
         Save-Frame 'first'
         if($Probe -eq 'current'){
             for($toggle=0;$toggle -lt 22;$toggle++){
-                Send-WindowClick 323 347
+                Send-WindowClick 354 347
                 Start-Sleep -Milliseconds 130
             }
         }
-        Send-WindowClick 401 272
-        Send-WindowClick 323 347
-        Send-WindowClick 397 308
+        Send-WindowClick 431 273
+        Send-WindowClick 354 347
+        Send-WindowClick 433 309
         Send-ChatText '3'
         Save-Frame 'valid'
         if(@(Get-Content "$state/sent.jsonl").Count -ne 2){throw 'Selection started a response'}
-        Send-WindowClick 474 380
+        Send-WindowClick 506 371
         Start-Sleep -Milliseconds 410
         Save-Frame 'second'
         Send-WindowClick 447 474
         Send-ChatText 'why'
         Save-Frame 'multi'
-        Send-WindowClick 476 548
+        Send-WindowClick 505 565
         Start-Sleep -Milliseconds 410
         Save-Frame 'exercise'
-        Send-WindowClick 828 531
+        Send-WindowClick 837 488
         Send-ChatText '42'
-        Send-WindowClick 763 578
+        Send-WindowClick 778 535
         Send-WindowClick 455 665
         Send-ChatText 'check'
         Save-Frame 'filled'
         Send-WindowClick 1152 733
         Start-Sleep -Milliseconds 440
         Save-Frame 'submitted'
-        Send-WindowClick 772 365
+        Send-WindowClick 786 285
         Save-Frame 'unlock'
-        Send-WindowClick 756 457
+        Send-WindowClick 755 361
         Save-Frame 'unlocked'
-        Send-WindowClick 812 364
+        Send-WindowClick 839 285
         Send-ChatText '1'
         Send-WindowClick 434 669
         Send-ChatText 'draft'
@@ -2782,7 +2823,9 @@ function Get-AnswerRows([string]$Name){
     try{
         $last=0
         $scale=$image.Width/1200
-        for($y=[int](176*$scale);$y -lt 640*$scale;$y++){
+        # At 760 DIP the body ends at y=614. The references divider and
+        # attachment counts below it are compared as UI, not lines of prose.
+        for($y=[int](176*$scale);$y -lt 614*$scale;$y++){
             for($x=[int](318*$scale);$x -lt 432*$scale;$x+=2){
                 if($image.GetPixel($x,$y).G -gt 130){
                     if($y-$last -gt 3*$scale){$y/$scale}
@@ -3062,7 +3105,7 @@ if($Scene -eq 'ai' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI request or database mismatch"}
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false
-    Compare-Region submitted unlocked 0.63 0.50 0.12 0.15 $false
+    Compare-Region submitted unlocked 0.635 0.345 0.13 0.11 $false
     if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
     & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -LightTheme:$LightTheme
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
@@ -3290,13 +3333,13 @@ f'(x)&=2x
         if($LASTEXITCODE){throw 'Branch request mismatch'}
         Compare-Region branch again 0.27 0.11 0.17 0.11
         Compare-Region graph chosen 0.325 0.11 0.202 0.067 $false
-        Compare-Region parent back 0.28 0.375 0.3 0.04
+        Compare-Region parent back 0.289 0.375 0.3 0.04
         Compare-Region sent inline 0.27 0.12 0.2 0.185
-        Compare-Region parent cited 0.28 0.375 0.3 0.04
+        Compare-Region parent cited 0.289 0.375 0.3 0.04
         & $PSCommandPath -Scene branch -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe reopen
-        Compare-Region parent reopened 0.28 0.375 0.3 0.04
+        Compare-Region parent reopened 0.289 0.375 0.3 0.04
         Compare-Region sent reread 0.27 0.12 0.2 0.185
-        Compare-Region parent upstream 0.28 0.375 0.3 0.04
+        Compare-Region parent upstream 0.289 0.375 0.3 0.04
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state branch
         if($LASTEXITCODE){throw 'Branch changed after reopening'}
         return
@@ -3305,8 +3348,8 @@ f'(x)&=2x
         & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state marks
         if($LASTEXITCODE){throw 'Bookmark or draft not saved'}
-        Compare-Region answer folded 0.28 0.38 0.14 0.07 $false
-        Compare-Region answer jumped 0.28 0.38 0.14 0.07
+        Compare-Region answer folded 0.289 0.38 0.14 0.07 $false
+        Compare-Region answer jumped 0.289 0.38 0.14 0.07
         Compare-Region list found 0.651 0.614 0.12 0.034 $false
         Compare-Region filter filled 0.673 0.533 0.024 0.024 $false
         & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe reopen
@@ -3323,8 +3366,8 @@ f'(x)&=2x
         Compare-Region typeset cjk 0.465 0.51 0.118 0.037 $false
         Compare-Region typeset hidden 0.302 0.56 0.23 0.132 $false
         Compare-Region typeset shown 0.302 0.56 0.23 0.132
-        Compare-Region bottom missing 0.4 0.802 0.124 0.04 $false
-        Compare-Region bottom cross 0.334 0.802 0.08 0.052 $false
+        Compare-Region bottom missing 0.44 0.749 0.124 0.04 $false
+        Compare-Region bottom cross 0.37 0.749 0.08 0.052 $false
         Compare-Region typeset jumped 0.264 0.18 0.70 0.46
         if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
             $lines=Get-Content "$fixture/stdout.txt"
@@ -3378,6 +3421,33 @@ if($Scene -eq 'reading' -and !$Restore){
     }
     New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
     @{ActiveConversationId='c1';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Probe -eq 'find'){
+        $chats[0].Turns[1].Question='问题 2 needle'
+        $chats[0].Turns[4].Answer='NEEDLE 出现在回答中。'+$chats[0].Turns[4].Answer
+        foreach($n in 0..2){$chats[0].Turns[$n].Collapsed=$true;$chats[0].Turns[$n].FoldGroup='demo'}
+        @{ActiveConversationId='c1';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+        & $PSCommandPath -Scene reading -WaitMs 1900 -Restore $state -LightTheme:$LightTheme -Probe find
+        Compare-Region foundQuestion foundAnswer 0.30 0.16 0.46 0.30 $false
+        Compare-Region foundQuestion wrapped 0.30 0.16 0.46 0.30
+        Compare-Region foundAnswer previous 0.30 0.16 0.46 0.30
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state find
+        if($LASTEXITCODE){throw 'Unexpected search state'}
+        return
+    }
+    if($Probe -eq 'reflow'){
+        foreach($p in 'import','resize-read','narrow-read'){
+            & $PSCommandPath -Scene reading -WaitMs 2200 -Restore $state -LightTheme:$LightTheme -Probe $p
+            if($p -eq 'import'){continue}
+            $v=Get-ChildItem "$state/ai/projects/*.position"|ForEach-Object{Get-Content $_.FullName -Raw | ConvertFrom-Json}|Where-Object TurnId -eq 't1-88'
+            if(!$v.gpuiLine.revision -or $v.gpuiLine.byte -lt 1000 -or $v.gpuiLine.width -le 0){throw 'No answer text saved in turn 88'}
+            if($p -eq 'resize-read'){$narrow=$v}else{$wide=$v}
+        }
+        if([Math]::Abs($wide.gpuiLine.width-$narrow.gpuiLine.width-300) -gt 1 -or $narrow.TurnOffset -le $wide.TurnOffset){throw 'Resize did not track the wrapped text'}
+        Compare-Region savedRead wideRead 0.29 0.12 0.635 0.61
+        Compare-Region resizedRead narrowRead 0.38 0.12 0.52 0.61
+        Write-Output "Reflow preserved both views of turn 88 at $($wide.TurnOffset) and $($narrow.TurnOffset) DIP."
+        return
+    }
     if($Probe -eq 'measure'){
         foreach($c in $chats){$c.ReadingTurnId="t$($c.Id.Substring(1))-1"; $c.ReadingTurnOffset=0}
         @{ActiveConversationId='c1';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
@@ -3391,8 +3461,9 @@ if($Scene -eq 'reading' -and !$Restore){
         if($CompareTypography){
             $before=@(Get-AnswerRows base-first)
             $after=@(Get-AnswerRows current-first)
-            if($before.Count -ne 15 -or $after.Count -ne 15){throw "Expected 15 lines in each theme. $before / $after"}
-            foreach($j in 0..14){
+            if($before.Count -ne 14 -or $after.Count -ne 14){throw "Expected 14 answer lines in each build. $before / $after"}
+            Compare-Region base-first current-first .30 .81 .58 .026
+            foreach($j in 0..13){
                 if([Math]::Abs($before[$j]-$after[$j]) -gt 2.5){throw "Line $j moved. $before / $after"}
             }
         }else{
@@ -3466,8 +3537,8 @@ if($Scene -eq 'models' -and !$Restore){
 if($Scene -eq 'grade' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state grade
     if($LASTEXITCODE){throw 'Grading did not match the submission'}
-    Compare-Region graded revised 0.440 0.279 0.016 0.03 $false
-    Compare-Region graded revised 0.335 0.335 0.015 0.026
+    Compare-Region graded revised 0.459 0.272 0.016 0.03 $false
+    Compare-Region graded revised 0.357 0.32 0.015 0.026
     & $PSCommandPath -Scene grade -WaitMs 950 -Restore $state -LightTheme:$LightTheme
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state grade
     if($LASTEXITCODE){throw 'Grading changed on reopen'}
@@ -3483,20 +3554,20 @@ if($Scene -eq 'live' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state live
     if($LASTEXITCODE){throw 'Unexpected live answer'}
     if($scale -eq 2 -and $env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
-        # The final formula report adds 13 DIP above this answer. The heading,
+        # The proof report and divider move the body 83 device pixels. The heading,
         # inline TeX box, mixed Chinese/Latin and list must advance together.
-        $pixels=Get-PreviewPixels 'active-0' (309/1200) (216/760) (405/1200) (138/760)
-        if((Get-PreviewPixels 'completed' (309/1200) (229/760) (405/1200) (138/760)) -ne $pixels){
+        $pixels=Get-PreviewPixels 'active-0' (340/1200) (186/760) (405/1200) (138/760)
+        if((Get-PreviewPixels 'completed' (340/1200) (227.5/760) (405/1200) (138/760)) -ne $pixels){
             throw "Body geometry changed during completion"
         }
         $levels=foreach($index in 0..5){
             $image=[Drawing.Bitmap]::new("$fixture/active-$index.png")
             try{
-                $image.GetPixel(818,752).R
+                $image.GetPixel(878,680).R
                 if($index -eq 0){
-                    $bg=$image.GetPixel(610,745).ToArgb()
-                    $axis=foreach($range in @(@(630,788),@(802,842))){
-                        $rows=foreach($y in 724..786){
+                    $bg=$image.GetPixel(610,648).ToArgb()
+                    $axis=foreach($range in @(@(692,850),@(862,900))){
+                        $rows=foreach($y in 649..711){
                             for($x=$range[0];$x -lt $range[1];$x+=2){
                                 if($image.GetPixel($x,$y).ToArgb() -ne $bg){$y;break}
                             }
@@ -3516,10 +3587,10 @@ if($Scene -eq 'live' -and !$Restore){
 if($Scene -eq 'stream' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream
     if($LASTEXITCODE){throw 'Unexpected retry or interrupted draft'}
-    Compare-Region disconnect service 0.28 0.305 0.18 0.047 $false
-    Compare-Region service partial 0.26 0.30 0.21 0.10 $false
+    Compare-Region disconnect service 0.285 0.282 0.16 0.028 $false
+    Compare-Region service partial 0.285 0.28 0.21 0.07 $false
     Compare-Region partial complete 0.27 0.30 0.24 0.09 $false
-    Compare-Region auth-failure held 0.26 0.718 0.042 0.045 $false
+    Compare-Region auth-failure held 0.469 0.692 0.052 0.05 $false
     & $PSCommandPath -Scene stream -WaitMs 900 -Restore $state -LightTheme:$LightTheme
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream
     if($LASTEXITCODE){throw 'State changed on reopen'}

@@ -102,27 +102,43 @@ impl Workspace {
         let view = &mut chat.viewport;
         let ix = folding::visible(&view.items, n);
         let item = view.items[ix];
-        let turns = self.ai.book.as_mut().unwrap().edit_turns(i);
-        if item.compact {
-            folding::change(turns, item, true)
-        }
-        if turns[n]["Collapsed"] == true {
-            folding::change(turns, folding::Item::single(n), false)
-        }
-        if let Some((s, start)) = at
-            && let Some(map) = turns[n]["CollapsedSections"].as_object_mut()
-        {
-            for h in &row.form.segments[s].headings {
-                if h.start <= start && start < h.end {
-                    map.remove(&h.key);
+        let book = self.ai.book.as_mut().unwrap();
+        let t = &book.turns(i)[n];
+        let expand = t["Collapsed"] == true;
+        let local = at.filter(|(s, start)| {
+            row.form.segments.get(*s).is_some_and(|segment| {
+                segment.headings.iter().any(|h| {
+                    h.start <= *start
+                        && *start < h.end
+                        && t["CollapsedSections"].get(&h.key).is_some()
+                })
+            })
+        });
+        if expand || local.is_some() {
+            let turns = book.edit_turns(i);
+            if item.compact {
+                folding::change(turns, item, true)
+            }
+            if expand {
+                folding::change(turns, folding::Item::single(n), false);
+            }
+            if let Some((s, start)) = local
+                && let Some(map) = turns[n]["CollapsedSections"].as_object_mut()
+            {
+                for h in &row.form.segments[s].headings {
+                    if h.start <= start && start < h.end {
+                        map.remove(&h.key);
+                    }
                 }
             }
+            if expand {
+                if item.compact {
+                    view.list.splice(ix..ix + 1, item.last - item.first + 1);
+                }
+                view.items = std::rc::Rc::new(folding::items(turns));
+            }
         }
-        if item.compact {
-            let next = folding::items(turns);
-            view.list.splice(ix..ix + 1, item.last - item.first + 1);
-            view.items = std::rc::Rc::new(next);
-        }
+        view.line.clear();
         let target = folding::visible(&view.items, n);
         view.focus.focus(w, cx);
         view.list.set_follow_mode(FollowMode::Normal);
@@ -131,7 +147,11 @@ impl Workspace {
             item_ix: target,
             offset_in_item: px(0.),
         });
-        self.save_chat_later(cx)
+        if expand || local.is_some() {
+            self.save_chat_later(cx)
+        } else {
+            cx.notify()
+        }
     }
     pub(crate) fn awaiting_equation(&self, identity: &Arc<()>, index: usize) -> bool {
         self.ai

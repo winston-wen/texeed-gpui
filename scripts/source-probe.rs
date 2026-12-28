@@ -1,4 +1,11 @@
 // Inject only in the temporary keyboard test executable.
+if k=="f8" && std::path::Path::new("find-test").is_file(){
+    w.defer(cx,move|w,cx|{
+        w.dispatch_keystroke(Keystroke::parse("ctrl-f").unwrap(),cx);
+    });
+    cx.stop_propagation();
+    return
+}
 if matches!(k,"f1"|"f2"|"f3") && std::path::Path::new("alt-test").is_file(){
     let chord=k=="f2";
     let access=k=="f3";

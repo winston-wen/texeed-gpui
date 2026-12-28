@@ -20,12 +20,18 @@ dialog{width:min(700px,92vw);background:var(--bg);color:var(--ink);border:1px so
 dialog::backdrop{background:#14121366}dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
 dialog dd{margin:0 0 12px;font-size:15px;color:var(--muted)}
 header a{float:right;margin-right:14px;color:var(--accent)}footer section{align-items:center}select{appearance:none;background:transparent;border:none;color:var(--ink);font:14px/22px "Microsoft YaHei UI",sans-serif;padding:2px 6px;border-radius:4px}select:hover{background:var(--code)}option{background:var(--bg)}#service{margin-left:auto;color:var(--muted);font-size:12px}
-header button{float:right;padding:0 8px}
+header button{float:right;padding:0 8px}#ask{margin-right:14px}
+#find{display:flex;gap:4px;align-items:center;padding:4px 12px;background:var(--panel);border-bottom:1px solid var(--line);font:14px/22px "Microsoft YaHei UI",sans-serif}
+#find input{flex:1;min-width:0;padding:3px 8px;font:inherit;border:1px solid var(--line);border-radius:5px;background:var(--bg)}#find input:focus{outline:1px solid var(--accent);outline-offset:-1px}
+#find output{color:var(--muted);min-width:45px;text-align:center}
+#find button{background:none;color:var(--ink);border:0;padding:2px 7px;font:inherit}
+#find button:hover{background:var(--code)}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　<span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><button type="button" id="ask">询问下一步</button></header>
 <dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
+<div id="find" role="search" hidden><input aria-label="查找问题和回答" placeholder="查找问题和回答"><output>0</output><button aria-label="上一轮">↑</button><button aria-label="下一轮">↓</button></div>
 <main id="reading"></main>
 <script src="reading.js"></script>
 <footer><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
@@ -124,12 +130,39 @@ function card(item,index){
     button(form,'解锁并继续填写',()=>{state.step=index;state.ended=false;save();render()});
   }
 }
+const bar=document.querySelector('#find'), term=bar.querySelector('input');
+let reveal, hits=[], current=0;
+function locate(step){
+  current=hits.length?(current+hits.length+step)%hits.length:0;
+  bar.querySelector('output').value=hits.length?(current+1)+'/'+hits.length:'0';
+  if(hits.length && step!=null)reveal(hits[current]);
+  if(step!=null)term.focus();
+}
+function scan(jump){
+  const previous=hits[current], needle=term.value.trim().toLowerCase();
+  const turns=[['先解释这道题。',scenarios.slice(0,Math.min(state.step,2)+1).map(i=>i.answer).join('\n')],
+    ...state.history.map(m=>[m,scenarios[3].answer])];
+  hits=needle?turns.flatMap((t,i)=>t.some(s=>s.toLowerCase().includes(needle))?[i]:[]):[];
+  current=Math.max(0,hits.indexOf(previous));
+  locate(jump?0:null);
+}
+term.oninput=()=>scan(true);
+bar.querySelectorAll('button').forEach((b,i)=>b.onclick=()=>locate(i?1:-1));
+document.addEventListener('keydown', e=>{
+  if(modal.open||e.isComposing||e.altKey||e.shiftKey||e.metaKey)return;
+  if(e.ctrlKey&&e.key.toLowerCase()==='f'){
+    e.preventDefault();bar.hidden=false;term.focus();term.select();
+  }else if(!e.ctrlKey&&e.key==='Escape'&&!bar.hidden){
+    e.preventDefault();bar.hidden=true;draft.focus();
+  }
+});
 function render(){
   reading.replaceChildren();make('div','先解释这道题。',reading).className='message';make('div','[1]',reading).className='number';
   for(let i=0;i<=Math.min(state.step,2);i++)card(scenarios[i],i);
   if(state.ended)make('aside','用户中止',reading);
   state.history.forEach((m,i)=>{make('div',m,reading).className='message';make('div','['+(i+2)+']',reading).className='number';make('p',scenarios[3].answer,reading)});
-  attachTurnGroups(key,reading);
+  reveal=attachTurnGroups(key,reading);
+  scan(false);
   status();
 }
 chat.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;if(!state.draft.trim())return end();
@@ -137,4 +170,5 @@ chat.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;if(!state.draft.t
   state.history.push(state.draft);draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight};
 render();
 restoreReadingPosition(key);
+if(location.hash==='#inspect'){bar.hidden=false;term.value='步骤';scan(false);term.focus()}
 </script></html>

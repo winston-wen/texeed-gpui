@@ -82,13 +82,13 @@ pub(in crate::ai) struct Capture {
     pub mark: Value,
 }
 #[derive(Default)]
-struct Mapping {
+pub(super) struct Mapping {
     first: usize,
     trim: usize,
     spans: Spans,
 }
 impl Mapping {
-    fn original(&self, at: usize, end: bool) -> usize {
+    pub(super) fn original(&self, at: usize, end: bool) -> usize {
         let offset = at + self.trim;
         let mut dest = self.first;
         let mut src = 0;
@@ -104,7 +104,7 @@ impl Mapping {
         }
         dest + offset - src
     }
-    fn display(&self, at: usize) -> usize {
+    pub(super) fn display(&self, at: usize) -> usize {
         let (mut src, mut dest) = (self.first, 0);
         for (token, original) in &self.spans {
             if at < original.start {
@@ -342,12 +342,27 @@ impl RenderOnce for Rich {
                     cx.stop_propagation()
                 }
             });
-        if !positions.is_empty() {
+        let tracker = region.s.and_then(|_| {
+            self.owner
+                .read_with(cx, |ws, _| {
+                    ws.ai
+                        .chats
+                        .get(&region.i)
+                        .map(|chat| chat.viewport.line.clone())
+                })
+                .ok()
+                .flatten()
+        });
+        if !positions.is_empty() || tracker.is_some() {
             let owner = self.owner.clone();
+            let range = self.range.clone();
             el = el.child(
                 canvas(
                     |_, _, _| (),
                     move |bounds, _, w, cx| {
+                        if let Some(tracker) = tracker {
+                            tracker.paint(region, &range, bounds, &map, &state, (w, cx));
+                        }
                         for (at, active, color) in &positions {
                             let state = state.read(cx);
                             let offset = map.display(*at);

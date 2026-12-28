@@ -420,7 +420,7 @@ impl Workspace {
                 continue;
             }
             if let Key::Chat(i) = k {
-                if let Err(e) = self.ai.save_position(i) {
+                if let Err(e) = self.ai.save_position(i, cx) {
                     self.message = format!("阅读位置未保存。{e:#}")
                 }
                 self.ai.close(i);

@@ -9,8 +9,10 @@ use gpui_component::{
     text::TextViewState,
 };
 use std::{cell::Cell, ops::Range, rc::Rc};
+mod line;
 mod panel;
 mod selection;
+pub(super) use line::Line;
 pub(super) use selection::{Capture, revision};
 pub(super) use selection::{Region, Rich};
 struct ContextSelection {
