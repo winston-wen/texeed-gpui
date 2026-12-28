@@ -406,16 +406,35 @@ mod tests {
     #[::core::prelude::v1::test]
     #[ignore = "requires TeX Live and SyncTeX"]
     fn child_round_trip() -> Result<()> {
+        check_child(false)?;
+        check_child(true)
+    }
+    fn check_child(cached: bool) -> Result<()> {
         let dir = tempfile::tempdir()?;
         let root = dir.path().join("章节 fixtures");
         std::fs::create_dir(&root)?;
         let main = root.join("main.tex");
         let part = root.join("part.tex");
-        let contents = "\\documentclass{article}\n\\begin{document}\nStart.\\newpage\n\\input{part}\n\\end{document}";
+        let contents = if cached {
+            r"\documentclass{article}
+\def\filepart{part}
+\begin{document}
+Start.\newpage
+\input{\filepart}
+\end{document}"
+        } else {
+            "\\documentclass{article}\n\\begin{document}\nStart.\\newpage\n\\input{part}\n\\end{document}"
+        };
         std::fs::write(&main, contents)?;
         std::fs::write(&part, "% comment\r\nSecond page.")?;
-        let inputs = latex::Inputs::scan(&root, &main, contents);
-        let (pdf, _) = typeset::compile(&main, &Default::default(), 0, "")?;
+        let (pdf, inputs) = if cached {
+            typeset::cached_example(&root, &main, contents)?
+        } else {
+            (
+                typeset::compile(&main, &Default::default(), 0, "")?.0,
+                latex::Inputs::scan(&root, &main, contents),
+            )
+        };
         let m = forward(
             &Default::default(),
             "",

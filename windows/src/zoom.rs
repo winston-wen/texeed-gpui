@@ -157,9 +157,15 @@ impl pages::Navigation {
         result
     }
     pub fn remember(&self, pages: &[Page]) -> Option<Anchor> {
-        self.zoom
-            .pending
-            .or_else(|| self.anchor(pages, self.scroll.bounds().center()))
+        // The top of a short cropped document may be its only legal scroll
+        // position. A center anchor there lands on the bottom of the last
+        // band and can create artificial padding on the next layout.
+        self.zoom.pending.or_else(|| {
+            if self.scroll.offset() == Point::default() && self.zoom.padding == [0.; 4] {
+                return None;
+            }
+            self.anchor(pages, self.scroll.bounds().center())
+        })
     }
     // Taffy rounds each page edge at display scale. For an existing layout,
     // summing nominal heights accumulates an error even between identical runs.

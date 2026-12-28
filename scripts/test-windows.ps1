@@ -22,6 +22,7 @@ try {
             $wait=if($scene -in 'document','pages','print','editing','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        & "$PSScriptRoot/test-window.ps1" -Scene cache -WaitMs 5500 | Format-List
         foreach($p in 'md','tex','consent','readonly'){
             & "$PSScriptRoot/test-window.ps1" -Scene host -WaitMs 5500 -Probe $p -LightTheme:($p -eq 'consent') | Format-List
         }

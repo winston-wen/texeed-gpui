@@ -1,4 +1,4 @@
-param([ValidateSet('host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -250,6 +250,10 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
     if($Scene -in 'pages','print' -or ($Scene -eq 'pan' -and $Probe -eq 'pdf')){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
     }
+    if($Scene -in 'draft','project','dock','measure'){
+        # The explorer includes build metadata. Reserve its row before the initial scan.
+        New-Item "$project/.texeed" -ItemType Directory -Force|Out-Null
+    }
     if($Scene -eq 'dock'){
         (Get-Content $file -Raw).Replace('A New Beginning','Second Document').Replace('Introduction','Second Section') | Set-Content "$project/other.tex"
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
@@ -341,6 +345,16 @@ if(!$Restore){
     New-Item $state -ItemType Directory | Out-Null
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
 }
+if($Scene -eq 'cache'){
+    $project=Join-Path $state 'project'
+    $file=Join-Path $project 'paper.tex'
+    if(!$Restore){
+        New-Item $project -ItemType Directory|Out-Null
+        Set-Content $file @('\documentclass{article}','\def\bodyfile{body.tex}','\begin{document}','\Huge\input{\bodyfile}','\end{document}')
+        Set-Content "$project/body.tex" 'Last successful preview'
+    }
+    $startArgs.ArgumentList='"'+$file+'"'
+}
 if($Scene -eq 'host'){
     $project=Join-Path $state 'project'
     New-Item "$project/notes","$project/.vscode" -ItemType Directory|Out-Null
@@ -412,7 +426,7 @@ try{
     [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](760*$scale),18)
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
-    if($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'cache' -and $Restore){Save-Frame $Probe}elseif($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
     if($Scene -eq 'help'){
         Send-WindowClick 351 20
         Save-Frame 'menu'
@@ -2349,9 +2363,9 @@ try{
     }
     if($Scene -eq 'project'){
         Send-WindowClick 20 94
-        Send-Pointer 0x204 2 105 242
-        Send-Pointer 0x205 0 105 242
-        Send-WindowClick 157 258
+        Send-Pointer 0x204 2 105 270
+        Send-Pointer 0x205 0 105 270
+        Send-WindowClick 157 286
         Start-Sleep -Milliseconds 4400
         Save-Frame 'second'
         Send-WindowClick 100 91
@@ -2364,16 +2378,16 @@ try{
         Save-Frame 'eye-second'
         Send-WindowClick 100 91
         Send-WindowKey 27
-        Send-WindowClick 113 186
+        Send-WindowClick 113 214
         Save-Frame 'expanded'
-        Send-WindowClick 130 242
+        Send-WindowClick 130 270
         Save-Frame 'solo'
         Send-WindowClick 697 55
         Save-Frame 'eye-first'
-        Send-Pointer 0x204 2 100 325
-        Send-Pointer 0x205 0 100 325
+        Send-Pointer 0x204 2 100 353
+        Send-Pointer 0x205 0 100 353
         Save-Frame 'file-menu'
-        Send-WindowClick 145 344
+        Send-WindowClick 145 372
         Save-Frame 'rename'
         foreach($ch in 'edited'.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
         Start-Sleep -Milliseconds 200
@@ -2381,20 +2395,20 @@ try{
         Send-WindowKey 13
         Start-Sleep -Milliseconds 450
         Save-Frame 'renamed'
-        Send-Pointer 0x204 2 100 270
-        Send-Pointer 0x205 0 100 270
-        Send-WindowClick 145 317
+        Send-Pointer 0x204 2 100 298
+        Send-Pointer 0x205 0 100 298
+        Send-WindowClick 145 345
         Save-Frame 'priority'
     }
     if($Scene -eq 'dock' -and !$Restore){
         Send-WindowClick 20 94
         Save-Frame 'files'
-        Send-WindowClick 110 242
+        Send-WindowClick 110 270
         Save-Frame 'source-only'
-        Send-Pointer 0x204 2 110 242
-        Send-Pointer 0x205 0 110 242
+        Send-Pointer 0x204 2 110 270
+        Send-Pointer 0x205 0 110 270
         Save-Frame 'entry-menu'
-        Send-WindowClick 154 258
+        Send-WindowClick 154 286
         Start-Sleep -Milliseconds 4000
         Save-Frame 'two'
         Send-Drag 320 56 603 56 cancel -Cancel
@@ -2402,7 +2416,7 @@ try{
         Send-Drag 870 56 510 110 upper
         Send-Drag 320 410 970 715 lower
         Send-Drag 740 300 785 300 resize
-        Send-WindowClick 110 214
+        Send-WindowClick 110 242
         Save-Frame 'markdown'
         Send-WindowClick 315 413
         Save-Frame 'four'
@@ -2463,7 +2477,7 @@ try{
         Send-Pointer 0x208 0 315 56
         Start-Sleep -Milliseconds 200
         Save-Frame 'hidden'
-        Send-WindowClick 110 186
+        Send-WindowClick 110 214
         Save-Frame 'returned'
         $early=(Get-Content $file -First 1).StartsWith(' ')
         Start-Sleep -Milliseconds 6100
@@ -2546,6 +2560,26 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $first=Get-PreviewPixels $From $X $Y $W $H
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
+}
+if($Scene -eq 'cache' -and !$Restore){
+    $manifest=Get-ChildItem "$project/.texeed/preview" -Recurse -Filter 'preview.texeed-cache.json'|Select-Object -First 1
+    if(!$manifest -or (Get-Content $manifest.FullName -Raw|ConvertFrom-Json).Version -ne 1){throw 'No reusable preview'}
+    $time=$manifest.LastWriteTimeUtc
+    $record=Get-ChildItem "$project/.texeed/build" -Recurse -Filter preview.fls|Select-Object -First 1
+    if(!$record){throw 'Missing input recorder'}
+    $config=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json -AsHashtable
+    foreach($mode in 'current','stale','failed','rebuilt'){
+        if($mode -eq 'stale'){Set-Content "$project/body.tex" '\undefinedtexeedcommand'}
+        if($mode -eq 'rebuilt'){Set-Content "$project/body.tex" 'Replaced after editing'}
+        $config.LivePreview=$mode -ne 'stale'
+        $config|ConvertTo-Json -Depth 20|Set-Content "$state/settings.json"
+        & $PSCommandPath -Scene cache -WaitMs 4800 -Restore $state -Probe $mode -LightTheme:$LightTheme
+        $changed=(Get-Item $manifest.FullName).LastWriteTimeUtc -ne $time
+        if($changed -ne ($mode -eq 'rebuilt')){throw "Unexpected cache write in $mode"}
+        Compare-Region initial $mode 0.65 0.135 0.31 0.67 (!$changed)
+    }
+    Compare-Region current stale 0.26 0.944 0.25 0.025 $false
+    Compare-Region stale failed 0.26 0.944 0.25 0.025 $false
 }
 if($Scene -eq 'links'){
     Compare-Region initial footnote 0.36 0.256 0.13 0.08 $false

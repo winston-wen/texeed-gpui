@@ -58,7 +58,7 @@ impl Workspace {
             self.layout.open(Key::Source(i));
             self.activate(Key::Preview(i), w, cx);
             if self.tabs[i].pdf.is_none() {
-                self.queue_build(i, w, cx)?
+                self.restore_preview(i, w, cx);
             }
             return Ok(());
         }
@@ -115,13 +115,9 @@ impl Workspace {
         if self.side == 1 && self.sidebar {
             self.scan_directory(cx)
         }
-        if self.settings.live_preview {
-            for idx in 0..self.tabs.len() {
-                if self.tabs[idx].is_entry()
-                    && (idx == i || self.layout.owner(Key::Preview(idx)).is_some())
-                {
-                    self.queue_build(idx, w, cx)?
-                }
+        for idx in 0..self.tabs.len() {
+            if self.tabs[idx].is_entry() {
+                self.restore_preview(idx, w, cx);
             }
         }
         Ok(())
@@ -259,6 +255,7 @@ impl Workspace {
             _changes: changes,
             _completion: completion,
             _watch: watch,
+            restoring: None,
             timer: None,
             revision: 0,
             dirty: false,
@@ -357,6 +354,16 @@ impl Workspace {
             "已修改"
         } else if owner.failed {
             "编译失败"
+        } else if owner.restoring.is_some() {
+            "正在检查本地预览…"
+        } else if owner
+            .pdf
+            .as_ref()
+            .is_some_and(|pdf| pdf.revision != owner.revision)
+        {
+            "已恢复上次预览 · 可手动编译更新"
+        } else if owner.pdf.as_ref().is_some_and(|pdf| pdf.cached) {
+            "已加载本地编译缓存 · 无需重新编译"
         } else if owner.pdf.is_some() {
             "编译成功"
         } else {
@@ -545,6 +552,11 @@ impl Workspace {
                 let id = tab.editor.entity_id();
                 let wheel = weak.clone();
                 let last = tab.pages.zoom.last;
+                // The cache can finish before the window has reached its final
+                // size. Capture the old paper point before GPUI relays out the
+                // scroll children, then map it using their new page dimensions.
+                let before = tab.pages.remember(pages);
+                let offset = tab.pages.scroll.offset();
                 let pending = tab.pages.zoom.pending.is_some() && !pages.is_empty();
                 let settled = tab.pages.settled_width.clone();
                 canvas(
@@ -570,13 +582,25 @@ impl Workspace {
                                             t.pages.retained_width = None;
                                         }
                                         if let Some(pdf) = &t.pdf {
-                                            let anchor = t.pages.zoom.pending.take();
+                                            let anchor =
+                                                t.pages.zoom.pending.take().or_else(|| {
+                                                    (size != last
+                                                        && t.pages.scroll.offset() == offset)
+                                                        .then_some(before)
+                                                        .flatten()
+                                                });
                                             if let Some(anchor) = anchor {
                                                 t.pages.restore_after_layout(
                                                     &pdf.pages,
                                                     this.settings.auto_width_maximum_cm,
                                                     anchor,
                                                 );
+                                                // This frame's children were sized using the old
+                                                // viewport width. Apply the same anchor once to
+                                                // their measured, pixel-rounded bounds.
+                                                if size != last || changed {
+                                                    t.pages.zoom.pending = Some(anchor);
+                                                }
                                             }
                                             t.pages.refresh(w, cx);
                                         }

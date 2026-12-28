@@ -116,7 +116,7 @@ pub fn executable(raw: &str) -> Result<PathBuf> {
 }
 pub struct Engine {
     pub name: &'static str,
-    exe: PathBuf,
+    pub(crate) exe: PathBuf,
     xetex: bool,
 }
 impl Engine {
@@ -157,7 +157,7 @@ impl Engine {
             "-jobname=preview",
         ])
         .arg(driver(file, out)?);
-        Ok((cmd, if managed { 1 } else { 2 }, out.join("preview.pdf")))
+        Ok((cmd, if managed { 1 } else { 4 }, out.join("preview.pdf")))
     }
 }
 fn driver(file: &std::ffi::OsStr, out: &Path) -> Result<String> {

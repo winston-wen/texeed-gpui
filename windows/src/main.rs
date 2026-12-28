@@ -29,6 +29,7 @@ mod menu;
 mod options;
 mod pages;
 mod palette;
+mod safe_path;
 mod source;
 mod storage;
 mod synctex;
@@ -224,6 +225,7 @@ struct Tab {
     _watch: Subscription,
     sequence: typing::Sequence,
     _blur: Subscription,
+    restoring: Option<Task<()>>,
     timer: Option<Task<()>>,
     revision: u64,
     dirty: bool,

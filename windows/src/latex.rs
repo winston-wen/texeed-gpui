@@ -285,25 +285,37 @@ fn resolve(root: &Path, dir: &Path, name: &str, kind: Kind, graphics: &[&str]) -
 
 #[derive(Default)]
 pub struct Inputs {
-    paths: HashSet<PathBuf>,
+    paths: HashMap<PathBuf, PathBuf>,
     pub sources: std::sync::Arc<HashMap<PathBuf, [u8; 32]>>,
 }
 impl Inputs {
     pub fn contains(&self, path: &Path) -> bool {
         self.paths
-            .contains(Path::new(&path.to_string_lossy().to_lowercase()))
+            .contains_key(Path::new(&path.to_string_lossy().to_lowercase()))
+    }
+    pub fn files(&self) -> impl Iterator<Item = &PathBuf> {
+        self.paths.values()
+    }
+    pub fn record(&mut self, path: PathBuf) {
+        let key = PathBuf::from(path.to_string_lossy().to_lowercase());
+        self.paths.entry(key).or_insert(path);
     }
     pub fn scan(root: &Path, entry: &Path, source: &str) -> Self {
         let mut queue = VecDeque::from([(entry.to_owned(), Kind::Tex)]);
         let mut total = 0;
         use sha2::Digest;
         let mut versions = HashMap::new();
-        let mut paths = HashSet::new();
+        let mut paths = HashMap::new();
         while let Some((file, kind)) = queue.pop_front() {
             if paths.len() >= 512 {
                 break;
             }
-            if !paths.insert(PathBuf::from(file.to_string_lossy().to_lowercase()))
+            if paths
+                .insert(
+                    PathBuf::from(file.to_string_lossy().to_lowercase()),
+                    file.clone(),
+                )
+                .is_some()
                 || matches!(kind, Kind::Bib | Kind::Graphic)
             {
                 continue;

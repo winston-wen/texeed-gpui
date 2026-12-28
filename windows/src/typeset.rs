@@ -13,6 +13,8 @@ use std::{
     time::Duration,
 };
 use tempfile::TempDir;
+mod cache;
+mod passes;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
 pub enum Display {
@@ -69,6 +71,7 @@ impl Page {
 }
 pub struct Pdf {
     pub file: PathBuf,
+    pub cached: bool,
     pub revision: u64,
     pub generation: u64,
     pub pages: Vec<Page>,
@@ -223,23 +226,49 @@ pub(crate) fn execute_until(
     ensure!(status.success(), "{exe} 失败\n{output}");
     Ok(output)
 }
+#[cfg(test)]
 pub fn compile(
     path: &Path,
     stop: &StopSignal,
     index: usize,
     custom: &str,
 ) -> Result<(Pdf, String)> {
-    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let mut inputs = latex::Inputs::scan(path.parent().unwrap(), path, &Document::load(path)?.text);
+    compile_project(path, stop, index, custom, &mut inputs)
+}
+fn compile_project(
+    path: &Path,
+    stop: &StopSignal,
+    index: usize,
+    custom: &str,
+    inputs: &mut latex::Inputs,
+) -> Result<(Pdf, String)> {
     let dir = tempfile::Builder::new().prefix("texeed-").tempdir()?;
+    for input in inputs.files() {
+        if let Some(parent) = input
+            .parent()
+            .and_then(|p| p.strip_prefix(path.parent().unwrap()).ok())
+            && parent
+                .components()
+                .all(|c| matches!(c, std::path::Component::Normal(_)))
+        {
+            fs::create_dir_all(dir.path().join(parent))?;
+        }
+    }
     let tools = engine::Tools::detect();
     let engine = tools.resolve(index, custom)?;
     let (mut cmd, passes, file) = engine.command(path, dir.path())?;
-    let mut log = String::new();
-    for _ in 0..passes {
-        ensure!(!stop.load(Ordering::Acquire), "已停止编译");
-        log.push_str(&execute(&mut cmd, stop, dir.path())?);
-    }
+    ensure!(!stop.load(Ordering::Acquire), "已停止编译");
+    let log = if passes == 1 {
+        execute(&mut cmd, stop, dir.path())?
+    } else {
+        passes::run(path, inputs, dir.path(), &mut cmd, stop)?
+    };
     ensure!(file.is_file(), "未生成 PDF");
+    Ok((analyze(file, dir, stop)?, log))
+}
+fn analyze(file: PathBuf, dir: TempDir, stop: &StopSignal) -> Result<Pdf> {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let (doc, count) = pdfium::Document::open(&file)?;
     let layouts = fs::read_to_string(file.with_extension("texeed-layout"))
         .map(|data| crop::layouts(&data, count))
@@ -260,19 +289,78 @@ pub fn compile(
             style: Display::Full,
         });
     }
-    Ok((
-        Pdf {
-            file,
-            revision: 0,
-            generation,
-            pages,
-            dir: Arc::new(dir),
-        },
-        log,
-    ))
+    Ok(Pdf {
+        file,
+        cached: false,
+        revision: 0,
+        generation,
+        pages,
+        dir: Arc::new(dir),
+    })
 }
 
 impl Workspace {
+    pub fn restore_preview(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let tab = &mut self.tabs[i];
+        if tab.pdf.is_some()
+            || tab.restoring.is_some()
+            || self
+                .building
+                .as_ref()
+                .is_some_and(|r| r.path == tab.doc.path)
+        {
+            return;
+        }
+        let revision = tab.revision;
+        let main = tab.doc.path.clone();
+        let target = main.clone();
+        let root = self.project.root.clone();
+        let source = tab.doc.text.clone();
+        let engine = self.settings.engine;
+        let custom = self.settings.engine_path.clone();
+        let job = cx.background_spawn(async move {
+            cache::Cache::new(&root, &main, engine, &custom)
+                .ok()?
+                .load(&source, &StopSignal::default())
+        });
+        tab.restoring = Some(cx.spawn_in(w, async move |this, cx| {
+            let cached = job.await;
+            let _ = this.update_in(cx, |ws, w, cx| {
+                let Some(t) = ws.tabs.get_mut(i) else { return };
+                t.restoring = None;
+                if t.doc.path != target || t.pdf.is_some() {
+                    return;
+                }
+                let mut refresh = true;
+                if let Some((mut pdf, inputs, valid)) = cached {
+                    refresh = !valid || t.revision != revision || t.dirty;
+                    pdf.cached = true;
+                    pdf.revision = if refresh { u64::MAX } else { revision };
+                    pdf.set_style(Display::from_settings(&ws.settings));
+                    t.pages.reset_count(pdf.pages.len(), w, cx);
+                    t.pdf = Some(pdf);
+                    t.log = if refresh {
+                        "已恢复上次预览"
+                    } else {
+                        "已加载本地编译缓存 · 无需重新编译"
+                    }
+                    .into();
+                    t.inputs = Some(inputs);
+                }
+                if refresh
+                    && ws.settings.live_preview
+                    && (ws.primary_entry() == Some(i) || ws.layout.owner(Key::Preview(i)).is_some())
+                {
+                    if let Err(e) = ws.request(i, false, w, cx) {
+                        ws.message = format!("{e:#}")
+                    }
+                } else if !refresh {
+                    ws.resume_source(w, cx)
+                }
+                cx.notify()
+            });
+        }));
+    }
     pub fn queue_build(
         &mut self,
         index: usize,
@@ -299,6 +387,7 @@ impl Workspace {
             }
             return Ok(());
         };
+        self.tabs[entry].restoring = None;
         let tab = &self.tabs[entry];
         let path = tab.doc.path.clone();
         if let Some(active) = &self.building {
@@ -324,8 +413,19 @@ impl Workspace {
         let engine = self.settings.engine;
         let custom = self.settings.engine_path.clone();
         let job = cx.background_spawn(async move {
-            let inputs = latex::Inputs::scan(&root, &path, &source);
-            (compile(&path, &stop, engine, &custom), inputs)
+            let mut inputs = latex::Inputs::scan(&root, &path, &source);
+            let started = std::time::SystemTime::now();
+            let cache = cache::Cache::new(&root, &path, engine, &custom)
+                .and_then(|store| Ok((store.before(&inputs)?, store)));
+            let mut result = compile_project(&path, &stop, engine, &custom, &mut inputs);
+            if let Ok((pdf, log)) = &mut result
+                && let Err(e) = cache.and_then(|(before, store)| {
+                    store.publish(pdf, &mut inputs, before, started, &stop)
+                })
+            {
+                log.push_str(&format!("\n无法完整保存预览缓存。{e:#}"));
+            }
+            (result, inputs)
         });
         let token = self.building.as_ref().unwrap().stop.clone();
         cx.spawn_in(w, async move |this, cx| {
@@ -383,6 +483,7 @@ impl Workspace {
     }
     pub fn stop_build(&mut self) {
         for t in &mut self.tabs {
+            t.restoring = None;
             t.timer = None
         }
         self.pending = Pending::default();
@@ -415,6 +516,24 @@ impl Workspace {
             });
         }));
     }
+}
+#[cfg(test)]
+pub(crate) fn cached_example(
+    root: &Path,
+    path: &Path,
+    source: &str,
+) -> Result<(Pdf, latex::Inputs)> {
+    let store = cache::Cache::new(root, path, 0, "")?;
+    let mut inputs = latex::Inputs::scan(root, path, source);
+    let started = std::time::SystemTime::now();
+    let before = store.before(&inputs)?;
+    let stop = StopSignal::default();
+    let (pdf, _) = compile_project(path, &stop, 0, "", &mut inputs)?;
+    store.publish(&pdf, &mut inputs, before, started, &stop)?;
+    drop(pdf);
+    let (pdf, restored, current) = store.load(source, &stop).context("缓存未加载")?;
+    ensure!(current, "缓存需要更新");
+    Ok((pdf, restored))
 }
 #[cfg(test)]
 mod tests {
