@@ -28,7 +28,12 @@ impl Line {
         self.map[idx.min(self.map.len() - 1)]
     }
     pub fn index(&self, pos: usize) -> usize {
-        self.map.partition_point(|v| *v <= pos).saturating_sub(1)
+        let first = self.map.partition_point(|v| *v < pos);
+        if self.map.get(first) == Some(&pos) {
+            first
+        } else {
+            first.saturating_sub(1)
+        }
     }
 }
 impl Geometry {
@@ -111,7 +116,25 @@ impl Display {
                 d.push(&s[from..], start + from);
                 return d;
             }
-            d.push(s, start);
+            if s.contains('\t') {
+                use unicode_width::UnicodeWidthStr;
+                let mut from = 0;
+                let mut column = 0;
+                for (at, _) in s.match_indices('\t') {
+                    let segment = &s[from..at];
+                    column += segment.width();
+                    d.push(segment, start + from);
+                    let spaces = 4 - column % 4;
+                    d.text.push_str(&"    "[..spaces]);
+                    d.map.extend(std::iter::repeat_n(start + at, spaces - 1));
+                    d.map.push(start + at + 1);
+                    column += spaces;
+                    from = at + 1;
+                }
+                d.push(&s[from..], start + from)
+            } else {
+                d.push(s, start)
+            }
             return d;
         }
         let mut at = 0;
@@ -180,6 +203,7 @@ impl Display {
 #[derive(Clone)]
 struct Surface {
     p: Palette,
+    ink: Rc<ink::Ink>,
     geometry: Geometry,
     source: SharedString,
     doc: Rc<Document>,
@@ -246,6 +270,16 @@ impl Surface {
             active.then_some(self.cursor),
             self.p,
         );
+        if code && !d.text.is_empty() {
+            self.doc.colors.paint(
+                &self.doc,
+                &self.source,
+                range.start,
+                &d.map,
+                &self.ink,
+                &mut d.styles,
+            );
+        }
         if d.text.is_empty() {
             d.text.push(' ')
         }
@@ -467,7 +501,7 @@ impl Surface {
                 let fence = |n: usize| {
                     self.line(self.doc.lines[n].clone(), 15., 23., false, true)
                         .ml(px(40.))
-                        .text_color(p.muted)
+                        .text_color(p.editor)
                 };
                 let mut numbers = v_flex()
                     .flex_shrink_0()
@@ -653,6 +687,7 @@ impl Workspace {
         geometry.set_separator(&page.doc, &page.text, editor.cursor());
         let surface = Surface {
             p: self.p,
+            ink: cx.global::<ink::Colors>().0.clone(),
             source: page.text.clone(),
             doc: page.doc.clone(),
             geometry,

@@ -1,4 +1,4 @@
-param([ValidateSet('manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -25,8 +25,8 @@ if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
 }
-if($Scene -in 'media','mdmath' -and $Probe -in 'base','current'){$fixture+="-measure"}
-if($Scene -in 'reading','mdmath','media' -and $Probe -in 'base','current'){
+if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){$fixture+="-measure"}
+if($Scene -in 'reading','mdmath','media','ink' -and $Probe -in 'base','current'){
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
 }
 if($Scene -eq 'measure'){
@@ -165,7 +165,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -306,6 +306,14 @@ if($Scene -in @('document','editing','pages','print','markdown','celltools','cel
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'ink'){
+        $file=Join-Path $project 'ink.md'
+        $nl=[string][char]10
+        $tab=[string][char]9
+        $source=@('~~~c',($tab+'int count = 1;'),'    int total = 2;',($tab+'return count + total;'),'~~~','','~~~rust','let s = r#"中文"#; // 说明','~~~','','~~~python','print("中文") # 说明','~~~','','~~~sql',"SELECT '中文' -- 说明",'~~~','','~~~go','var n = 42 // 数量','~~~') -join $nl
+        Set-Content "$fixture/cells-test" 'keys'
+        [IO.File]::WriteAllText($file,$source)
     }
     if($Scene -eq 'manual'){
         $file=Join-Path $project 'manual.md'
@@ -899,6 +907,34 @@ try{
             Save-Frame "$Probe-$dir-idle"
         }
     }
+    if($Scene -eq 'ink' -and $Probe -eq 'keys'){
+        function Test-Ink([string]$name,[string]$expected){
+            Save-Frame $name
+            Send-WindowKey 123
+            $v=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $v | ConvertTo-Json -Depth 4 |Set-Content "$fixture/$name.json"
+            if($v.text -cne $expected){throw "Unexpected code before $name. $($v.text)"}
+            $v
+        }
+        Send-WindowClick 425 139
+        Send-WindowKey 36
+        Send-WindowKey 113
+        $selected=Test-Ink tab $source
+        if($selected.selection.start -ne 5 -or $selected.selection.end -ne 6){throw "Selected more than one tab. $($selected.selection)"}
+        Send-ChatText ' '
+        $null=Test-Ink space $source.Replace($tab+'int',' int')
+        Send-WindowKey 116
+        $null=Test-Ink restored $source
+        Send-WindowClick 415 111
+        Send-WindowKey 35
+        Send-WindowKey 8
+        Send-ChatText 'text'
+        $null=Test-Ink plain $source.Replace('~~~c','~~~text')
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 500
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $source.Replace('~~~c','~~~text')){throw 'Code language save failed'}
+        $sourceSaved=$true
+    }
     if($Scene -eq 'manual'){
         Send-WindowClick 350 160
         Send-WindowKey 35
@@ -1395,7 +1431,7 @@ try{
         Save-Frame confirm
         Send-WindowClick 767 163
     }
-    if($Scene -in 'media','mdmath' -and $Probe -in 'base','current'){
+    if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame "$Probe-instant"
         foreach($k in 1..22){
             Send-WindowClick 1080 739
@@ -4131,6 +4167,16 @@ if($Scene -eq 'pan' -and $Probe -eq 'wide'){
     Compare-Region "$Probe-forward" "$Probe-forward-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-return" "$Probe-return-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-forward-idle" "$Probe-return-idle" $x 0.14 0.27 0.50 $false
+}
+if($Scene -eq 'ink' -and $Probe -eq 'keys'){
+    # Compare the same token after a tab and after four ASCII spaces.
+    $top=Get-PreviewPixels initial (413/1200) (127/760) (24/1200) (16/760)
+    $below=Get-PreviewPixels initial (413/1200) (150/760) (24/1200) (16/760)
+    if($top -ne $below){throw 'Tab stop differs from four spaces'}
+    Compare-Region initial plain (413/1200) (127/760) (24/1200) (16/760) $false
+    Compare-Region initial restored (420/1200) (127/760) (93/1200) (16/760)
+    Compare-Region initial space (413/1200) (127/760) (100/1200) (16/760) $false
+    Compare-Region initial plain 0.32 0.36 0.24 0.45
 }
 if($Scene -eq 'manual'){
     Compare-Region before paired 0.275 0.331 0.22 0.234

@@ -120,6 +120,7 @@ pub(super) struct Document {
     pub drafts: Vec<fences::Draft>,
     pub pending: Vec<Range<usize>>,
     pub pictures: Vec<picture::Picture>,
+    pub colors: ink::Cache,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -241,6 +242,7 @@ impl Document {
             blocks,
             formulas,
             pictures,
+            colors: ink::Cache::default(),
         }
     }
     pub fn beside_fence(&self, n: usize) -> bool {

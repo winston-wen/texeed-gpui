@@ -11,6 +11,7 @@ mod fences;
 mod formula;
 mod grid;
 mod indent;
+pub(crate) mod ink;
 pub(crate) use grid::Target as GridTarget;
 mod links;
 mod picture;
@@ -28,19 +29,31 @@ use view::Line;
 type SourceSnapshot = (Rc<Document>, SharedString);
 #[derive(Clone, Default)]
 pub(crate) struct Geometry {
-    runs: Rc<RefCell<Vec<Line>>>,
-    cells: Rc<RefCell<Vec<grid::Hit>>>,
-    formulas: Rc<RefCell<Vec<view::MathHit>>>,
-    pictures: Rc<RefCell<Vec<view::PictureHit>>>,
-    pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
+    shared: Rc<HitMap>,
     pub in_cell: bool,
-    table_source: Option<(Rc<Document>, SharedString)>,
-    code: Rc<RefCell<Option<SourceSnapshot>>>,
-    outside: Rc<Cell<Option<edge::Edge>>>,
-    follow: Rc<Cell<Option<(usize, usize)>>>,
-    typed: Rc<Cell<Option<(usize, u8)>>>,
-    gap: Rc<Cell<Option<Separator>>>,
-    horizontal: Rc<RefCell<std::collections::HashMap<usize, ScrollHandle>>>,
+    table_source: Option<SourceSnapshot>,
+}
+// Each painted row needs the same viewport state. Cloning Geometry must not
+// duplicate a dozen handles in every paint callback.
+impl std::ops::Deref for Geometry {
+    type Target = HitMap;
+    fn deref(&self) -> &HitMap {
+        &self.shared
+    }
+}
+#[derive(Default)]
+pub(crate) struct HitMap {
+    runs: RefCell<Vec<Line>>,
+    cells: Rc<RefCell<Vec<grid::Hit>>>,
+    formulas: RefCell<Vec<view::MathHit>>,
+    pictures: RefCell<Vec<view::PictureHit>>,
+    pub caret: Cell<Option<Bounds<Pixels>>>,
+    code: RefCell<Option<SourceSnapshot>>,
+    outside: Cell<Option<edge::Edge>>,
+    follow: Cell<Option<(usize, usize)>>,
+    typed: Cell<Option<(usize, u8)>>,
+    gap: Cell<Option<Separator>>,
+    horizontal: RefCell<std::collections::HashMap<usize, ScrollHandle>>,
 }
 #[derive(Clone, Copy)]
 struct Separator {

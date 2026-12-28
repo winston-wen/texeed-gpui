@@ -50,6 +50,7 @@ impl Palette {
     pub fn install(def: themes::Definition, cx: &mut App) -> Self {
         let p = Self::read(&def);
         let dark = def.dark;
+        cx.set_global(crate::markdown::ink::Colors::new(&def));
         cx.set_global(def);
         Theme::change(
             if !dark {
