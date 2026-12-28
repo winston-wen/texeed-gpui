@@ -28,6 +28,7 @@ struct Options {
     project: bool,
     delay: Field,
     engine: Entity<SelectState<SearchableVec<String>>>,
+    follow: Entity<SelectState<SearchableVec<String>>>,
     compiler: Field,
     synctex: Field,
     detected: Option<Vec<(&'static str, PathBuf)>>,
@@ -127,6 +128,14 @@ impl Workspace {
             .and_then(|i| latex::title(&self.tabs[i].editor.read(cx).value()));
         let owner = cx.weak_entity();
         let state = cx.new(|cx| {
+            let follow = cx.new(|cx| {
+                SelectState::new(
+                    SearchableVec::new(synctex::follow::MODES.map(str::to_owned).to_vec()),
+                    Some(IndexPath::new(s.follow_mode.min(3))),
+                    w,
+                    cx,
+                )
+            });
             let engine = cx.new(|cx| {
                 SelectState::new(
                     SearchableVec::new(engine::LABELS.map(str::to_owned).to_vec()),
@@ -140,6 +149,7 @@ impl Workspace {
                 owner,
                 entry,
                 engine,
+                follow,
                 compiler: make(s.engine_path.clone()),
                 synctex: make(s.synctex_path.clone()),
                 detected: None,
@@ -305,6 +315,11 @@ impl Options {
             font = Settings::default().editor_font_family
         }
         let name = self.name.read(cx).value();
+        let follow = self
+            .follow
+            .read(cx)
+            .selected_index(cx)
+            .map_or(2, |idx| idx.row);
         let engine = self
             .engine
             .read(cx)
@@ -322,6 +337,7 @@ impl Options {
             set_name(&mut ws.project, &name)?;
             ws.settings(|s| {
                 s.engine = engine;
+                s.follow_mode = follow;
                 s.engine_path = compiler;
                 s.synctex_path = sync;
                 s.live_preview = self.live;
@@ -335,6 +351,13 @@ impl Options {
                 s.auto_width_maximum_cm = limit;
             })?;
             ws.editor_font = editor_font(&ws.settings);
+            if self.original.follow_mode != follow {
+                ws.follow = Default::default();
+                if !ws.tabs.is_empty() {
+                    ws.start_source(ws.active);
+                    ws.resume_source(w, cx)
+                }
+            }
             for (j, t) in ws.tabs.iter_mut().enumerate() {
                 if self.entry != Some(j)
                     && let Some(pdf) = &mut t.pdf
@@ -455,7 +478,7 @@ impl Render for Options {
                     .id("options-body")
                     .overflow_y_scroll()
                     .max_h(max_height)
-                    .gap_3()
+                    .gap(px(9.))
                     .pr_2()
                     .when(self.project, |v| {
                         v.child(
@@ -622,6 +645,12 @@ impl Render for Options {
                                         s.preview(w, cx)
                                     })),
                             ),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_2()
+                            .child(caption("预览跟随"))
+                            .child(Select::new(&self.follow).small().flex_1()),
                     )
                     .child(section("编辑器"))
                     .child(

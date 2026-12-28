@@ -125,6 +125,7 @@ impl Workspace {
         self.cancel_pointer();
         self.ai = session;
         self.tabs.clear();
+        self.follow = Default::default();
         self.project = project::Project::new(dir, w, cx);
         if let Err(e) = self.settings(|s| s.visit(&path)) {
             self.message = format!("{e:#}")
@@ -202,6 +203,24 @@ impl Workspace {
         let items = index(&doc.text, storage::markdown(&doc.path));
         let sequence = typing::Sequence::default();
         let blur = sequence.track(&editor, w, cx);
+        let mut last = (editor.read(cx).cursor(), editor.read(cx).scroll_y_f64());
+        let watch = cx.observe_in(&editor, w, move |this, editor, w, cx| {
+            let e = editor.read(cx);
+            let current = (e.cursor(), e.scroll_y_f64());
+            if current == last {
+                return;
+            }
+            let previous = std::mem::replace(&mut last, current);
+            if let Some(i) = this.tabs.iter().position(|t| t.editor == editor) {
+                this.source_changed(
+                    i,
+                    previous.0 != current.0,
+                    (previous.1 - current.1).abs() > 0.01,
+                    w,
+                    cx,
+                )
+            }
+        });
         self.tabs.push(Tab {
             sequence,
             _blur: blur,
@@ -209,6 +228,7 @@ impl Workspace {
             inputs: None,
             editor,
             _changes: changes,
+            _watch: watch,
             timer: None,
             revision: 0,
             dirty: false,
@@ -376,7 +396,23 @@ impl Workspace {
                 .min_h_0()
                 .overflow_hidden()
                 .text_color(p.editor)
+                .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.start_source(i)))
                 .relative()
+                .child({
+                    let weak = cx.weak_entity();
+                    canvas(
+                        |b, _, _| b,
+                        move |_, bounds, w, _| {
+                            w.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
+                                if phase == DispatchPhase::Capture && bounds.contains(&e.position) {
+                                    let _ = weak.update(cx, |this, _| this.start_source(i));
+                                }
+                            })
+                        },
+                    )
+                    .absolute()
+                    .inset_0()
+                })
                 .child(
                     Editor::new(&tab.editor)
                         .font(self.editor_font.clone())
@@ -546,6 +582,7 @@ impl Workspace {
                 .on_mouse_down(
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        this.begin_paper(i, e.position);
                         if let Some(tab) = this.tabs.get(i) {
                             tab.pages.focus.focus(w, cx);
                             if e.modifiers.control
@@ -563,8 +600,17 @@ impl Workspace {
                         this.paper_popup(i, e.position, cx)
                     }),
                 )
+                .on_mouse_up(
+                    MouseButton::Left,
+                    cx.listener(move |this, e: &MouseUpEvent, w, cx| {
+                        if !e.modifiers.modified() {
+                            this.paper_click(i, e.position, w, cx)
+                        }
+                    }),
+                )
                 .on_scroll(cx.listener(move |this, _, w, cx| {
                     this.navigation = None;
+                    this.paper_scroll(i, w, cx);
                     let Some(t) = this.tabs.get(i) else { return };
                     let id = t.editor.entity_id();
                     let weak = cx.weak_entity();

@@ -4,6 +4,7 @@ use super::*;
 use anyhow::{Context as _, ensure};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, process::Command, time::Duration};
+pub mod follow;
 type Sources = HashMap<PathBuf, [u8; 32]>;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -50,7 +51,20 @@ impl Marker {
     }
 }
 
-fn query(custom: &str, root: &Path, pdf: &Path, args: &[&str]) -> Result<String> {
+#[derive(Default)]
+struct CancelQuery(typeset::StopSignal);
+impl Drop for CancelQuery {
+    fn drop(&mut self) {
+        self.0.store(true, std::sync::atomic::Ordering::Release)
+    }
+}
+fn query(
+    stop: &typeset::StopSignal,
+    custom: &str,
+    root: &Path,
+    pdf: &Path,
+    args: &[&str],
+) -> Result<String> {
     let exe = if custom.is_empty() {
         engine::Tools::detect()
             .find("synctex")
@@ -63,11 +77,7 @@ fn query(custom: &str, root: &Path, pdf: &Path, args: &[&str]) -> Result<String>
         .env_remove("SYNCTEX_EDITOR")
         .env_remove("SYNCTEX_VIEWER")
         .args(args);
-    let result = typeset::execute(
-        &mut cmd,
-        &Default::default(),
-        pdf.parent().context("PDF 路径无效")?,
-    )?;
+    let result = typeset::execute(&mut cmd, stop, pdf.parent().context("PDF 路径无效")?)?;
     Ok(result)
 }
 
@@ -79,6 +89,7 @@ fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
 }
 
 fn forward(
+    stop: &typeset::StopSignal,
     custom: &str,
     root: &Path,
     pdf: &Path,
@@ -92,6 +103,7 @@ fn forward(
         file.display()
     );
     let output = query(
+        stop,
         custom,
         root,
         pdf,
@@ -119,7 +131,13 @@ fn forward(
     })
 }
 
-fn inverse(custom: &str, root: &Path, pdf: &Path, hit: Hit) -> Result<(PathBuf, Position)> {
+fn inverse(
+    stop: &typeset::StopSignal,
+    custom: &str,
+    root: &Path,
+    pdf: &Path,
+    hit: Hit,
+) -> Result<(PathBuf, Position)> {
     let query_text = format!(
         "{}:{:.4}:{:.4}:{}",
         hit.page + 1,
@@ -127,7 +145,7 @@ fn inverse(custom: &str, root: &Path, pdf: &Path, hit: Hit) -> Result<(PathBuf, 
         hit.at.y,
         pdf.display()
     );
-    let output = query(custom, root, pdf, &["edit", "-o", &query_text])?;
+    let output = query(stop, custom, root, pdf, &["edit", "-o", &query_text])?;
     let missing = "未找到对应源码，请检查 SyncTeX 设置。";
     let file = root.join(field(&output, "Input").context(missing)?);
     let line = field(&output, "Line")
@@ -183,9 +201,16 @@ impl Tab {
         }
         None
     }
-    fn show_marker(&mut self, m: Marker, w: &mut Window, cx: &mut Context<Workspace>) {
+    fn place_marker(
+        &mut self,
+        m: Marker,
+        fraction: f32,
+        center: bool,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) {
         let Some(pdf) = self.pdf.as_ref() else { return };
-        let scroll = &self.pages.scroll;
+        let scroll = self.pages.scroll.clone();
         let Some(rect) = self.pages.paper_bounds(m.page, &pdf.pages) else {
             return;
         };
@@ -193,9 +218,23 @@ impl Tab {
         let viewport = scroll.bounds();
         let pt = pdf.pages[m.page].points;
         let m = m.mapped(&pdf.pages[m.page]);
-        let y = rect.top() + rect.size.height * (m.rect.top() / pt.height);
+        let y = if fraction == 0. {
+            rect.top() - px(9.)
+        } else {
+            let source = if center {
+                m.rect.center().y
+            } else {
+                m.rect.top()
+            };
+            rect.top() + rect.size.height * (source / pt.height)
+        };
         let max = scroll.max_offset();
-        let offset = (viewport.top() + viewport.size.height * 0.35 - y).clamp(-max.y, px(0.));
+        let offset = viewport.top() + viewport.size.height * fraction - y;
+        let offset = if center {
+            self.pages.allow_center(offset)
+        } else {
+            offset.clamp(-max.y, px(0.))
+        };
         let x = rect.left() + rect.size.width * (m.rect.left() / pt.width);
         let mut left = scroll.offset().x;
         if x + left < viewport.left() || x + left > viewport.right() {
@@ -219,6 +258,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.follow.cancel();
         if self.building.is_some() {
             return Ok(());
         }
@@ -251,16 +291,19 @@ impl Workspace {
         let root = self.project.root.clone();
         let id = active.editor.entity_id();
         let custom = self.settings.synctex_path.clone();
+        let guard = CancelQuery::default();
+        let stop = guard.0.clone();
         let work = cx.background_spawn(async move {
             if let Some((_, hit)) = reverse {
-                let (source, position) = inverse(&custom, &root, &file, hit)?;
+                let (source, position) = inverse(&stop, &custom, &root, &file, hit)?;
                 Ok(Found::Source(verified(&root, &source, &sources)?, position))
             } else {
                 verified(&root, &path, &sources)?;
-                forward(&custom, &root, &file, &path, anchor).map(Found::Paper)
+                forward(&stop, &custom, &root, &file, &path, anchor).map(Found::Paper)
             }
         });
         self.navigation = Some(cx.spawn_in(w, async move |this, cx| {
+            let _guard = guard;
             let result = work.await;
             let _ = this.update_in(cx, |this, w, cx| {
                 if this.building.is_some()
@@ -309,7 +352,14 @@ impl Workspace {
                                     && t.pages.highlight == Some(m)
                                     && t.pdf.as_ref().is_some_and(|p| p.generation == generation)
                                 {
-                                    t.show_marker(m, w, cx)
+                                    let center = this.settings.follow_mode == 1;
+                                    t.place_marker(
+                                        m,
+                                        if center { 0.5 } else { 0.35 },
+                                        center,
+                                        w,
+                                        cx,
+                                    )
                                 }
                             });
                         });
@@ -366,9 +416,17 @@ mod tests {
         std::fs::write(&part, "% comment\r\nSecond page.")?;
         let inputs = latex::Inputs::scan(&root, &main, contents);
         let (pdf, _) = typeset::compile(&main, &Default::default(), 0, "")?;
-        let m = forward("", &root, &pdf.file, &part, Position::new(1, 2))?;
+        let m = forward(
+            &Default::default(),
+            "",
+            &root,
+            &pdf.file,
+            &part,
+            Position::new(1, 2),
+        )?;
         assert_eq!(m.page, 1);
         let (path, pos) = inverse(
+            &Default::default(),
             "",
             &root,
             &pdf.file,

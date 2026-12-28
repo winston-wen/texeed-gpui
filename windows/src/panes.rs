@@ -343,6 +343,9 @@ impl Workspace {
         self.focus_view(w, cx)
     }
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(key) = self.layout.focused {
+            self.restore_follow(key, w, cx)
+        }
         if self.layout.focused == Some(Key::Settings) {
             w.focus(&self.focus, cx)
         } else if self.layout.focused == Some(Key::History) {

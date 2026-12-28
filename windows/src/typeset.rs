@@ -344,6 +344,7 @@ impl Workspace {
                         }
                     }
                 }
+                this.resume_source(w, cx);
                 while let Some((next, manual)) = this.pending.next() {
                     if (this.settings.live_preview || manual)
                         && let Some(i) = this.tabs.iter().position(|t| t.doc.path == next)

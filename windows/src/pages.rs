@@ -29,7 +29,12 @@ impl Navigation {
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let field = cx.new(|cx| InputState::new(w, cx));
         let events = cx.subscribe_in(&field, w, |this, field, event: &InputEvent, w, cx| {
-            let Some(tab) = this.tabs.iter_mut().find(|t| t.pages.field == *field) else {
+            let Some((i, tab)) = this
+                .tabs
+                .iter_mut()
+                .enumerate()
+                .find(|(_, t)| t.pages.field == *field)
+            else {
                 return;
             };
             let pages = &mut tab.pages;
@@ -47,7 +52,11 @@ impl Navigation {
                     });
                 }
                 InputEvent::Blur | InputEvent::PressEnter { .. } => {
+                    let previous = pages.current;
                     pages.commit(w, cx);
+                    if previous != pages.current {
+                        this.paper_scroll(i, w, cx)
+                    }
                     if matches!(event, InputEvent::PressEnter { .. }) {
                         field.update(cx, |e, cx| e.select_all(w, cx))
                     }

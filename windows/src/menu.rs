@@ -463,7 +463,7 @@ impl Workspace {
                 .get_mut(self.active)
                 .is_some_and(|t| t.pages.key(k, w, cx))
         {
-            // The PDF handles repeated navigation keys while its viewport owns focus.
+            self.paper_scroll(self.active, w, cx);
         } else if k == "f11" && !m.modified() {
             cmd = Some(Cmd::Fullscreen)
         } else {

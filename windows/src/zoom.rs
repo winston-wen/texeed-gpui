@@ -10,8 +10,8 @@ const DIPS_PER_POINT: f32 = 96. / 72.;
 
 #[derive(Clone, Copy, Serialize, Deserialize, Debug)]
 pub struct Anchor {
-    page: usize,
-    sheet: [f32; 2],
+    pub page: usize,
+    pub sheet: [f32; 2],
     view: [f32; 2],
 }
 #[derive(Clone, Copy, Default)]
@@ -56,6 +56,17 @@ impl Plan {
 }
 
 impl pages::Navigation {
+    pub fn allow_center(&mut self, offset: Pixels) -> Pixels {
+        if offset > px(0.) {
+            self.zoom.padding[1] += f32::from(offset);
+            return px(0.);
+        }
+        let overshoot = -offset - self.scroll.max_offset().y;
+        if overshoot > px(0.) {
+            self.zoom.padding[3] += f32::from(overshoot)
+        }
+        offset
+    }
     pub fn plan(&self, pages: &[Page], limit: f32) -> Plan {
         let width = f32::from(self.scroll.bounds().size.width);
         let column = f32::from(self.retained_width.unwrap_or(px(width)));
@@ -297,6 +308,7 @@ impl Workspace {
             .scale
             / DIPS_PER_POINT;
         let z = if delta > px(0.) { z * 1.1 } else { z / 1.1 };
+        self.follow.cancel();
         self.set_zoom(i, Some(z), Some(event.position), w, cx);
         w.prevent_default();
         cx.stop_propagation();

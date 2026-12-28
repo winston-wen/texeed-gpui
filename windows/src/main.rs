@@ -130,6 +130,7 @@ fn main() {
                     sidebar: true,
                     side: 0,
                     navigation: None,
+                    follow: Default::default(),
                     building: None,
                     pending: Default::default(),
                 };
@@ -157,6 +158,12 @@ fn main() {
                 if id == w.window_handle() {
                     let _ = weak.update(cx, |workspace, cx| {
                         workspace.navigation = None;
+                        if workspace
+                            .current()
+                            .is_some_and(|t| t.editor.read(cx).focus_handle(cx).is_focused(w))
+                        {
+                            workspace.start_source(workspace.active)
+                        }
                         workspace.source_key(event, w, cx)
                     });
                 }
@@ -183,6 +190,7 @@ struct Tab {
     inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
     _changes: Subscription,
+    _watch: Subscription,
     sequence: typing::Sequence,
     _blur: Subscription,
     timer: Option<Task<()>>,
@@ -259,6 +267,7 @@ struct Workspace {
     sidebar: bool,
     side: usize,
     navigation: Option<Task<()>>,
+    follow: synctex::follow::Follow,
     building: Option<typeset::Running>,
     pending: typeset::Pending,
 }

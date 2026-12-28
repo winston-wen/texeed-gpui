@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop','follow'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -105,7 +105,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -119,6 +119,18 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         $original=(Get-Content $file -Raw).Replace('\end{document}','\input{section/part} \input{section/solo} \end{document}')
         Set-Content $file $original
         Set-Content "$project/other.tex" $original.Replace('A New Beginning','Second Document').Replace('\input{section/solo}','')
+    }
+    if($Scene -eq 'follow'){
+        $config.FollowMode=[int]$Probe
+        $config.AutoCropPdf=$false
+        Set-Content "$fixture/follow-test" 'Keyboard navigation'
+        $lines=@('\documentclass{article}','\usepackage[margin=24mm]{geometry}','\begin{document}')
+        foreach($pg in 1..4){
+            if($pg -gt 1){$lines+='\newpage'}
+            foreach($n in 1..28){$lines+="Page $pg paragraph $n. Sample text for follow mode.\par"}
+        }
+        $lines+='\end{document}'
+        Set-Content $file $lines -Encoding utf8NoBOM
     }
     if($Scene -eq 'options' -and !$Restore){
         New-Item "$project/.texeed" -ItemType Directory -Force|Out-Null
@@ -372,6 +384,53 @@ try{
         Save-Frame 'margin'
         Send-WindowKey 27
     }
+    if($Scene -eq 'follow'){
+        function Save-Follow([string]$label){
+            Start-Sleep -Milliseconds 700
+            Send-WindowKey 122
+            Save-Frame "$Probe-$label"
+            $m=Get-Content "$fixture/page.json" -Raw|ConvertFrom-Json
+            $m|ConvertTo-Json|Set-Content "$fixture/$Probe-$label.json"
+            Write-Host "$label source line=$($m.line) y=$($m.source_y) pdf=$($m.current) y=$($m.pdf_y) focus=$($m.pdf_focus)"
+            return $m
+        }
+        Send-WindowClick 403 130
+        Send-WindowKey 117
+        $last=Save-Follow 'last'
+        Send-WindowKey 116
+        $first=Save-Follow 'first'
+        Send-Pointer 0x200 0 508 376
+        Send-WindowKey 119
+        $view=Save-Follow 'view'
+        Send-WindowKey 116
+        Start-Sleep -Milliseconds 625
+        Send-WindowClick 786 740
+        Send-ChatText '3'
+        Send-WindowKey 13
+        $scroll=Save-Follow 'scroll'
+        Send-WindowClick 851 184
+        $click=Save-Follow 'click'
+        Send-WindowKey 35
+        $end=Save-Follow 'end'
+        if($view.line -ne 0 -or $view.source_y -gt -900 -or $view.current -ne $(if([int]$Probe -ge 2){3}else{1})){throw "Unexpected wheel follow mode $Probe"}
+        if($last.line -ne 119 -or $last.current -ne $(if([int]$Probe){4}else{1}) -or $first.line -ne 0 -or $first.current -ne 1){throw "Unexpected source to PDF navigation for follow mode $Probe"}
+        if($scroll.current -ne 3 -or $scroll.line -ne 0 -or !$click.pdf_focus -or !$end.pdf_focus -or $end.current -ne 4){throw "Unexpected focus or page for mode $Probe"}
+        if([int]$Probe -eq 3){
+            if($scroll.source_y -gt -900 -or $click.line -lt 61 -or $click.line -gt 88 -or $end.line -ne $click.line -or $end.source_y -ge $click.source_y){throw "Expected PDF to move source view, and a click to move caret"}
+        }elseif($end.line -ne 0 -or $end.source_y -ne 0 -or $click.line -ne 0){throw "One-way follow changed source"}
+        Send-WindowClick 278 20
+        Send-WindowClick 278 206
+        Start-Sleep -Milliseconds 500
+        Save-Frame 'settings'
+        Send-WindowClick 792 516
+        Save-Frame 'modes'
+        $picked=([int]$Probe + 1)%4
+        Send-WindowClick 494 (552+26*$picked)
+        Send-WindowClick 835 690
+        Start-Sleep -Milliseconds 430
+        $after=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json
+        if($after.FollowMode -ne $picked){throw "Follow mode did not persist. Expected $picked"}
+    }
     if($Scene -eq 'crop'){
         function Get-CropSample([string]$label,[int]$y){
             Send-Pointer 0x200 0 884 $y
@@ -390,26 +449,26 @@ try{
         Send-WindowClick 278 206
         Start-Sleep -Milliseconds 450
         Save-Frame 'options'
-        Send-WindowClick 462 519
-        Send-WindowClick 763 700
+        Send-WindowClick 462 486
+        Send-WindowClick 763 690
         Start-Sleep -Milliseconds 400
         $cancelled=Get-CropSample 'cancelled' 134
         if($cancelled.bands -ne $start.bands -or [math]::Abs($larger.y-$cancelled.y) -gt 1){throw 'Cancelled compression changed the preview'}
         Send-WindowClick 278 20
         Send-WindowClick 278 206
         Start-Sleep -Milliseconds 450
-        Send-WindowClick 462 519
+        Send-WindowClick 462 486
         Save-Frame 'preview-edge'
-        Send-WindowClick 837 700
+        Send-WindowClick 837 690
         Start-Sleep -Milliseconds 430
         $edge=Get-CropSample 'edge' 134
         if($edge.bands -ne 1 -or $edge.inset -ne $start.inset -or $edge.height -lt 550){throw "Expected outer trim only. $($edge|ConvertTo-Json -Compress)"}
         Send-WindowClick 278 20
         Send-WindowClick 278 206
         Start-Sleep -Milliseconds 450
-        Send-WindowClick 335 519
+        Send-WindowClick 335 486
         Save-Frame 'preview-full'
-        Send-WindowClick 837 700
+        Send-WindowClick 837 690
         Start-Sleep -Milliseconds 430
         $full=Get-CropSample 'full' 134
         if($full.bands -ne 1 -or $full.inset -ne 0 -or $full.height -le $edge.height){throw "Expected entire PDF. $($full|ConvertTo-Json -Compress)"}
@@ -421,25 +480,25 @@ try{
         Start-Sleep -Milliseconds 500
         Save-Frame $(if($Restore){'reopened'}else{'options'})
         if(!$Restore){
-            Send-WindowClick 850 421
-            Send-WindowClick 335 489
+            Send-WindowClick 850 397
+            Send-WindowClick 335 459
             Save-Frame 'preview'
-            Send-WindowClick 765 704
+            Send-WindowClick 765 690
             Start-Sleep -Milliseconds 500
             Save-Frame 'cancelled'
             Send-WindowClick 278 20
             Send-WindowClick 278 206
             Start-Sleep -Milliseconds 400
             Send-WindowClick 817 133
-            Send-WindowClick 815 275
+            Send-WindowClick 815 264
             Save-Frame 'detected'
-            Send-WindowClick 812 168
+            Send-WindowClick 812 165
             Save-Frame 'engines'
-            Send-WindowClick 537 255
-            Send-WindowClick 850 421
-            Send-WindowClick 335 595
+            Send-WindowClick 537 252
+            Send-WindowClick 850 397
+            Send-WindowClick 335 586
             Save-Frame 'chosen'
-            Send-WindowClick 837 704
+            Send-WindowClick 837 690
             Start-Sleep -Milliseconds 500
             Save-Frame 'saved'
             $prefs=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json
@@ -962,8 +1021,8 @@ if($Scene -eq 'options' -and !$Restore){
     Compare-Region saved restored 0.75 0.11 0.23 0.73
     Compare-Region saved restored 0.51 0.01 0.20 0.03
     Compare-Region chosen reopened 0.398 0.21 0.12 0.018
-    Compare-Region chosen reopened 0.61 0.54 0.07 0.029
-    Compare-Region detected options 0.273 0.348 0.27 0.026 $false
+    Compare-Region chosen reopened 0.61 0.51 0.07 0.026
+    Compare-Region detected options 0.273 0.334 0.27 0.026 $false
 }
 if($Scene -in 'dock','pages' -and !$Restore){
     $layout=Get-ChildItem "$state/layouts" -Filter '*.json' | Select-Object -First 1

@@ -1,4 +1,13 @@
 // Inject only in the temporary keyboard test executable.
+if k=="f8" && std::path::Path::new("follow-test").is_file(){
+    w.defer(cx,move|w,cx|{
+        let position=w.mouse_position();
+        let delta=ScrollDelta::Lines(point(0.,-125.));
+        w.dispatch_event(PlatformInput::Scroll(ScrollEvent{position,delta,..Default::default()}),cx);
+    });
+    cx.stop_propagation();
+    return
+}
 if k=="f1" || k=="f4" {
     let dy=if k=="f1"{1.}else{-1.};
     w.defer(cx,move|w,cx|{
@@ -18,7 +27,7 @@ if k=="f11"{
     let b=t.pages.paper_bounds(0,&pdf.pages).unwrap();
     let offset=t.pages.scroll.offset();
     let sample=serde_json::json!({"page":hit.map(|p|p.page),"x":hit.map(|p|p.at.x),"y":hit.map(|p|p.at.y),
-        "bands":pdf.pages[0].crop().bands.len(),"inset":pdf.pages[0].crop().left,"height":f32::from(b.size.height),"width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
+        "bands":pdf.pages[0].crop().bands.len(),"inset":pdf.pages[0].crop().left,"height":f32::from(b.size.height),"current":t.pages.current,"line":t.editor.read(cx).cursor_position().line,"source_y":t.editor.read(cx).scroll_y_f64(),"pdf_focus":t.pages.focus.is_focused(w),"pdf_y":f32::from(offset.y),"width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
     std::fs::write("page.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return
@@ -43,6 +52,8 @@ if k == "f12" {
 }
 if let Some(shortcut) = match k {
     "f3"=>Some("ctrl-j"),
+    "f5" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-home"),
+    "f6" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-end"),
     "f5"=>Some("ctrl-z"), "f6"=>Some("ctrl-y"), "f7"=>Some("ctrl-/"),
     "f8"=>Some("ctrl-shift-f"), "f9"=>Some("ctrl-a"), "f10"=>Some("ctrl-s"), _=>None
 }{

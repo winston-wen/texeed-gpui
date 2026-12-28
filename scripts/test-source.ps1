@@ -25,6 +25,9 @@ try {
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    foreach($mode in 0..3){
+        & "$PSScriptRoot/test-window.ps1" -Scene follow -Probe "$mode" -WaitMs 5500 -LightTheme:$LightTheme
+    }
     & "$PSScriptRoot/test-window.ps1" -Scene crop -WaitMs 5500 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene zoom -WaitMs 5500 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene sync -WaitMs 5500 -Probe keys -LightTheme:$LightTheme
