@@ -154,6 +154,17 @@ if k=="f12"&&std::path::Path::new("drop-test").is_file(){
     cx.stop_propagation();
     return
 }
+if matches!(k,"f8"|"f12") && std::path::Path::new("answers-test").is_file(){
+    if k=="f8"{
+        w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-enter").unwrap(),cx);});
+    }else{
+        let chat=self.ai.focused_chat(w,cx);
+        let sample=serde_json::json!({"focus":chat,"composer":chat.is_some_and(|i|self.ai.composer_focused(i,w,cx)),"building":self.building.is_some(),"pdf":self.tabs.iter().filter_map(|t|t.pdf.as_ref().map(|p|p.generation)).collect::<Vec<_>>()});
+        std::fs::write("answers.json",sample.to_string()).unwrap()
+    }
+    cx.stop_propagation();
+    return
+}
 if k=="f12" && std::path::Path::new("exports-test").is_file(){
     let labels=self.nav.panel.map(|panel|self.rows(panel,w.is_fullscreen(),cx).into_iter().map(|r|(r.label,r.enabled)).collect::<Vec<_>>());
     let sample=serde_json::json!({"panel": format!("{:?}",self.nav.panel),"labels":labels,"active":self.nav.row,"entries":self.tabs.iter().map(|t|(t.doc.path.display().to_string(),t.is_entry(),t.failed,t.pdf.is_some())).collect::<Vec<_>>()});

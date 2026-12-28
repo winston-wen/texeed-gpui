@@ -555,9 +555,12 @@ impl Workspace {
             && !m.alt
             && !m.shift
             && !m.platform
-            && let Some(Key::Chat(i)) = self.layout.focused
-            && self.ai.composer_focused(i, w, cx)
+            && let Some(i) = self.ai.focused_chat(w, cx)
         {
+            if !self.ai.composer_focused(i, w, cx) {
+                // Ctrl+Enter in an embedded answer belongs to that control.
+                return;
+            }
             if !event.is_held {
                 self.submit(i, None, w, cx)
             }

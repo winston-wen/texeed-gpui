@@ -146,17 +146,34 @@ pub fn array(v: &Value) -> &[Value] {
 pub fn text(v: &Value) -> &str {
     v.as_str().unwrap_or("")
 }
+pub(super) fn submissions(t: &Value) -> impl Iterator<Item = &Value> {
+    let legacy = t
+        .get("texeedFormSubmissionV1")
+        .filter(|_| t.get(SUBMISSIONS).is_none());
+    array(&t[SUBMISSIONS])
+        .iter()
+        .chain(legacy)
+        .filter(|s| !text(&s["TurnId"]).is_empty() && s["Values"].is_object())
+}
+
+pub(super) fn has_response(submission: &Value) -> bool {
+    submission["Values"].as_object().is_some_and(|values| {
+        values.iter().any(|(k, v)| {
+            if k.starts_with("checkbox:") {
+                v == "true"
+            } else {
+                !text(v).is_empty()
+            }
+        })
+    })
+}
+
 pub fn latest<'a>(turns: &'a [Value], id: &str) -> Option<(&'a Value, &'a Value)> {
     turns.iter().rev().find_map(|t| {
-        if let Some(s) = array(&t[SUBMISSIONS])
-            .iter()
-            .rev()
-            .find(|s| s["TurnId"] == id)
-        {
-            return Some((t, s));
-        }
-        let s = &t["texeedFormSubmissionV1"];
-        (s["TurnId"] == id).then_some((t, s))
+        submissions(t)
+            .filter(|s| s["TurnId"] == id)
+            .last()
+            .map(|s| (t, s))
     })
 }
 #[derive(Debug)]
@@ -359,6 +376,20 @@ mod tests {
     use super::*;
     fn sample(body: &str) -> Value {
         json!({"Id":"turn",PROTOCOL:1,"Answer":body})
+    }
+    #[test]
+    fn response_presence_and_legacy_snapshot() {
+        for (value, want) in [
+            (json!({"checkbox:a":"false","text:b":""}), false),
+            (json!({"checkbox:a":"true"}), true),
+            (json!({"text:b":"0"}), true),
+        ] {
+            let t = json!({"texeedFormSubmissionV1":{"TurnId":"a","Values":value}});
+            let s = submissions(&t).next().unwrap();
+            assert_eq!(has_response(s), want);
+            let t = json!({"texeedFormSubmissionV1":s,SUBMISSIONS:[]});
+            assert!(submissions(&t).next().is_none());
+        }
     }
     #[test]
     fn literal_only_versioned_controls() {

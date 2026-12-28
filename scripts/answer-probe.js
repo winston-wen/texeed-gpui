@@ -1,0 +1,23 @@
+function check(ok,message){if(!ok)throw Error(message)}
+function enter(){draft.dispatchEvent(new KeyboardEvent('keydown',{key:'Enter',ctrlKey:true,bubbles:true,cancelable:true}))}
+function fill(id,value){
+    const field=reading.querySelector('[name="'+id+'"]');
+    field.value=value;field.dispatchEvent(new Event("input",{bubbles:true}))
+}
+try {
+    enter();
+    check(waiting()&&!state.ended&&!notice.hidden,'shortcut ended the wait');
+    reading.querySelector('[value="proof"]').click();fill("text:step","3");
+    reading.querySelector('button[type="submit"]').click();
+    fill("textarea:question","why");reading.querySelector('button[type="submit"]').click();
+    check(state.step===2&&state.saved.length===2,'missing confirmations');
+    enter();check(!notice.hidden&&state.history.length===0,'sent an empty message');
+    fill("text:result","42");
+    reading.querySelector('[name="checkbox:checked"]').click();
+    submit.click();
+    check(state.saved[2]['text:result']==='42' && state.history[0]==='提交填写的答案','wrong answer');
+    check(JSON.parse(localStorage.getItem(key)).history.length===1,'lost question');
+    const ok=document.createElement("div");
+    ok.style="position:fixed;left:0;bottom:0;width:5px;height:5px;background:#2ca75f;z-index:10000";
+    document.body.append(ok);
+}catch(e){document.documentElement.dataset.result=String(e)}

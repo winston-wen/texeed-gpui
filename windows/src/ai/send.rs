@@ -587,18 +587,23 @@ fn guidance_input(m: &Value) -> Value {
         &m["ActiveSource"],
     )
 }
+// Older turns may only have Question. New turns keep the authored input
+// distinct from the human-readable label for a form-only submission.
+pub(super) fn prompt(t: &Value) -> &str {
+    t["Prompt"].as_str().unwrap_or_else(|| text(&t["Question"]))
+}
 pub(super) fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
     let mut input = vec![];
     for t in turns {
-        let mut question = text(&t["Question"]).to_string();
+        let mut question = prompt(t).to_string();
         for entry in array(&t["SentAnnotations"]) {
             branch::append_quote(&mut question, entry);
             for name in paths(entry) {
                 question.push_str(&format!("\n[所选附件，文件名仅供定位] {}", json!(name)));
             }
         }
-        for s in array(&t[form::SUBMISSIONS]) {
-            question.push('\n');
+        for s in form::submissions(t) {
+            question.push_str(&format!("\n本次提交消息标识：{}\n", text(&t["Id"])));
             question.push_str(&form::describe(s));
         }
         if !question.is_empty() {
@@ -757,6 +762,12 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        if let Some(chat) = self.ai.chats.get_mut(&i) {
+            chat.unlock = None;
+            if chat.pending.is_some() {
+                return;
+            }
+        }
         if let Err(e) = self.start_request(i, confirm, None, None, w, cx) {
             let notice = self.model_notice(self.ai.book.as_ref().unwrap().header(i));
             let message = format!("{e:#}");
@@ -910,27 +921,20 @@ impl Workspace {
             b.edit_turns(i)[n] = next;
         } else {
             let question = retry
-                .map(|n| text(&b.turns(i)[n]["Question"]))
+                .map(|n| prompt(&b.turns(i)[n]))
                 .or_else(|| queued.as_ref().map(|m| text(&m["Prompt"])))
                 .unwrap_or_else(|| text(&header["Draft"]).trim())
                 .to_string();
-            ensure!(has_files || !question.trim().is_empty(), "请输入问题。");
             let mut submissions = retry.map_or_else(Vec::new, |n| {
-                array(&b.turns(i)[n][form::SUBMISSIONS]).to_vec()
+                form::submissions(&b.turns(i)[n]).cloned().collect()
             });
             let mut submitted_rows = Vec::new();
             if retry.is_none() && queued.is_none() {
                 for (j, row) in chat.rows.iter().enumerate() {
                     let f = &row.form;
                     if f.waiting
-                        || f.files.values().all(Vec::is_empty)
-                            && !f.values.iter().any(|(k, v)| {
-                                if k.starts_with("checkbox:") {
-                                    v == "true"
-                                } else {
-                                    !v.is_empty()
-                                }
-                            })
+                        || can_retry(b.turns(i), j)
+                            && !array(&b.turns(i)[j]["InputReplies"]).is_empty()
                     {
                         continue;
                     }
@@ -940,6 +944,17 @@ impl Workspace {
                     }
                 }
             }
+            ensure!(
+                has_files
+                    || !question.trim().is_empty()
+                    || submissions.iter().any(form::has_response),
+                "请输入问题，或选择要发送的批注或附件。"
+            );
+            let display = if !has_files && question.is_empty() && !submissions.is_empty() {
+                "提交填写的答案"
+            } else {
+                &question
+            };
             // Validate everything before locking any submitted exercise.
             attachments::validate_batch(&question, &sent, &submissions)?;
             for (j, s) in submitted_rows.into_iter().zip(&submissions) {
@@ -951,7 +966,7 @@ impl Workspace {
             }
             n = b.turns(i).len();
             let stamp = now();
-            let next = json!({"Id":uid(),"Question":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ReasoningEffort":conn.effort,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
+            let next = json!({"Id":uid(),"Question":display,"Prompt":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ReasoningEffort":conn.effort,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
             let mut next = next;
             next["ActiveSource"] = if let Some(k) = retry {
                 b.turns(i)[k]["ActiveSource"].clone()

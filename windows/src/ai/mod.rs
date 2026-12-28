@@ -65,6 +65,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    panel_focus: FocusHandle,
     mentions: mention::State,
     search: Option<find::Search>,
     details: HashMap<(usize, usize), activity::Details>,
@@ -158,6 +159,11 @@ impl Session {
         } else {
             label
         }
+    }
+    pub fn focused_chat(&self, w: &Window, cx: &App) -> Option<usize> {
+        self.chats
+            .iter()
+            .find_map(|(&i, chat)| chat.panel_focus.contains_focused(w, cx).then_some(i))
     }
     pub fn composer_focused(&self, i: usize, w: &Window, cx: &App) -> bool {
         self.chats
@@ -390,6 +396,7 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                panel_focus: cx.focus_handle(),
                 mentions: Default::default(),
                 search: None,
                 details: Default::default(),

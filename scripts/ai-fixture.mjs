@@ -958,6 +958,13 @@ if (action==='serve'){
     assert.equal(requests.length,6);
     assert.equal(Turns.length,2);
     const [first,second]=Turns;
+    if(existsSync(join(state,'form-only'))){
+        assert.equal(second.Question,'提交填写的答案');
+        assert.equal(second.Prompt,'');
+        const actual=requests[5].input.at(-1).content;
+        assert(actual.includes('本次提交消息标识：'+second.Id));
+        assert(!actual.includes('提交填写的答案'));
+    }
     assert.equal(first.InputReplies.length,2);
     assert.deepEqual(first.InputReplies[0].Values,{'radio:next':'proof','text:step':'3','checkbox:detail':'true'});
     assert.deepEqual(first.InputReplies[1].Values,{'textarea:question':'why'});

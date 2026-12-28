@@ -812,6 +812,7 @@ impl Workspace {
         })
         .size_full();
         let mut panel = v_flex()
+            .track_focus(&chat.panel_focus)
             .min_w_0()
             .flex_1()
             .min_h_0()
@@ -1026,7 +1027,14 @@ impl Workspace {
                                 Button::new(("send", i))
                                     .primary()
                                     .small()
-                                    .disabled(!stop && (!sendable || chat.reading > 0))
+                                    .disabled(!stop && chat.reading > 0)
+                                    .when(stop, |d| {
+                                        d.tooltip(if chat.pending.is_some() {
+                                            "停止回答"
+                                        } else {
+                                            "停止等待并结束本轮"
+                                        })
+                                    })
                                     .label(if stop { "停止" } else { "发送" })
                                     .on_click(cx.listener(move |this, _, w, cx| {
                                         if stop {

@@ -558,7 +558,7 @@ impl Workspace {
         }
         if k == "g"
             && m == Modifiers::control()
-            && let Some(Key::Chat(i)) = self.layout.focused
+            && let Some(i) = self.ai.focused_chat(w, cx)
             && self.open_marks(i, true, w, cx)
         {
             w.prevent_default();

@@ -63,7 +63,7 @@ impl Workspace {
         {
             return false;
         }
-        let Some(Key::Chat(i)) = self.layout.focused else {
+        let Some(i) = self.ai.focused_chat(w, cx) else {
             return false;
         };
         let Some(chat) = self.ai.chats.get_mut(&i) else {

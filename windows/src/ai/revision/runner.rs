@@ -178,7 +178,7 @@ impl Runner {
                 json!({"instruction":e["Question"],"snapshot_quote":a["Quote"],"segment":a["SegmentId"],"table_source":a["PreviewTableMarkdown"],"formula_source":a["PreviewSource"],"original_number":a["PreviewNumber"]})
             }).collect::<Vec<_>>();
             let replies=array(&t["InputReplies"]).iter().chain(array(&t[form::SUBMISSIONS])).map(|s|&s["Values"]).collect::<Vec<_>>();
-            json!({"instruction":t["Question"],"annotations":notes,"clarification":t["Answer"],"replies":replies})
+            json!({"instruction":crate::ai::send::prompt(t),"annotations":notes,"clarification":t["Answer"],"replies":replies})
         }).collect()
     }
     fn read(&mut self, turns: &[Value], k: usize, d: &Draft, page: Page) -> Result<String> {

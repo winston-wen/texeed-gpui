@@ -34,7 +34,7 @@ header button{float:right;padding:0 8px}#ask{margin-right:14px}
 <div id="find" role="search" hidden><input aria-label="查找问题和回答" placeholder="查找问题和回答"><output>0</output><button aria-label="上一轮">↑</button><button aria-label="下一轮">↓</button></div>
 <main id="reading"></main>
 <script src="reading.js"></script>
-<footer><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
+<footer><div id="notice" role="status" hidden></div><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
 <script src="scenarios.js"></script>
 <script type="module">
 const id=Number(new URLSearchParams(location.search).get('session'))||0;
@@ -84,12 +84,19 @@ levels();
 function choose(){Object.assign(state,{permission:perm.value,model:model.value,effort:effort.value});save()}
 model.onchange=()=>{levels();choose()};effort.onchange=perm.onchange=choose;
 draft.value=state.draft;
+const notice=document.querySelector('#notice');
+function waiting(){return !state.ended&&scenarios[state.step]?.wait&&!state.draft.trim()}
 function status(){
-  const stop=!state.ended&&scenarios[state.step]?.wait&&!state.draft.trim();
-  submit.textContent=stop?'停止':'发送';submit.disabled=!stop&&!state.draft.trim();
+  notice.hidden=true;
+  submit.textContent=waiting()?'停止':'发送';
+  submit.title=waiting()?'停止等待并结束本轮':'';
 }
 draft.oninput=()=>{state.draft=draft.value;status();save()};
-draft.onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'){e.preventDefault();if(!e.repeat)chat.requestSubmit()}};
+draft.onkeydown=e=>{
+  if(e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&e.key==='Enter'){
+    e.preventDefault();if(!e.repeat)chat.requestSubmit()
+  }
+};
 function end(){state.ended=true;save();render()}
 function fields(parent,string,values){
   let at=0;
@@ -103,7 +110,7 @@ function fields(parent,string,values){
     el.name=name;el.setAttribute('aria-label',label||option||id);
     if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
     else el.value=values[name]||'';
-    el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;save()};
+    el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;status();save()};
   }
   parent.append(string.slice(at));
 }
@@ -165,9 +172,18 @@ function render(){
   scan(false);
   status();
 }
-chat.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;if(!state.draft.trim())return end();
-  if(state.step===2&&!state.ended){state.saved.push(structuredClone(state.answers[2]));state.step++}
-  state.history.push(state.draft);draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight};
+chat.onsubmit=e=>{
+  e.preventDefault();
+  if(e.submitter===submit&&waiting())return end();
+  const practice=state.step===2&&!state.ended,values=state.answers[2]||{};
+  const filled=practice&&Object.entries(values).some(([k,v])=>k.startsWith('checkbox:')?v==='true':v.length>0);
+  if(!state.draft.trim()&&!filled){
+    notice.hidden=false;notice.textContent='请输入问题，或选择要发送的批注或附件。';return
+  }
+  if(practice){state.saved.push(structuredClone(values));state.step++}
+  state.history.push(state.draft.trim()||'提交填写的答案');
+  draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight
+};
 render();
 restoreReadingPosition(key);
 if(location.hash==='#inspect'){bar.hidden=false;term.value='步骤';scan(false);term.focus()}

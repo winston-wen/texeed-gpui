@@ -235,7 +235,7 @@ fn continuation(prompt: &str, turns: &[Value], forms: &[Value]) -> Option<Value>
 // A rejected selection stays available to discuss. Expose the reason, never
 // an alternate writable target.
 pub(in crate::ai) fn bind(chat: &str, turns: &[Value], next: &mut Value) {
-    let prompt = text(&next["Question"]);
+    let prompt = crate::ai::send::prompt(next);
     if VETO.is_match(prompt) {
         return;
     }

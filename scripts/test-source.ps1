@@ -14,6 +14,11 @@ try {
             (Get-Content $path -Raw).Replace('name = "texeed-gpui"','name = "texeed-source-test"')|Set-Content $path -NoNewline
         }
         Copy-Item "$PSScriptRoot/grid-probe.rs" "$folder/windows/src/markdown/grid/clipboard.rs" -Force
+        $path=Join-Path $folder 'windows/src/main.rs'
+        $code=Get-Content $path -Raw
+        $key='    fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {'
+        if($code.Split($key).Length -ne 2){throw 'Could not find command dispatcher'}
+        $code.Replace($key,$key+'if cmd==Cmd::Build && std::path::Path::new("answers-test").is_file(){std::fs::write("answers-build","unexpected").unwrap();}')|Set-Content $path -NoNewline
         $path=Join-Path $folder 'windows/src/menu.rs'
         $code=Get-Content $path -Raw
         $key='        let k = event.keystroke.key.as_str();'
@@ -59,6 +64,7 @@ try {
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene ai -WaitMs 5500 -Probe answers
     & "$PSScriptRoot/test-window.ps1" -Scene exports -WaitMs 5500 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene gaps -WaitMs 5500 -Probe keys

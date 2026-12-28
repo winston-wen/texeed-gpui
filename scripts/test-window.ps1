@@ -22,6 +22,10 @@ if($Scene -eq 'source'){
 }
 if($Scene -eq 'annotate' -and $Probe){$fixture+="-$Probe"}
 if($LightTheme){$fixture+='-light'}
+if($Scene -eq 'ai' -and $Probe -eq 'answers'){
+    $fixture+='-answers'
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $fixture+='-measure'
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
@@ -2191,12 +2195,13 @@ try{
             Send-Pointer 0x204 2 790 265
             Send-Pointer 0x205 0 790 265
             Save-Frame cell
-            Send-WindowClick 855 282
+            # The full table menu fits against the bottom of the window and opens above the pointer.
+            Send-WindowClick 855 122
             Save-Frame selected-cell
             Send-WindowKey 27
             Send-Pointer 0x204 2 790 265
             Send-Pointer 0x205 0 790 265
-            Send-WindowClick 855 310
+            Send-WindowClick 855 151
             Save-Frame whole
             Send-WindowKey 27
             Send-Pointer 0x204 2 446 352
@@ -3185,7 +3190,19 @@ try{
         Send-WindowClick 418 57
         Send-ChatText 'explain'
         Save-Frame 'composed'
-        Send-WindowClick 1148 730
+        if($Probe -eq 'answers'){
+            if(Test-Path "$fixture/answers-build"){Remove-Item -LiteralPath "$fixture/answers-build"}
+            Set-Content "$fixture/answers-test" 'answers'
+            Set-Content "$state/form-only" 'answers'
+            function Test-AnswerFocus([bool]$composer){
+                Send-WindowKey 123
+                $info=Get-Content "$fixture/answers.json" -Raw|ConvertFrom-Json
+                if($null -eq $info.focus -or $info.composer -ne $composer -or $info.building){throw "Unexpected answer focus $($info|ConvertTo-Json)"}
+                return ($info.pdf -join ',')
+            }
+            $beforePdf=Test-AnswerFocus $true
+            Send-WindowKey 119
+        }else{Send-WindowClick 1148 730}
         Start-Sleep -Milliseconds 450
         Save-Frame 'first'
         if($Probe -eq 'current'){
@@ -3198,6 +3215,12 @@ try{
         Send-WindowClick 354 347
         Send-WindowClick 433 309
         Send-ChatText '3'
+        if($Probe -eq 'answers'){
+            if((Test-AnswerFocus $false) -ne $beforePdf){throw 'Unexpected change before answer'}
+            Send-WindowKey 119
+            Start-Sleep -Milliseconds 650
+            if((Test-AnswerFocus $false) -ne $beforePdf -or (Test-Path "$fixture/answers-build")){throw 'Answer triggered compilation'}
+        }
         Save-Frame 'valid'
         if(@(Get-Content "$state/sent.jsonl").Count -ne 2){throw 'Selection started a response'}
         Send-WindowClick 506 371
@@ -3213,7 +3236,7 @@ try{
         Send-ChatText '42'
         Send-WindowClick 778 535
         Send-WindowClick 455 665
-        Send-ChatText 'check'
+        if($Probe -ne 'answers'){Send-ChatText 'check'}
         Save-Frame 'filled'
         Send-WindowClick 1152 733
         Start-Sleep -Milliseconds 440
