@@ -155,6 +155,31 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='marks'||action==='deleted'){
+        const first=Turns[0].Segments[0];
+        assert.equal(header.Draft,'未发送');
+        assert.ok(Math.abs(header.BookmarkBallX-.8295)<.004 && Math.abs(header.BookmarkBallY-.2161)<.004);
+        if(action==='deleted'){
+            assert.deepEqual(header.Bookmarks,[]);
+            assert.equal(header.BookmarkSort,'alphabetical');
+        }else{
+            assert.equal(header.Bookmarks.length,1);
+            const [{Label,Anchor:a,FoldKeys}]=header.Bookmarks;
+            assert.equal(Label,'乙段');
+            assert.equal(a.Quote,'第二次出现');
+            assert.equal(a.gpuiSource,a.Quote);
+            assert.equal(a.TurnId,'t1');
+            assert.equal(a.SegmentId,first.Id);
+            assert.equal(a.TextOffset,first.Text.indexOf(a.Quote));
+            assert.equal(a.Length,a.Quote.length);
+            assert.equal(a.Revision,createHash('sha256').update(first.Text).digest('hex').toUpperCase());
+            assert.deepEqual(FoldKeys,['s1:0','s1:'+first.Text.indexOf('## 速度')]);
+            assert.ok(FoldKeys.every(k=>!Turns[0].CollapsedSections?.[k]));
+        }
+        console.log('Verified '+action+', position and draft.');
+        db.close();
+        process.exit(0);
+    }
     if(action==='sections'){
         const [turn]=Turns;
         const [first]=turn.Segments;

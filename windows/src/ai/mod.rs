@@ -5,6 +5,7 @@ mod folding;
 mod form;
 mod grading;
 mod library;
+mod marks;
 mod models;
 mod profiles;
 mod queue;
@@ -40,6 +41,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    marks: marks::Shelf,
     composer: Entity<EditorState>,
     _subscription: Subscription,
     rows: Vec<Row>,
@@ -328,12 +330,13 @@ impl Workspace {
                 }
             },
         );
-        let rows = (0..b.turns(i).len())
+        let rows: Vec<_> = (0..b.turns(i).len())
             .map(|n| Row::new(i, n, b, w, cx))
             .collect();
         self.ai.chats.insert(
             i,
             Chat {
+                marks: marks::Shelf::new(b, i, &rows),
                 composer,
                 _subscription: sub,
                 rows,

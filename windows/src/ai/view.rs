@@ -12,7 +12,6 @@ use gpui_component::{
     h_flex,
     input::Input,
     radio::{Radio, RadioGroup},
-    text::TextView,
     v_flex,
 };
 use models::Choice;
@@ -83,6 +82,7 @@ struct Section<'a> {
     segment: &'a Segment,
     sections: &'a Value,
     p: Palette,
+    owner: WeakEntity<Workspace>,
 }
 impl Section<'_> {
     fn control(&self, group: &[&Control], cx: &Context<Workspace>) -> AnyElement {
@@ -234,14 +234,15 @@ impl Section<'_> {
             widget
         }
     }
-    fn prose(&self, kind: &'static str, r: Range<usize>, cx: &App) -> TextView {
-        let id = (kind, r.start);
+    fn prose(&self, kind: &'static str, r: Range<usize>, cx: &App) -> marks::Rich {
+        let region = marks::Region::answer(self.i, self.n, self.s);
         let text = &self.segment.text;
-        match &self.row.math {
-            Some(math) => math.view(id, self.s, text, r, cx),
-            None => TextView::markdown(id, text[r].trim().to_owned()),
-        }
-        .style(typography::markdown())
+        let projected = self
+            .row
+            .math
+            .as_ref()
+            .map(|math| math.projected(self.s, text, r.clone(), cx));
+        marks::Rich::new(self.owner.clone(), region, kind, text, r, projected)
     }
     fn fragment(&self, pos: usize, text: &str, cx: &App) -> AnyElement {
         if self.row.math.is_some() && text.contains(['\\', '$']) {
@@ -517,7 +518,12 @@ impl Workspace {
                         .bg(p.code)
                         .p_2()
                         .rounded_md()
-                        .child(text(&turn["Question"]).to_string()),
+                        .child(marks::Rich::question(
+                            cx.weak_entity(),
+                            i,
+                            n,
+                            text(&turn["Question"]),
+                        )),
                 )
             })
             .when(!collapsed, |d| {
@@ -545,6 +551,7 @@ impl Workspace {
                             row,
                             segment,
                             sections: &turn["CollapsedSections"],
+                            owner: cx.weak_entity(),
                             p,
                         }
                         .render(cx),
@@ -659,6 +666,7 @@ impl Workspace {
                 this.ai.end_press();
                 this.ai.dismiss_math();
                 if let Some(chat) = this.ai.chats.get_mut(&i) {
+                    chat.marks.jump = None;
                     chat.viewport.wheel(e, cx)
                 }
             }))
@@ -728,8 +736,9 @@ impl Workspace {
                         this.pan_press(Key::Chat(i), e, w, cx);
                         if e.button == MouseButton::Left
                             && !this.pan.grabbing()
-                            && let Some(chat) = this.ai.chats.get(&i)
+                            && let Some(chat) = this.ai.chats.get_mut(&i)
                         {
+                            chat.marks.jump = None;
                             chat.viewport.focus.focus(w, cx);
                         }
                     }))
@@ -828,140 +837,146 @@ impl Workspace {
                     })),
             )
         }
-        panel.child(
-            v_flex()
-                .border_t_1()
-                .border_color(p.muted)
-                .bg(p.panel)
-                .text_size(px(14.))
-                .line_height(px(22.))
-                .child(
-                    h_flex()
-                        .items_end()
-                        .child(div().flex_1().min_w_0().child({
-                            let input = editor(&chat.composer, cx)
-                                .appearance(false)
-                                .bordered(false)
-                                .aria_label("AI 对话输入");
-                            if self.settings.replace_currency_symbols {
-                                div()
-                                    .relative()
-                                    .child(input)
-                                    .child(crate::typing::composer_layer(&chat.composer))
-                                    .into_any_element()
-                            } else {
-                                input.into_any_element()
-                            }
-                        }))
-                        .child(
-                            v_flex()
-                                .w(px(56.))
-                                .items_center()
-                                .gap(px(7.))
-                                .pb(px(6.))
-                                .children(
-                                    [
-                                        (
-                                            true,
-                                            "引导当前任务",
-                                            gpui_kit_assets::IconName::CornerRightUp,
-                                        ),
-                                        (
-                                            false,
-                                            "排队作为下一轮",
-                                            gpui_kit_assets::IconName::ListEnd,
-                                        ),
-                                    ]
-                                    .map(
-                                        |(steer, label, icon)| {
-                                            Button::new(label)
-                                                .small()
-                                                .ghost()
-                                                .tooltip(label)
-                                                .icon(gpui_component::Icon::new(icon))
-                                                .disabled(
-                                                    chat.pending.is_none() || chat.reading > 0,
-                                                )
-                                                .on_click(cx.listener(move |this, _, w, cx| {
-                                                    this.change_queue(
-                                                        i,
-                                                        "",
-                                                        queue::Action::Add(steer),
-                                                        w,
-                                                        cx,
+        panel
+            .relative()
+            .child(
+                v_flex()
+                    .border_t_1()
+                    .border_color(p.muted)
+                    .bg(p.panel)
+                    .text_size(px(14.))
+                    .line_height(px(22.))
+                    .child(
+                        h_flex()
+                            .items_end()
+                            .child(div().flex_1().min_w_0().child({
+                                let input = editor(&chat.composer, cx)
+                                    .appearance(false)
+                                    .bordered(false)
+                                    .aria_label("AI 对话输入");
+                                if self.settings.replace_currency_symbols {
+                                    div()
+                                        .relative()
+                                        .child(input)
+                                        .child(crate::typing::composer_layer(&chat.composer))
+                                        .into_any_element()
+                                } else {
+                                    input.into_any_element()
+                                }
+                            }))
+                            .child(
+                                v_flex()
+                                    .w(px(56.))
+                                    .items_center()
+                                    .gap(px(7.))
+                                    .pb(px(6.))
+                                    .children(
+                                        [
+                                            (
+                                                true,
+                                                "引导当前任务",
+                                                gpui_kit_assets::IconName::CornerRightUp,
+                                            ),
+                                            (
+                                                false,
+                                                "排队作为下一轮",
+                                                gpui_kit_assets::IconName::ListEnd,
+                                            ),
+                                        ]
+                                        .map(
+                                            |(steer, label, icon)| {
+                                                Button::new(label)
+                                                    .small()
+                                                    .ghost()
+                                                    .tooltip(label)
+                                                    .icon(gpui_component::Icon::new(icon))
+                                                    .disabled(
+                                                        chat.pending.is_none() || chat.reading > 0,
                                                     )
-                                                }))
-                                        },
+                                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                                        this.change_queue(
+                                                            i,
+                                                            "",
+                                                            queue::Action::Add(steer),
+                                                            w,
+                                                            cx,
+                                                        )
+                                                    }))
+                                            },
+                                        ),
                                     ),
-                                ),
-                        ),
-                )
-                .child(
-                    h_flex()
-                        .px_2()
-                        .pb_1()
-                        .gap_1()
-                        .child(file_menu(
-                            Button::new(("add-file", i))
-                                .ghost()
-                                .small()
-                                .label("＋")
-                                .tooltip("添加附件"),
-                            i,
-                            None,
-                            cx,
-                        ))
-                        .child(self.picker(i, Choice::Permission, cx))
-                        .child(self.picker(i, Choice::Effort, cx))
-                        .child(div().flex_1())
-                        .child(
-                            div()
-                                .text_size(px(11.))
-                                .text_color(p.muted)
-                                .child(self.ai.models.usage(header)),
-                        )
-                        .child(
-                            div()
-                                .min_w_0()
-                                .max_w(px(118.))
-                                .text_ellipsis()
-                                .text_color(p.muted)
-                                .text_size(px(12.))
-                                .child(self.connection_name().to_owned()),
-                        )
-                        .child(self.picker(i, Choice::Model, cx))
-                        .child(
-                            Button::new(("send", i))
-                                .primary()
-                                .small()
-                                .disabled(!stop && (!sendable || chat.reading > 0))
-                                .label(if stop { "停止" } else { "发送" })
-                                .on_click(cx.listener(move |this, _, w, cx| {
-                                    if stop {
-                                        let chat = &this.ai.chats[&i];
-                                        if let Some(n) =
-                                            chat.pending.as_ref().map(|(n, _)| *n).or_else(|| {
-                                                chat.rows.iter().rposition(|r| r.form.waiting)
-                                            })
-                                        {
-                                            this.end_turn(i, n, w, cx)
+                            ),
+                    )
+                    .child(
+                        h_flex()
+                            .px_2()
+                            .pb_1()
+                            .gap_1()
+                            .child(file_menu(
+                                Button::new(("add-file", i))
+                                    .ghost()
+                                    .small()
+                                    .label("＋")
+                                    .tooltip("添加附件"),
+                                i,
+                                None,
+                                cx,
+                            ))
+                            .child(self.picker(i, Choice::Permission, cx))
+                            .child(self.picker(i, Choice::Effort, cx))
+                            .child(div().flex_1())
+                            .child(
+                                div()
+                                    .text_size(px(11.))
+                                    .text_color(p.muted)
+                                    .child(self.ai.models.usage(header)),
+                            )
+                            .child(
+                                div()
+                                    .min_w_0()
+                                    .max_w(px(118.))
+                                    .text_ellipsis()
+                                    .text_color(p.muted)
+                                    .text_size(px(12.))
+                                    .child(self.connection_name().to_owned()),
+                            )
+                            .child(self.picker(i, Choice::Model, cx))
+                            .child(
+                                Button::new(("send", i))
+                                    .primary()
+                                    .small()
+                                    .disabled(!stop && (!sendable || chat.reading > 0))
+                                    .label(if stop { "停止" } else { "发送" })
+                                    .on_click(cx.listener(move |this, _, w, cx| {
+                                        if stop {
+                                            let chat = &this.ai.chats[&i];
+                                            if let Some(n) = chat
+                                                .pending
+                                                .as_ref()
+                                                .map(|(n, _)| *n)
+                                                .or_else(|| {
+                                                    chat.rows.iter().rposition(|r| r.form.waiting)
+                                                })
+                                            {
+                                                this.end_turn(i, n, w, cx)
+                                            }
+                                        } else {
+                                            this.submit(i, None, w, cx)
                                         }
-                                    } else {
-                                        this.submit(i, None, w, cx)
-                                    }
-                                })),
-                        ),
-                ),
-        )
+                                    })),
+                            ),
+                    ),
+            )
+            .child(self.bookmark_layer(i, cx))
     }
 }
 
 // The menu entity and its item list live only while the menu is open.
 // The component handles keyboard navigation, dismissal, scrolling and checks.
 pub(super) struct Menu {
-    entity: Entity<PopupMenu>,
-    pos: Point<Pixels>,
-    _dismiss: Subscription,
+    pub(super) entity: Entity<PopupMenu>,
+    pub(super) pos: Point<Pixels>,
+    pub(super) _dismiss: Subscription,
 }
 impl Session {
     pub fn has_popup(&self) -> bool {

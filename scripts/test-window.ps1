@@ -1,10 +1,10 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
 if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -153,7 +153,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -252,7 +252,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','marks','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -1355,6 +1355,54 @@ try{
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
     }
+    if($Scene -eq 'marks' -and $Probe -eq 'reopen'){
+        Send-WindowClick 1030 229
+        Save-Frame restored
+        Send-WindowClick 948 306
+        Save-Frame sorting
+        Send-WindowClick 975 352
+        Save-Frame sorted
+        Send-WindowClick 982 338
+        Save-Frame removed
+        Send-WindowKey 27
+    }elseif($Scene -eq 'marks' -and $Restore){
+        Save-Frame answer
+        Send-WindowClick 1159 380
+        Save-Frame list
+        Send-WindowClick 728 499
+        Send-Drag 405 299 497 299 quote
+        Send-Pointer 0x204 2 471 299
+        Send-Pointer 0x205 0 471 299
+        Save-Frame menu
+        Send-WindowClick 534 318
+        Save-Frame dialog
+        Send-ChatText '乙段'
+        Send-WindowKey 13
+        Save-Frame marked
+        Send-WindowClick 1159 380
+        Save-Frame found
+        Send-WindowClick 711 431
+        Send-WindowClick 392 265
+        Save-Frame folded
+        if($Probe -eq 'keys'){
+            Set-Content "$fixture/marks-test" 'keyboard'
+            Send-WindowKey 119
+            Start-Sleep -Milliseconds 630
+        }else{
+            Send-WindowClick 1159 380
+            Send-WindowClick 908 415
+        }
+        Send-ChatText '乙'
+        Send-WindowKey 40
+        Save-Frame filter
+        Send-WindowKey 9
+        Save-Frame filled
+        Send-WindowKey 13
+        Save-Frame jumped
+        Send-Drag 1159 380 1030 229 moved
+        Send-WindowClick 1030 229
+        Save-Frame relocated
+    }
     if($Scene -eq 'math' -and $Restore){
         function Save-Formula([string]$frame){
             Send-Pointer 0x200 0 155 406
@@ -2190,7 +2238,7 @@ if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
 }
-if($Scene -in 'fold','sections','math' -and !$Restore){
+if($Scene -in 'fold','sections','marks','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -2259,9 +2307,28 @@ f'(x)&=2x
         $more=('请逐项检查公式中的量纲。' + [Environment]::NewLine*2)*14
         $turns+=@{Id='t2';Question='上一轮的结论';Answer=($more+'回顾公式 \eqref{1:speed} 和 \eqref{1:missing}。');SentAt='2026-12-01T12:01:00+08:00';AnsweredAt='2026-12-01T12:01:06+08:00'}
     }
+    if($Scene -eq 'marks'){
+        $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
+        $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
+    }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
     New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Scene -eq 'marks'){
+        & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state marks
+        if($LASTEXITCODE){throw 'Bookmark or draft not saved'}
+        Compare-Region answer folded 0.28 0.38 0.14 0.07 $false
+        Compare-Region answer jumped 0.28 0.38 0.14 0.07
+        Compare-Region list found 0.651 0.614 0.12 0.034 $false
+        Compare-Region filter filled 0.673 0.533 0.024 0.024 $false
+        & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe reopen
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state deleted
+        if($LASTEXITCODE){throw 'Bookmark deletion or sort failed'}
+        Compare-Region relocated restored 0.551 0.43 0.13 0.028
+        Compare-Region restored removed 0.551 0.43 0.13 0.028 $false
+        return
+    }
     if($Scene -eq 'math'){
         & $PSCommandPath -Scene math -WaitMs 11000 -Restore $state -LightTheme:$LightTheme
         Compare-Region typeset preview 0.41 0.332 0.08 0.06 $false

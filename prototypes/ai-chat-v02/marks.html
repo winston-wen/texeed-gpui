@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 会话书签</title>
+<link rel="stylesheet" href="reading.css">
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#382f2f;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#a26404;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:880px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "Microsoft YaHei UI",sans-serif}
+header,footer{padding:10px 16px;background:var(--panel)}header{border-bottom:1px solid var(--line)}a{color:var(--ink);text-decoration:none}
+main{padding:12px 18px;flex:1;overflow:auto;font-size:18px}
+.question{background:var(--code);border-radius:5px;padding:8px}
+p{margin:0 0 8px}.bar{display:flex;color:var(--muted);align-items:center;gap:10px;font-size:13px}
+.bar:after{content:"";height:1px;flex:1;background:var(--line)}.bar span,button span{color:var(--accent);font-size:18px}
+button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;display:block;padding:0;margin:0 0 8px;text-align:left}
+button[aria-expanded="false"]:after{content:"（已折叠）";color:var(--muted);font-size:12.8px;vertical-align:2px}
+input,textarea{color:inherit;font:15px/22px "Sarasa Mono SC",monospace;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:4px 8px}
+input{width:138px}footer{border-top:1px solid var(--muted)}textarea{display:block;width:100%;border:none;background:transparent;resize:none}
+:focus-visible{outline:2px solid var(--accent)}
+
+
+[hidden]{display:none!important}body{position:relative}#ball{position:absolute;border-radius:50%;width:36px;height:36px;display:grid;place-items:center;touch-action:none}
+#ball,aside,dialog,#add{border:1px solid var(--line);background:var(--panel);color:var(--ink)}
+aside,dialog,#add{padding:12px;border-radius:10px;box-shadow:0 4px 16px #0002}
+aside{position:absolute;width:min(360px,95%);max-height:90%;overflow:auto}aside input,dialog input{width:100%;margin:8px 0}
+dialog{width:min(380px,92%)}dialog::backdrop{background:#0005}
+select{margin:0 0 6px auto;padding:4px;display:block;background:var(--code);color:inherit;border:0}
+#add{position:fixed}button:hover,#ball:hover,.picked{background:var(--code)}
+.row,form div{display:flex;align-items:center;gap:6px}form div{justify-content:end}
+.row button,form button{margin:0;padding:4px 8px;border-radius:4px}
+.row button:first-child{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#items{max-height:118px;overflow:auto;font-size:13px}p[data-saved]{box-shadow:-3px 0 var(--accent)}
+#notice{color:var(--muted);font-size:13px}#save{background:var(--accent);color:var(--bg)}
+</style>
+<header><a href="sections.html">‹　章节折叠</a>　/　书签与跳转</header>
+<main id="reading">
+<p id="question" class="question">怎样比较两个物体？</p>
+<p class="bar"><span>[1]</span>发送</p>
+<button id="chapter" aria-expanded="true"><span>[1:1]</span>　匀速运动</button>
+<section id="content">
+<p id="intro">导语。先检查前提。</p>
+<button id="speed" aria-expanded="true"><span>[1:1.1]</span>　速度</button>
+<section id="bodyText">
+<p id="words">两次出现。第二次出现。再次核对。</p>
+<p id="more">说明与例子。</p>
+<p id="formula" class="formula">v = s / t</p>
+</section></section></main>
+<footer><div id="notice">选中原文后右键添加标签　·　Ctrl+G 跳转</div><textarea id="draft" rows="3" placeholder="继续提问" aria-label="未发送草稿"></textarea></footer>
+<button id="ball" title="书签与跳转 · Ctrl+G" aria-label="书签与跳转"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 2H13V15L8 12 3 15Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
+<aside id="surface" hidden><strong>书签</strong><input id="query" placeholder="跳转到书签 · Ctrl+G"><select id="sort" aria-label="书签排序"><option value="document">按行文顺序</option><option value="alphabetical">按字典序</option></select><div id="items"></div></aside>
+<button id="add" hidden>添加标签</button>
+<dialog id="labelBox"><form method="dialog"><strong>添加标签</strong><label><br>标签名称<input id="labelText" maxlength="120"></label><div><button value="cancel" type="button" id="cancel">取消</button><button value="save" id="save">添加</button></div></form></dialog>
+<script src="reading.js"></script>
+<script>
+const {reading,question,chapter,content,intro,speed,bodyText,words,more,formula,draft,ball,surface,query,sort,items,add,labelBox,labelText,cancel,save}=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.id,el]))
+const key='texeed:marks:v1',state=JSON.parse(localStorage.getItem(key)||'null')||{x:.98,y:.45,marks:[],order:'document',draft:''}
+const persist=()=>localStorage.setItem(key,JSON.stringify(state))
+draft.value=state.draft; draft.oninput=()=>{state.draft=draft.value;persist()}
+sort.value=state.order;sort.onchange=()=>{state.order=sort.value;persist();refresh()}
+function fold(head,sec,hide){head.setAttribute('aria-expanded',!hide);sec.hidden=hide;state[head.id]=hide;persist()}
+for(const [head,sec] of [[chapter,content],[speed,bodyText]]){
+ sec.hidden=!!state[head.id];head.setAttribute('aria-expanded',!sec.hidden);head.onclick=()=>fold(head,sec,!sec.hidden)
+}
+let capture,pointer,list=[],current=-1
+function position(){
+ const w=document.body.clientWidth,h=document.body.clientHeight,x=(w-36)*state.x,y=(h-36)*state.y
+ Object.assign(ball.style,{left:x+'px',top:y+'px'})
+ Object.assign(surface.style,{left:Math.max(4,x>372?x-368:Math.min(x+44,w-364))+'px',top:Math.max(4,Math.min(y,h-surface.offsetHeight-5))+'px'})
+}
+onresize=position
+ball.onpointerdown=e=>{ball.setPointerCapture(e.pointerId);pointer={x:e.clientX,y:e.clientY,a:state.x,b:state.y}}
+ball.onpointermove=e=>{
+ if(!pointer)return
+ const dx=e.clientX-pointer.x,dy=e.clientY-pointer.y
+ if(Math.max(Math.abs(dx),Math.abs(dy))<4&&!pointer.moved)return
+ pointer.moved=true
+ const clamp=n=>Math.max(0,Math.min(1,n))
+ state.x=clamp(pointer.a+dx/(document.body.clientWidth-36))
+ state.y=clamp(pointer.b+dy/(document.body.clientHeight-36));position()
+}
+ball.onpointerup=()=>{if(pointer?.moved)persist();else toggle(surface.hidden);pointer=null}
+ball.onpointercancel=()=>pointer=null
+ball.onclick=e=>{if(!e.detail)toggle(surface.hidden)}
+function toggle(open){surface.hidden=!open;if(open){query.value='';refresh()}}
+document.addEventListener('pointerdown',e=>{
+ if(!ball.contains(e.target)&&!surface.contains(e.target))surface.hidden=true
+ if(e.target!==add)add.hidden=true
+})
+const rows=[...reading.querySelectorAll('p[id]')]
+reading.oncontextmenu=e=>{
+ const selection=getSelection()
+ if(!selection.rangeCount||selection.isCollapsed)return
+ const range=selection.getRangeAt(0),index=rows.findIndex(el=>el.contains(range.commonAncestorContainer))
+ const quote=selection.toString()
+ if(index<0||!quote.trim()||quote.length>40000)return
+ e.preventDefault()
+ capture={index,start:range.startOffset,quote}
+ add.textContent=index?'添加标签':'为所选内容添加标签'
+ add.hidden=false
+ Object.assign(add.style,{left:Math.min(innerWidth-add.offsetWidth,e.clientX)+'px',top:Math.min(innerHeight-add.offsetHeight,e.clientY)+'px'})
+}
+add.onclick=()=>{add.hidden=true;labelText.value=[...capture.quote.trim()].slice(0,40).join('');labelBox.showModal();labelText.select()}
+cancel.onclick=()=>labelBox.close()
+labelBox.querySelector('form').onsubmit=e=>{
+ if(!labelText.value.trim()){e.preventDefault();return}
+ state.marks.push({...capture,label:labelText.value.trim()});persist();refresh()
+}
+function jump(mark){
+ surface.hidden=true
+ const node=rows[mark.index]
+ if(mark.index)fold(chapter,content,false)
+ if(bodyText.contains(node))fold(speed,bodyText,false)
+ node.scrollIntoView({block:'center'})
+ const range=new Range()
+ range.setStart(node.firstChild,mark.start);range.setEnd(node.firstChild,mark.start+mark.quote.length)
+ const sel=getSelection();sel.removeAllRanges();sel.addRange(range)
+}
+function refresh(){
+ const q=query.value.trim().toLowerCase(),br=/^\[\d/.test(q),n=br?q.slice(1).replace(/\]+$/,''):q
+ list=state.marks.filter(m=>(/^\d/.test(n)?m.label.startsWith(n)||br&&m.label.includes(q):m.label.toLowerCase().includes(q))||m.quote.toLowerCase().includes(q))
+ list.sort((a,b)=>(state.order==='alphabetical'&&a.label.localeCompare(b.label))||a.index-b.index||a.start-b.start)
+ rows.forEach((r,i)=>r.toggleAttribute('data-saved',state.marks.some(m=>m.index===i)))
+ items.replaceChildren();current=-1
+ for(const m of list){
+  const el=document.createElement('div'),go=document.createElement('button'),del=document.createElement('button')
+  el.className='row';go.textContent=m.label+'　'+m.quote;go.onclick=()=>jump(m)
+  del.textContent='×';del.title='删除标签';del.onclick=()=>{state.marks.splice(state.marks.indexOf(m),1);persist();refresh()}
+  el.append(go,del);items.append(el)
+ }
+ if(!list.length)items.textContent='没有匹配的书签'
+ position()
+}
+query.oninput=refresh
+onkeydown=e=>{
+ if(e.isComposing||labelBox.open)return
+ if(e.ctrlKey&&e.key.toLowerCase()==='g'){toggle(true);query.focus()}
+ else if(e.key==='Escape'){toggle(false);add.hidden=true;ball.focus()}
+ else if(surface.hidden||!list.length||e.target!==query)return
+ else if(['ArrowDown','ArrowUp'].includes(e.key)){
+  const down=e.key==='ArrowDown'
+  current=current<0?(down?0:list.length-1):Math.max(0,Math.min(list.length-1,current+(down?1:-1)))
+  Array.from(items.children).forEach((el,i)=>el.classList.toggle('picked',i===current))
+  items.children[current].scrollIntoView({block:'nearest'})
+ }else if(e.key==='Tab'){query.value=list[Math.max(0,current)].label;refresh()}
+ else if(e.key==='Enter')jump(list[Math.max(0,current)])
+ else return
+ e.preventDefault()
+}
+refresh()
+</script>
+</html>

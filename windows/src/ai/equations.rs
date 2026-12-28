@@ -83,6 +83,22 @@ impl Workspace {
         if !row.math.as_ref().is_some_and(|e| e.owns(&loc.identity)) {
             return;
         }
+        chat.marks.jump = None;
+        self.reveal_chat_position(i, n, Some((loc.segment, loc.start)), w, cx);
+        self.ai.jump = preview.location;
+    }
+    pub(super) fn reveal_chat_position(
+        &mut self,
+        i: usize,
+        n: usize,
+        at: Option<(usize, usize)>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(chat) = self.ai.chats.get_mut(&i) else {
+            return;
+        };
+        let Some(row) = chat.rows.get(n) else { return };
         let view = &mut chat.viewport;
         let ix = folding::visible(&view.items, n);
         let item = view.items[ix];
@@ -93,9 +109,11 @@ impl Workspace {
         if turns[n]["Collapsed"] == true {
             folding::change(turns, folding::Item::single(n), false)
         }
-        if let Some(map) = turns[n]["CollapsedSections"].as_object_mut() {
-            for h in &row.form.segments[loc.segment].headings {
-                if h.start <= loc.start && loc.start < h.end {
+        if let Some((s, start)) = at
+            && let Some(map) = turns[n]["CollapsedSections"].as_object_mut()
+        {
+            for h in &row.form.segments[s].headings {
+                if h.start <= start && start < h.end {
                     map.remove(&h.key);
                 }
             }
@@ -113,7 +131,6 @@ impl Workspace {
             item_ix: target,
             offset_in_item: px(0.),
         });
-        self.ai.jump = preview.location;
         self.save_chat_later(cx)
     }
     pub(crate) fn awaiting_equation(&self, identity: &Arc<()>, index: usize) -> bool {

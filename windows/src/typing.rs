@@ -460,6 +460,9 @@ impl Workspace {
     pub fn source_key(&mut self, event: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
+        if !m.modified() && self.intercept_mark_key(k, w, cx) {
+            return;
+        }
         if !(m.control
             || m.alt
             || m.platform
@@ -481,6 +484,15 @@ impl Workspace {
                     | "delete"
             ))
         {
+            return;
+        }
+        if k == "g"
+            && m == Modifiers::control()
+            && let Some(Key::Chat(i)) = self.layout.focused
+            && self.open_marks(i, true, w, cx)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
             return;
         }
         if self.markdown_key(&event.keystroke, w, cx) {

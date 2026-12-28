@@ -11,7 +11,7 @@ use crate::Workspace;
 use gpui::{prelude::FluentBuilder, *};
 use gpui_component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
-    MarkdownPlugin, TextView, markdown_ast::Node,
+    MarkdownPlugin, markdown_ast::Node,
 };
 use notation::Token;
 use std::{fmt::Write, ops::Range, sync::Arc};
@@ -39,6 +39,11 @@ impl Target {
     }
 }
 
+pub(crate) type Projection = (
+    String,
+    Vec<(Range<usize>, Range<usize>)>,
+    MarkdownExtensions,
+);
 pub struct Equations {
     data: Arc<Data>,
     extensions: MarkdownExtensions,
@@ -86,21 +91,22 @@ impl Equations {
     pub fn owns(&self, identity: &Arc<()>) -> bool {
         Arc::ptr_eq(&self.data.target.identity, identity)
     }
-    pub fn view(
+    pub(crate) fn projected(
         &self,
-        id: impl Into<ElementId>,
         segment: usize,
         text: &str,
         range: Range<usize>,
         cx: &App,
-    ) -> TextView {
+    ) -> Projection {
         let mut cursor = range.start;
         let mut source = String::new();
+        let mut spans = vec![];
         for (index, t) in self.data.tokens.iter().enumerate() {
             if t.segment != segment || t.range.start < cursor || t.range.end > range.end {
                 continue;
             }
             source.push_str(&text[cursor..t.range.start]);
+            let start = source.len();
             if t.formula.as_ref().is_some_and(|f| f.display) {
                 write!(source, "\n\n$$\n{}{index}\n$$\n\n", self.data.prefix).unwrap()
             } else {
@@ -123,11 +129,11 @@ impl Equations {
                 self.data
                     .inline(&mut source, index, start, t.original.len(), previous, 0.);
             }
+            spans.push((start..source.len(), t.range.clone()));
             cursor = t.range.end;
         }
         source.push_str(&text[cursor..range.end]);
-        TextView::markdown(id, source.trim().to_owned())
-            .markdown_extensions(self.extensions.clone())
+        (source, spans, self.extensions.clone())
     }
 }
 // Adjacent dollar fences would form one Markdown delimiter run. Alternate
