@@ -1,4 +1,4 @@
-param([switch]$SkipBuild,[switch]$LightTheme)
+param([switch]$BuildOnly,[switch]$SkipBuild,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=Split-Path $PSScriptRoot
@@ -21,7 +21,9 @@ try {
         $code.Replace($key,($key+[Environment]::NewLine+$bridge))|Set-Content $path -NoNewline
         cargo build --locked --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
+    if($BuildOnly){return}
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene sync -WaitMs 5500 -Probe keys -LightTheme:$LightTheme
 }finally{Pop-Location}

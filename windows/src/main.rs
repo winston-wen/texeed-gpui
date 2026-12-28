@@ -16,6 +16,7 @@ mod pages;
 mod palette;
 mod source;
 mod storage;
+mod synctex;
 mod syntax;
 mod typeset;
 mod typing;
@@ -122,6 +123,7 @@ fn main() {
                     ai: Default::default(),
                     sidebar: true,
                     side: 0,
+                    navigation: None,
                     building: None,
                     pending: Default::default(),
                 };
@@ -147,7 +149,10 @@ fn main() {
             let id = w.window_handle();
             cx.intercept_keystrokes(move |event, w, cx| {
                 if id == w.window_handle() {
-                    let _ = weak.update(cx, |workspace, cx| workspace.source_key(event, w, cx));
+                    let _ = weak.update(cx, |workspace, cx| {
+                        workspace.navigation = None;
+                        workspace.source_key(event, w, cx)
+                    });
                 }
             })
             .detach();
@@ -246,6 +251,7 @@ struct Workspace {
     history_writable: bool,
     sidebar: bool,
     side: usize,
+    navigation: Option<Task<()>>,
     building: Option<typeset::Running>,
     pending: typeset::Pending,
 }
@@ -483,6 +489,8 @@ impl Workspace {
                     anyhow::bail!("Markdown 文档在编辑区实时排版。")
                 }
             }
+            Cmd::Sync => self.locate(None, w, cx)?,
+            Cmd::Inverse(i, hit) => self.locate(Some((i, hit)), w, cx)?,
             Cmd::Jump(line) => {
                 if let Some(t) = self.current() {
                     t.editor.update(cx, |e, cx| {
@@ -598,6 +606,7 @@ impl Render for Workspace {
             .capture_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(Self::modifiers))
             .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.navigation = None;
                 this.nav.alt = false;
                 if let Some(t) = this.current() {
                     t.sequence.stop(&t.editor, cx)

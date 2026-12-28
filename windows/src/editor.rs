@@ -510,13 +510,26 @@ impl Workspace {
                 .track_focus(&tab.pages.focus)
                 .on_mouse_down(
                     MouseButton::Left,
-                    cx.listener(move |this, _, w, cx| {
+                    cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         if let Some(tab) = this.tabs.get(i) {
-                            tab.pages.focus.focus(w, cx)
+                            tab.pages.focus.focus(w, cx);
+                            if e.modifiers.control
+                                && let Some(hit) = tab.hit(e.position)
+                            {
+                                this.run(Cmd::Inverse(i, hit), w, cx);
+                                cx.stop_propagation()
+                            }
                         }
                     }),
                 )
+                .on_mouse_up(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseUpEvent, _, cx| {
+                        this.paper_popup(i, e.position, cx)
+                    }),
+                )
                 .on_scroll(cx.listener(move |this, _, w, cx| {
+                    this.navigation = None;
                     let Some(t) = this.tabs.get(i) else { return };
                     let id = t.editor.entity_id();
                     let weak = cx.weak_entity();
@@ -530,18 +543,27 @@ impl Workspace {
                         });
                     });
                 }))
-                .children(pages.iter().map(|page| {
+                .children(pages.iter().enumerate().map(|(n, page)| {
                     div()
                         .p_2()
                         .when_some(tab.pages.retained_width, |d, width| d.w(width))
                         .child(
-                            div().w_full().aspect_ratio(page.ratio).child(
-                                pages::raster(
-                                    page.path.clone(),
-                                    self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
+                            div()
+                                .relative()
+                                .overflow_hidden()
+                                .w_full()
+                                .aspect_ratio(page.ratio)
+                                .child(
+                                    pages::raster(
+                                        page.path.clone(),
+                                        self.settings.invert_pdf_colors
+                                            ^ tab.pages.temporary_inversion,
+                                    )
+                                    .size_full(),
                                 )
-                                .size_full(),
-                            ),
+                                .children(
+                                    tab.pages.highlight.and_then(|m| m.layer(n, page.points)),
+                                ),
                         )
                 })),
         );

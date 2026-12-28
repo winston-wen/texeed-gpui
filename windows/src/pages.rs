@@ -11,6 +11,8 @@ pub struct Navigation {
     pub temporary_inversion: bool,
     _events: Subscription,
     pub current: usize,
+    pub highlight: Option<synctex::Marker>,
+    pub clear_marker: Option<Task<()>>,
     count: usize,
     displayed: String,
 }
@@ -62,6 +64,8 @@ impl Navigation {
             temporary_inversion: false,
             _events: events,
             current: 0,
+            highlight: None,
+            clear_marker: None,
             count: 0,
             displayed: String::new(),
         }

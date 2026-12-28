@@ -14,9 +14,11 @@ use std::{
 };
 use tempfile::TempDir;
 
+const DPI: u32 = 120;
 pub struct Page {
     pub path: PathBuf,
     pub ratio: f32,
+    pub points: Size<f32>,
 }
 impl Page {
     fn read(path: PathBuf) -> Result<Self> {
@@ -29,11 +31,17 @@ impl Page {
         Ok(Self {
             path,
             ratio: width as f32 / height as f32,
+            points: size(
+                width as f32 * 72. / DPI as f32,
+                height as f32 * 72. / DPI as f32,
+            ),
         })
     }
 }
 pub struct Pdf {
     pub file: PathBuf,
+    pub revision: u64,
+    pub generation: u64,
     pub pages: Vec<Page>,
     _dir: TempDir,
 }
@@ -67,7 +75,34 @@ pub struct Running {
     pub stop: StopSignal,
 }
 
-fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Result<String> {
+// TeX Live on Windows can emit paths in the system ANSI code page, including
+// Input: lines returned by synctex.exe. Never use this fallback for documents.
+fn tool_output(bytes: &[u8]) -> String {
+    use windows_sys::Win32::Globalization::{CP_ACP, MB_ERR_INVALID_CHARS, MultiByteToWideChar};
+    if let Ok(text) = std::str::from_utf8(bytes) {
+        return text.into();
+    }
+    let mut out = vec![0u16; bytes.len()];
+    // execute bounds the log to 2 MB, and this buffer has room for one
+    // UTF-16 unit per input byte. A zero result indicates invalid input.
+    let n = unsafe {
+        MultiByteToWideChar(
+            CP_ACP,
+            MB_ERR_INVALID_CHARS,
+            bytes.as_ptr(),
+            bytes.len() as i32,
+            out.as_mut_ptr(),
+            out.len() as i32,
+        )
+    };
+    if n > 0 {
+        String::from_utf16_lossy(&out[..n as usize])
+    } else {
+        String::from_utf8_lossy(bytes).into_owned()
+    }
+}
+
+pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Result<String> {
     let mut log = tempfile::tempfile_in(dir)?;
     let exe = cmd.get_program().to_string_lossy().to_string();
     let mut process = cmd
@@ -94,11 +129,12 @@ fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Result<String> {
     log.rewind()?;
     let mut bytes = Vec::new();
     log.take(2_000_000).read_to_end(&mut bytes)?;
-    let output = String::from_utf8_lossy(&bytes).into_owned();
+    let output = tool_output(&bytes);
     ensure!(status.success(), "{exe} 失败\n{output}");
     Ok(output)
 }
 pub fn compile(path: &Path, stop: &StopSignal) -> Result<(Pdf, String)> {
+    static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let dir = tempfile::Builder::new().prefix("texeed-").tempdir()?;
     let root = path.parent().context("未找到项目目录")?;
     let mut log = String::new();
@@ -126,7 +162,7 @@ pub fn compile(path: &Path, stop: &StopSignal) -> Result<(Pdf, String)> {
     execute(
         Command::new("pdftocairo.exe")
             .current_dir(dir.path())
-            .args(["-png", "-r", "120", "preview.pdf", "page"]),
+            .args(["-png", "-r", &DPI.to_string(), "preview.pdf", "page"]),
         stop,
         dir.path(),
     )?;
@@ -149,6 +185,8 @@ pub fn compile(path: &Path, stop: &StopSignal) -> Result<(Pdf, String)> {
     Ok((
         Pdf {
             file,
+            revision: 0,
+            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
             pages: pages.into_iter().map(Page::read).collect::<Result<_>>()?,
             _dir: dir,
         },
@@ -224,7 +262,9 @@ impl Workspace {
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.doc.path == path) {
                     tab.inputs = Some(inputs);
                     match result {
-                        Ok((pdf, log)) => {
+                        Ok((mut pdf, log)) => {
+                            pdf.revision = revision;
+                            tab.pages.highlight = None;
                             tab.pages.reset_count(pdf.pages.len(), w, cx);
                             tab.pdf = Some(pdf);
                             tab.failed = false;

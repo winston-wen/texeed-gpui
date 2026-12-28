@@ -52,6 +52,7 @@ pub enum Cmd {
     Stop,
     Preview,
     Sync,
+    Inverse(usize, synctex::Hit),
     Live,
     Settings,
     Help,

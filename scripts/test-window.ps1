@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -101,7 +101,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -115,6 +115,14 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         $original=(Get-Content $file -Raw).Replace('\end{document}','\input{section/part} \input{section/solo} \end{document}')
         Set-Content $file $original
         Set-Content "$project/other.tex" $original.Replace('A New Beginning','Second Document').Replace('\input{section/solo}','')
+    }
+    if($Scene -eq 'sync'){
+        if($Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+        $project=Join-Path $fixture '双向 定位'
+        New-Item $project -ItemType Directory -Force|Out-Null
+        $file=Join-Path $project 'main.tex'
+        Set-Content $file @('\documentclass{article}','\begin{document}','Page one.\newpage','\input{part}','\newpage Page three.','\end{document}') -Encoding utf8NoBOM
+        Set-Content "$project/part.tex" @('% child','Second page.') -Encoding utf8NoBOM
     }
     if($Scene -eq 'pages'){
         (Get-Content $file -Raw).Replace('\end{document}','\newpage Second Page \newpage Third Page \end{document}') | Set-Content $file
@@ -307,6 +315,51 @@ try{
         Start-Sleep -Milliseconds 500
         if(([IO.File]::ReadAllText($file)).Replace([string][char]13,'') -cne $expected){throw 'Saved source differs from editor'}
         $sourceSaved=$true
+    }
+    if($Scene -eq 'sync'){
+        Send-WindowClick 787 739
+        Send-ChatText '2'
+        Send-WindowKey 13
+        Save-Frame 'second'
+        Send-Pointer 0x204 2 872 178
+        Send-Pointer 0x205 0 872 178
+        Save-Frame 'context'
+        Send-WindowClick 932 196
+        Start-Sleep -Milliseconds 550
+        Save-Frame 'part'
+        if($Probe -eq 'keys'){
+            Send-WindowClick 339 55
+            Save-Frame 'main'
+            Send-Pointer 0x200 0 872 178
+            Send-WindowKey 113
+            Start-Sleep -Milliseconds 560
+            Save-Frame 'control'
+        }
+        Send-WindowClick 900 376
+        Send-WindowKey 36
+        Save-Frame 'home'
+        Send-WindowClick 406 119
+        Send-WindowKey 36
+        if($Probe -eq 'keys'){
+            Send-WindowKey 114
+        }else{
+            Send-WindowClick 279 20
+            Send-WindowClick 302 143
+        }
+        Start-Sleep -Milliseconds 580
+        Save-Frame 'highlight'
+        Start-Sleep -Milliseconds 2050
+        Save-Frame 'jump'
+        Set-Content "$project/part.tex" 'Changed outside the editor.' -Encoding utf8NoBOM
+        Send-Pointer 0x204 2 872 303
+        Send-Pointer 0x205 0 872 303
+        Send-WindowClick 933 321
+        Start-Sleep -Milliseconds 480
+        Save-Frame 'stale'
+        Send-Pointer 0x204 2 747 303
+        Send-Pointer 0x205 0 747 303
+        Save-Frame 'margin'
+        Send-WindowKey 27
     }
     if($Scene -eq 'native'){
         $first=Get-Content $file -First 1
@@ -934,4 +987,18 @@ if($Scene -eq 'rail' -and !$Restore){
         Compare-Region reordered "outline-$entryName" 0.008 0.06 0.03 0.28
         Compare-Region "files-$entryName" "outline-$entryName" 0.047 0.06 0.17 0.19 $false
     }
+}
+if($Scene -eq 'sync'){
+    if($Probe -eq 'keys'){
+        Compare-Region main control 0.317 0.117 0.15 0.11 $false
+        Compare-Region part control 0.317 0.117 0.15 0.11
+    }
+    Compare-Region initial second 0.67 0.16 0.28 0.26 $false
+    Compare-Region initial part 0.275 0.055 0.20 0.14 $false
+    Compare-Region part home 0.67 0.16 0.28 0.26 $false
+    Compare-Region home jump 0.67 0.16 0.28 0.26 $false
+    Compare-Region highlight jump 0.708 0.385 0.18 0.035 $false
+    Compare-Region highlight jump 0.65 0.145 0.32 0.199
+    Compare-Region jump stale 0.04 0.947 0.16 0.034 $false
+    Compare-Region stale margin 0.65 0.41 0.14 0.062 $false
 }

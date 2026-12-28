@@ -1,7 +1,7 @@
 //! Scan literal file references without expanding macros or executing TeX.
 use crate::{encoding::Encoding, storage};
 use std::{
-    collections::{HashSet, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     path::{Component, Path, PathBuf},
 };
@@ -261,6 +261,7 @@ fn resolve(root: &Path, dir: &Path, name: &str, kind: Kind, graphics: &[&str]) -
 #[derive(Default)]
 pub struct Inputs {
     paths: HashSet<PathBuf>,
+    pub sources: std::sync::Arc<HashMap<PathBuf, [u8; 32]>>,
 }
 impl Inputs {
     pub fn contains(&self, path: &Path) -> bool {
@@ -270,6 +271,8 @@ impl Inputs {
     pub fn scan(root: &Path, entry: &Path, source: &str) -> Self {
         let mut queue = VecDeque::from([(entry.to_owned(), Kind::Tex)]);
         let mut total = 0;
+        use sha2::Digest;
+        let mut versions = HashMap::new();
         let mut paths = HashSet::new();
         while let Some((file, kind)) = queue.pop_front() {
             if paths.len() >= 512 {
@@ -296,6 +299,12 @@ impl Inputs {
                 &contents
             };
             total += text.len() as u64;
+            let digest = if text.contains("\r\n") {
+                sha2::Sha256::digest(text.replace("\r\n", "\n").as_bytes())
+            } else {
+                sha2::Sha256::digest(text.as_bytes())
+            };
+            versions.insert(file.clone(), digest.into());
             let masked = code(text);
             let refs = references(&masked);
             for (name, kind) in refs.files {
@@ -310,7 +319,10 @@ impl Inputs {
                 }
             }
         }
-        Self { paths }
+        Self {
+            paths,
+            sources: versions.into(),
+        }
     }
 }
 
