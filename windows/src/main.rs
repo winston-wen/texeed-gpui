@@ -14,8 +14,11 @@ mod encoding;
 mod menu;
 mod pages;
 mod palette;
+mod source;
 mod storage;
+mod syntax;
 mod typeset;
+mod typing;
 mod welcome;
 
 use gpui::{prelude::*, *};
@@ -141,6 +144,14 @@ fn main() {
                 state
             });
             let weak = view.downgrade();
+            let id = w.window_handle();
+            cx.intercept_keystrokes(move |event, w, cx| {
+                if id == w.window_handle() {
+                    let _ = weak.update(cx, |workspace, cx| workspace.source_key(event, w, cx));
+                }
+            })
+            .detach();
+            let weak = view.downgrade();
             w.on_window_should_close(cx, move |_, cx| {
                 weak.update(cx, |this, cx| this.finish(cx)).unwrap_or(true)
             });
@@ -161,6 +172,8 @@ struct Tab {
     inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
     _changes: Subscription,
+    sequence: typing::Sequence,
+    _blur: Subscription,
     timer: Option<Task<()>>,
     revision: u64,
     dirty: bool,
@@ -337,6 +350,8 @@ impl Workspace {
                     s.invert_pdf_colors = id == palette::DARK
                 })?;
                 for t in &mut self.tabs {
+                    t.editor
+                        .update(cx, |e, cx| syntax::install(e, &t.doc.path, id, cx));
                     t.pages.temporary_inversion = false
                 }
                 self.p = Palette::install(id, cx);
@@ -476,20 +491,20 @@ impl Workspace {
                     })
                 }
             }
-            Cmd::Find | Cmd::Replace | Cmd::Indent | Cmd::Outdent | Cmd::Mode => {
+            Cmd::Find | Cmd::Replace | Cmd::Indent | Cmd::Outdent | Cmd::Mode | Cmd::Format => {
                 if let Some(t) = self.current() {
                     if cmd == Cmd::Mode && storage::markdown(&t.doc.path) {
                         anyhow::bail!("Markdown 即时编辑尚未移植")
                     }
                     t.editor.read(cx).focus_handle(cx).focus(w, cx);
-                    let action: Box<dyn Action> = match cmd {
-                        Cmd::Find => Box::new(input::Search),
-                        Cmd::Replace => Box::new(input::Replace),
-                        Cmd::Indent => Box::new(input::Indent),
-                        Cmd::Outdent => Box::new(input::Outdent),
-                        _ => Box::new(input::ToggleComments),
-                    };
-                    w.dispatch_action(action, cx)
+                    match cmd {
+                        Cmd::Find => w.dispatch_action(Box::new(input::Search), cx),
+                        Cmd::Replace => w.dispatch_action(Box::new(input::Replace), cx),
+                        Cmd::Format if storage::markdown(&t.doc.path) => (),
+                        _ => t
+                            .editor
+                            .update(cx, |editor, cx| source::apply(editor, &cmd, w, cx)),
+                    }
                 }
             }
             Cmd::Ai => self.new_chat(w, cx)?,
@@ -582,7 +597,12 @@ impl Render for Workspace {
             .tab_group()
             .capture_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(Self::modifiers))
-            .capture_any_mouse_down(cx.listener(|this, _, _, _| this.nav.alt = false))
+            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+                this.nav.alt = false;
+                if let Some(t) = this.current() {
+                    t.sequence.stop(&t.editor, cx)
+                }
+            }))
             .capture_any_mouse_up(cx.listener(Self::release_pointer))
             .on_mouse_up_out(
                 MouseButton::Left,

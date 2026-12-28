@@ -164,13 +164,15 @@ impl Workspace {
         Ok(())
     }
     pub fn attach(&mut self, doc: Document, w: &mut Window, cx: &mut Context<Self>) -> usize {
-        let md = storage::markdown(&doc.path);
+        let theme = &self.settings.theme_id;
         let editor = cx.new(|cx| {
-            EditorState::new(w, cx)
+            let mut state = EditorState::new(w, cx)
                 .line_number(true)
-                .language(if md { "markdown" } else { "latex" })
+                .auto_close(false)
                 .soft_wrap(self.settings.word_wrap)
-                .default_value(doc.text.clone())
+                .default_value(doc.text.clone());
+            syntax::install(&mut state, &doc.path, theme, cx);
+            state
         });
         let changes = cx.subscribe_in(
             &editor,
@@ -197,8 +199,12 @@ impl Workspace {
                 cx.notify()
             },
         );
-        let items = index(&doc.text, md);
+        let items = index(&doc.text, storage::markdown(&doc.path));
+        let sequence = typing::Sequence::default();
+        let blur = sequence.track(&editor, w, cx);
         self.tabs.push(Tab {
+            sequence,
+            _blur: blur,
             doc,
             inputs: None,
             editor,
@@ -370,13 +376,15 @@ impl Workspace {
                 .min_h_0()
                 .overflow_hidden()
                 .text_color(p.editor)
+                .relative()
                 .child(
                     Editor::new(&tab.editor)
                         .h(relative(1.))
                         .appearance(false)
                         .bordered(false)
                         .aria_label("源码"),
-                ),
+                )
+                .child(typing::input_layer(tab)),
         );
         if owner.show_log && !md {
             source = source.child(

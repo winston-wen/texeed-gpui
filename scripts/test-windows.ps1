@@ -11,9 +11,10 @@ try {
     cargo build --locked
     cargo test --locked -- --include-ignored
     if($Windows){
-        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','dock','draft','project','rail','ai','decision','history','attachments','models','stream','recovery'){
-            $wait=if($scene -in 'document','pages','editing','dock','draft','project','rail'){5500}else{1500}
+        foreach($scene in 'welcome','light','narrow','keyboard','profiles','document','pages','editing','markdown','dock','draft','project','rail','native','ai','decision','history','attachments','models','stream','recovery'){
+            $wait=if($scene -in 'document','pages','editing','dock','draft','project','rail','native'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        & "$PSScriptRoot/test-source.ps1" | Format-List
     }
 } finally {Pop-Location}

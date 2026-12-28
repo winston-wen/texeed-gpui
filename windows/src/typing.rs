@@ -1,0 +1,380 @@
+//! Intercept committed source text, leaving marked text, range conversions,
+//! clipboard handling and IME geometry with the actual editor.
+use super::*;
+use input::RopeExt;
+use std::{cell::Cell, ops::Range, rc::Rc};
+
+#[derive(Copy, Clone, PartialEq, Debug)]
+enum Kind {
+    Text,
+    Space,
+    Spaces,
+    Slash,
+    Pair,
+}
+
+#[derive(Clone, Default)]
+pub struct Sequence(Rc<Cell<Option<(Kind, usize)>>>);
+
+impl Sequence {
+    fn end(&self, state: &mut EditorState) {
+        if self.0.take().is_some() {
+            state.end_undo_group()
+        }
+    }
+    pub fn stop(&self, editor: &Entity<EditorState>, cx: &mut App) {
+        if self.0.get().is_some() {
+            editor.update(cx, |state, _| self.end(state))
+        }
+    }
+    fn begin(&self, state: &mut EditorState, mut kind: Kind) -> Kind {
+        use Kind::*;
+        let prev = self
+            .0
+            .get()
+            .filter(|(_, pos)| *pos == state.cursor() && state.selected_range().is_empty())
+            .map(|p| p.0);
+        if kind == Space && matches!(prev, Some(Space | Spaces)) {
+            kind = Spaces
+        }
+        if !matches!(
+            (prev, kind),
+            (Some(Text | Space | Slash), Text)
+                | (Some(Space | Spaces), Spaces)
+                | (Some(Slash), Pair)
+        ) {
+            self.end(state);
+            state.begin_undo_group();
+        }
+        self.0.set(Some((kind, state.cursor())));
+        kind
+    }
+    pub fn track(
+        &self,
+        editor: &Entity<EditorState>,
+        w: &mut Window,
+        cx: &mut Context<Workspace>,
+    ) -> Subscription {
+        let seq = self.clone();
+        let handle = editor.read(cx).focus_handle(cx);
+        let editor = editor.clone();
+        cx.on_blur(&handle, w, move |_, _, cx| seq.stop(&editor, cx))
+    }
+}
+
+#[derive(Copy, Clone, PartialEq)]
+enum Syntax {
+    Tex,
+    Bib,
+    Markdown,
+}
+
+struct Handler {
+    inner: ElementInputHandler<EditorState>,
+    editor: Entity<EditorState>,
+    sequence: Sequence,
+    syntax: Syntax,
+}
+
+pub fn input_layer(tab: &Tab) -> impl IntoElement {
+    let editor = tab.editor.clone();
+    let sequence = tab.sequence.clone();
+    let syntax = if storage::markdown(&tab.doc.path) {
+        Syntax::Markdown
+    } else if tab
+        .doc
+        .path
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case("bib"))
+    {
+        Syntax::Bib
+    } else {
+        Syntax::Tex
+    };
+    // GPUI takes the last painted handler for the focused element.
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, cx| {
+            let focus = editor.read(cx).focus_handle(cx);
+            if focus.is_focused(w) {
+                w.handle_input(
+                    &focus,
+                    Handler {
+                        inner: ElementInputHandler::new(bounds, editor.clone()),
+                        editor,
+                        sequence,
+                        syntax,
+                    },
+                    cx,
+                );
+            }
+        },
+    )
+    .absolute()
+    .inset_0()
+}
+
+enum Action {
+    Wrap(char),
+    Skip,
+    Open(&'static str),
+    Close(bool),
+}
+fn delimiter(
+    syntax: Syntax,
+    text: &str,
+    before: &str,
+    after: &str,
+    selected: bool,
+    fresh_slash: bool,
+) -> Option<Action> {
+    let mut escaped = false;
+    for b in before.bytes() {
+        if b == b'%' && !escaped && syntax != Syntax::Markdown {
+            return None;
+        }
+        escaped = b == b'\\' && !escaped;
+    }
+    if syntax != Syntax::Bib && !selected && escaped == (text.len() == 1) {
+        match text {
+            "(" | "\\(" => return Some(Action::Open("\\)")),
+            "[" | "\\[" => return Some(Action::Open("\\]")),
+            ")" | "]" | "\\)" | "\\]"
+                if after.starts_with(if text.ends_with(')') { "\\)" } else { "\\]" })
+                    && (!escaped || fresh_slash) =>
+            {
+                return Some(Action::Close(escaped));
+            }
+            _ => {}
+        }
+    }
+    if escaped || syntax == Syntax::Markdown {
+        return None;
+    }
+    match text {
+        "{" => Some(Action::Wrap('}')),
+        "[" => Some(Action::Wrap(']')),
+        "]" | "}" if !selected && after.starts_with(text) => Some(Action::Skip),
+        _ => None,
+    }
+}
+
+fn pair(
+    state: &mut EditorState,
+    syntax: Syntax,
+    seq: &Sequence,
+    text: &str,
+    w: &mut Window,
+    cx: &mut Context<EditorState>,
+) -> bool {
+    if !matches!(
+        text,
+        "(" | ")" | "[" | "]" | "{" | "}" | "\\(" | "\\[" | "\\)" | "\\]"
+    ) {
+        return false;
+    }
+    let range = state.selected_range();
+    let pos = state.cursor();
+    let rope = state.text();
+    let before = rope.slice(pos - rope.offset_to_point(pos).column..pos);
+    let after: String = rope.chars_at(pos).take(2).collect();
+    let fresh = seq.0.get() == Some((Kind::Slash, pos));
+    let Some(action) = delimiter(
+        syntax,
+        text,
+        &before.to_string(),
+        &after,
+        !range.is_empty(),
+        fresh,
+    ) else {
+        return false;
+    };
+    if matches!(action, Action::Skip) {
+        seq.end(state);
+        state.set_selected_range(pos + 1..pos + 1, cx);
+        return true;
+    }
+    seq.begin(state, Kind::Pair);
+    let next = match action {
+        Action::Open(close) => {
+            let suffix = if after.starts_with(close) { "" } else { close };
+            state.replace_ranges([(range, format!("{text}{suffix}"))], w, cx);
+            pos + text.len()..pos + text.len()
+        }
+        Action::Close(remove) => {
+            if remove {
+                state.replace_ranges([(pos - 1..pos, "")], w, cx);
+            }
+            let end = pos + 2 - usize::from(remove);
+            end..end
+        }
+        Action::Wrap(close) => {
+            let insert = format!("{text}{}{close}", state.selected_text());
+            state.replace_ranges([(range.clone(), insert)], w, cx);
+            range.start + 1..range.end + 1
+        }
+        Action::Skip => unreachable!(),
+    };
+    state.set_selected_range(next, cx);
+    seq.end(state);
+    true
+}
+
+macro_rules! delegate {
+    ($($method:ident($($arg:ident:$ty:ty),*) -> $out:ty;)*) => {$(
+        fn $method(&mut self,$($arg:$ty,)* w:&mut Window,cx:&mut App)->$out{
+            self.inner.$method($($arg,)* w,cx)
+        }
+    )*};
+}
+
+impl InputHandler for Handler {
+    delegate! {
+        selected_text_range(ignore:bool)->Option<UTF16Selection>;
+        marked_text_range()->Option<Range<usize>>;
+        text_for_range(range:Range<usize>,adjusted:&mut Option<Range<usize>>)->Option<String>;
+        bounds_for_range(range:Range<usize>)->Option<Bounds<Pixels>>;
+        selection_bounds_for_range(range:Range<usize>)->Vec<Bounds<Pixels>>;
+        character_index_for_point(point:Point<Pixels>)->Option<usize>;
+        text_input_configuration()->TextInputConfiguration;
+        text_length_utf16()->Option<usize>;
+        text_input_editable_range()->Option<Range<usize>>;
+        element_bounds()->Option<Bounds<Pixels>>;
+        accepts_text_input()->bool;
+        prefers_ime_for_printable_keys()->bool;
+        unmark_text()->();
+    }
+    fn set_selected_text_range(&mut self, range: Range<usize>, w: &mut Window, cx: &mut App) {
+        self.sequence.stop(&self.editor, cx);
+        self.inner.set_selected_text_range(range, w, cx)
+    }
+    fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut App) {
+        self.sequence.stop(&self.editor, cx);
+        self.inner.paste(item, w, cx)
+    }
+    fn replace_and_mark_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        selected: Option<Range<usize>>,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        self.sequence.stop(&self.editor, cx);
+        self.inner
+            .replace_and_mark_text_in_range(range, text, selected, w, cx)
+    }
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        let seq = &self.sequence;
+        self.editor.update(cx, |state, cx| {
+            if range.is_some()
+                || state.is_composing()
+                || !state.is_editable()
+                || state.selections().len() != 1
+                || text.is_empty()
+                || text.contains(['\r', '\n', '\t'])
+            {
+                seq.end(state);
+                state.replace_text_in_range(range, text, w, cx);
+                return;
+            }
+            if pair(state, self.syntax, seq, text, w, cx) {
+                return;
+            }
+            let kind = seq.begin(
+                state,
+                match text {
+                    "\\" if state.selected_range().is_empty() => Kind::Slash,
+                    " " => Kind::Space,
+                    _ => Kind::Text,
+                },
+            );
+            state.replace_text_in_range(None, text, w, cx);
+            seq.0.set(Some((kind, state.cursor())));
+        });
+    }
+}
+
+fn backspace(tab: &Tab, w: &mut Window, cx: &mut App) -> bool {
+    let editor = tab.editor.read(cx);
+    let pos = editor.cursor();
+    if !editor.focus_handle(cx).is_focused(w)
+        || !editor.is_editable()
+        || editor.is_composing()
+        || !editor.selected_range().is_empty()
+        || pos == 0
+        || pos == editor.text().len()
+        || storage::markdown(&tab.doc.path)
+        || editor.selections().len() != 1
+    {
+        return false;
+    }
+    let left = editor.text().chars_at(pos).reversed().next();
+    let right = editor.text().chars_at(pos).next();
+    if !matches!(
+        (left, right),
+        (Some('{'), Some('}')) | (Some('['), Some(']'))
+    ) {
+        return false;
+    }
+    tab.editor.update(cx, |e, cx| {
+        e.replace_ranges([(pos - 1..pos + 1, "")], w, cx);
+        e.set_selected_range(pos - 1..pos - 1, cx)
+    });
+    true
+}
+
+impl Workspace {
+    // Bound input actions run before capture_key_down. Close an edit sequence
+    // before a cursor move, undo, paste or delete can change the selection.
+    pub fn source_key(&mut self, event: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
+        let k = event.keystroke.key.as_str();
+        let m = event.keystroke.modifiers;
+        if !(m.control
+            || m.alt
+            || m.platform
+            || matches!(
+                k,
+                "left"
+                    | "right"
+                    | "up"
+                    | "down"
+                    | "home"
+                    | "end"
+                    | "pageup"
+                    | "pagedown"
+                    | "enter"
+                    | "tab"
+                    | "escape"
+                    | "backspace"
+                    | "delete"
+            ))
+        {
+            return;
+        }
+        let Some(t) = self
+            .current()
+            .filter(|t| t.editor.read(cx).focus_handle(cx).is_focused(w))
+        else {
+            return;
+        };
+        t.sequence.stop(&t.editor, cx);
+        if k == "backspace" && !m.modified() && backspace(t, w, cx)
+            || k == "tab"
+                && !m.control
+                && !m.alt
+                && !m.platform
+                && !storage::markdown(&t.doc.path)
+                && t.editor.update(cx, |e, cx| source::tab(e, m.shift, w, cx))
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+        }
+    }
+}

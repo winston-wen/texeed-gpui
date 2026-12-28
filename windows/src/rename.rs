@@ -142,6 +142,9 @@ impl Workspace {
         if let Some(i) = idx {
             let t = &mut self.tabs[i];
             t.doc.path = next.clone();
+            t.editor.update(cx, |e, cx| {
+                syntax::install(e, &next, &self.settings.theme_id, cx)
+            });
             t.revision += 1;
             t.failed = t.pdf.is_some();
         }

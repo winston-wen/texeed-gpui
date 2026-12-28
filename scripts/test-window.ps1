@@ -1,8 +1,13 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'source'){
+    if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
+    $fixture+="-$Probe"
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+}
 if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
@@ -96,7 +101,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -121,6 +126,11 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
     }
     if($Scene -in 'ai','decision','history','attachments','models','stream','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
+    if($Scene -eq 'source'){
+        $file=Join-Path $project "empty.$Probe"
+        [IO.File]::WriteAllText($file,'')
+        $config.LivePreview=$false
+    }
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
     $config.RecentProjects=@("$fixture/main.tex","$fixture/notes/note.md")
@@ -206,6 +216,111 @@ try{
         Send-WindowClick 25 97
         Send-Pointer 0x200 0 480 410
         Save-Frame "outline-$Probe"
+    }
+    if($Scene -eq 'source'){
+        function Assert-Source([string]$Text,[int]$Cursor=-1){
+            $sample="$fixture/source.json"
+            if(Test-Path $sample){Remove-Item -LiteralPath $sample}
+            Send-WindowKey 123
+            if(!(Test-Path $sample)){throw "No editor snapshot"}
+            $actual=Get-Content $sample -Raw|ConvertFrom-Json
+            if($actual.text -cne $Text -or ($Cursor -ge 0 -and $actual.cursor -ne $Cursor)){
+                Save-Frame 'mismatch'
+                throw "Expected <$Text> at $Cursor, got $($actual|ConvertTo-Json -Compress)"
+            }
+        }
+        Send-ChatText '甲'
+        Send-ChatText '\('
+        Assert-Source '甲\(\)' 5
+        Send-WindowKey 116
+        Assert-Source '甲' 3
+        Send-WindowKey 117
+        Assert-Source '甲\(\)' 5
+        Send-ChatText 'x\)乙'
+        Assert-Source '甲\(x\)乙' 11
+        Send-ChatText '\['
+        Assert-Source '甲\(x\)乙\[\]' 13
+        Send-ChatText 'y\]'
+        Assert-Source '甲\(x\)乙\[y\]' 16
+        Save-Frame 'math'
+        Send-WindowKey 120
+        Send-WindowKey 8
+        Send-ChatText 'first next  end'
+        Send-WindowKey 116
+        Assert-Source 'first next  '
+        Send-WindowKey 116
+        Assert-Source 'first next'
+        Send-WindowKey 116
+        Assert-Source 'first'
+        if($Probe -eq 'tex'){
+            Send-WindowKey 120
+            Send-ChatText '{'
+            Assert-Source '{first}' 6
+            Send-WindowKey 39
+            Send-WindowKey 39
+            Send-ChatText '[]'
+            Assert-Source '{first}[]' 9
+            Send-WindowKey 37
+            Send-WindowKey 8
+            Assert-Source '{first}' 7
+            Send-WindowKey 120
+            Send-ChatText '% \('
+            Assert-Source '% \('
+            Send-WindowKey 120
+            Send-ChatText '甲'
+            Send-WindowKey 9
+            Assert-Source '甲  ' 5
+            Send-WindowKey 116
+            Assert-Source '甲' 3
+            Send-WindowKey 118
+            Assert-Source '% 甲'
+            Send-WindowClick 138 20
+            Save-Frame 'menu'
+            Send-WindowClick 173 114
+            Assert-Source '甲'
+            Send-WindowClick 138 20
+            Send-WindowClick 173 143
+            Assert-Source '  甲'
+            Send-WindowClick 138 20
+            Send-WindowClick 173 170
+            Assert-Source '甲'
+            Send-WindowKey 120
+            Send-ChatText '\begin{document}'
+            Send-WindowKey 13
+            Send-ChatText '正文'
+            Send-WindowKey 13
+            Send-ChatText '\end{document}'
+            $nl=[char]10
+            $expected="\begin{document}$nl  正文$nl\end{document}"
+            Send-WindowKey 119
+            Assert-Source $expected
+            Send-WindowKey 116
+            Assert-Source $expected.Replace('  正文','正文')
+            Send-WindowClick 138 20
+            Send-WindowClick 173 198
+            Assert-Source $expected
+        }else{
+            $expected='first'
+        }
+        Save-Frame 'edited'
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 500
+        if(([IO.File]::ReadAllText($file)).Replace([string][char]13,'') -cne $expected){throw 'Saved source differs from editor'}
+        $sourceSaved=$true
+    }
+    if($Scene -eq 'native'){
+        $first=Get-Content $file -First 1
+        Send-ChatText '\(x\)'
+        Send-WindowClick 138 20
+        Send-WindowClick 173 114
+        Send-WindowClick 138 20
+        Send-WindowClick 173 198
+        Start-Sleep -Milliseconds 2400
+        Save-Frame 'formatted'
+        $lines=Get-Content $file
+        if($lines[0] -cne ('% \(x\)'+$first) -or !($lines -ccontains '  \maketitle') -or !($lines -ccontains '    E = mc^2')){
+            throw "Unexpected live-saved source. First line $($lines[0])"
+        }
     }
     if($Scene -eq 'profiles'){
         Send-WindowClick 422 20
@@ -632,7 +747,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        [void]$proc.CloseMainWindow()
+        if($Scene -eq 'source' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){throw "Test window did not close. PID $($proc.Id)"}
     }
     [void][WindowCheck]::SetThreadDpiAwarenessContext($old)

@@ -1,0 +1,27 @@
+param([switch]$SkipBuild,[switch]$LightTheme)
+$ErrorActionPreference='Stop'
+$PSNativeCommandUseErrorActionPreference=$true
+$root=Split-Path $PSScriptRoot
+Push-Location $root
+try {
+    if(!$SkipBuild){
+        # Avoid changing system-wide modifier keys or taking focus from the user's apps.
+        $folder=Join-Path $root ('artifacts/probes/'+[guid]::NewGuid().ToString('N'))
+        New-Item $folder -ItemType Directory | Out-Null
+        Copy-Item Cargo.toml,Cargo.lock,windows $folder -Recurse
+        foreach($name in 'Cargo.toml','Cargo.lock'){
+            $path=Join-Path $folder $name
+            (Get-Content $path -Raw).Replace('name = "texeed-gpui"','name = "texeed-source-test"')|Set-Content $path -NoNewline
+        }
+        $path=Join-Path $folder 'windows/src/menu.rs'
+        $code=Get-Content $path -Raw
+        $key='        let k = event.keystroke.key.as_str();'
+        if($code.Split($key).Length -ne 2){throw 'Could not locate keyboard dispatch'}
+        $bridge=Get-Content "$PSScriptRoot/source-probe.rs" -Raw
+        $code.Replace($key,($key+[Environment]::NewLine+$bridge))|Set-Content $path -NoNewline
+        cargo build --locked --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
+    }
+    foreach($entry in 'tex','md'){
+        & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
+    }
+}finally{Pop-Location}

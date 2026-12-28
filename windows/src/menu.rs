@@ -426,7 +426,21 @@ impl Workspace {
                 }
                 ("p", _) => Cmd::Print,
                 ("h", false) => Cmd::Replace,
-                ("f", true) => Cmd::Format,
+                ("f", true)
+                    if self.current().is_some_and(|t| {
+                        !storage::markdown(&t.doc.path)
+                            && t.editor.read(cx).focus_handle(cx).is_focused(w)
+                    }) =>
+                {
+                    Cmd::Format
+                }
+                ("/", false)
+                    if self
+                        .current()
+                        .is_some_and(|t| t.editor.read(cx).focus_handle(cx).is_focused(w)) =>
+                {
+                    Cmd::Mode
+                }
                 ("b", false) if !self.markdown_focused(w, cx) => Cmd::Sidebar,
                 ("f4", false) => {
                     let Some(key) = self.layout.focused else {

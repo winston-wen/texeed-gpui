@@ -24,7 +24,7 @@ pub struct Palette {
     pub code: Hsla,
 }
 impl Palette {
-    pub fn read(id: &str) -> Self {
+    pub fn colors(id: &str) -> impl Fn(&str) -> Hsla + use<> {
         #[derive(serde::Deserialize)]
         struct Definition {
             colors: HashMap<String, String>,
@@ -35,11 +35,14 @@ impl Palette {
             include_str!("../assets/ristretto.json")
         };
         let theme: Definition = serde_json::from_str(json).unwrap();
-        let c = |name: &str| {
+        move |name: &str| {
             Hsla::from(rgb(
                 u32::from_str_radix(&theme.colors[name][1..], 16).unwrap()
             ))
-        };
+        }
+    }
+    pub fn read(id: &str) -> Self {
+        let c = Self::colors(id);
         Self {
             bg: c("EditorBackground"),
             panel: c("SidebarBackground"),

@@ -6,6 +6,8 @@ use std::{
     path::{Component, Path, PathBuf},
 };
 
+pub mod format;
+
 const LITERAL: &[&str] = &[
     "verbatim",
     "verbatim*",
@@ -72,6 +74,10 @@ fn name<'a>(tail: &mut &'a str) -> &'a str {
 
 /// Keep byte offsets and line breaks stable for diagnostics and navigation.
 pub fn code(source: &str) -> String {
+    mask(source, |_| {})
+}
+
+fn mask(source: &str, mut literal: impl FnMut(std::ops::Range<usize>)) -> String {
     let mut bytes = source.as_bytes().to_vec();
     let mut tail = source;
     while let Some(i) = tail.find(['%', '\\']) {
@@ -107,6 +113,9 @@ pub fn code(source: &str) -> String {
                 }
                 _ => continue,
             }
+        }
+        if mark != b'%' {
+            literal(start..source.len() - tail.len());
         }
         for b in &mut bytes[start..source.len() - tail.len()] {
             if !matches!(*b, b'\n' | b'\r') {
