@@ -143,6 +143,7 @@ fn main() {
                     tutorial: false,
                     selected: HashSet::new(),
                     alias: None,
+                    fullscreen_hint: None,
                     nav: Navigation::default(),
                     tabs: vec![],
                     active: 0,
@@ -153,6 +154,7 @@ fn main() {
                     confirming: false,
                     discard: false,
                     history_writable: true,
+                    frame: Default::default(),
                     project: project::Project::default(),
                     ai: Default::default(),
                     sidebar: true,
@@ -162,7 +164,8 @@ fn main() {
                     building: None,
                     pending: Default::default(),
                 };
-                cx.observe_window_bounds(w, |this: &mut Workspace, _, cx| {
+                cx.observe_window_bounds(w, |this: &mut Workspace, w, cx| {
+                    this.frame.observe(w);
                     if this.ai.dismiss_math() {
                         cx.notify()
                     }
@@ -288,6 +291,7 @@ struct Workspace {
     tutorial: bool,
     selected: HashSet<PathBuf>,
     alias: Option<title::Alias>,
+    fullscreen_hint: Option<Entity<title::FullscreenHint>>,
     nav: Navigation,
     message: String,
     tabs: Vec<Tab>,
@@ -297,6 +301,7 @@ struct Workspace {
     pan: pan::Pan,
     tab_menu: Option<panes::Popup>,
     history_writable: bool,
+    frame: history::Frame,
     sidebar: bool,
     side: usize,
     navigation: Option<Task<()>>,
@@ -454,6 +459,7 @@ impl Workspace {
             }
             return false;
         }
+        self.frame.observe(w);
         if let Err(e) = self.save_layout(cx) {
             self.history_writable = false;
             self.message = format!("保存分栏失败。{e:#} 再次退出将跳过布局保存。");
@@ -549,7 +555,7 @@ impl Workspace {
                     self.scan_directory(cx)
                 }
             }
-            Cmd::Fullscreen => w.toggle_fullscreen(),
+            Cmd::Fullscreen => self.toggle_fullscreen(w, cx),
             Cmd::Live => {
                 self.settings(|s| s.live_preview = !s.live_preview)?;
                 self.pending.cancel_auto();
@@ -788,7 +794,7 @@ impl Render for Workspace {
                     this.run(Cmd::Visit(path.clone()), w, cx)
                 }
             }))
-            .when(bar, |d| d.child(self.title(narrow, cx)))
+            .when(bar, |d| d.child(self.title(narrow, w.is_fullscreen(), cx)))
             .child(contents.on_any_mouse_down(cx.listener(|this, _, _, cx| {
                 if this.nav.revealed || this.nav.panel.is_some() {
                     this.nav.close();
@@ -822,6 +828,7 @@ impl Render for Workspace {
             .when_some(self.tab_menu, |d, popup| {
                 d.child(self.tab_popup(popup, w, cx))
             })
+            .children(self.fullscreen_hint.clone())
             .when_some(self.drag_overlay(w), |d, layer| d.child(layer))
             .when(self.pan.grabbing(), |d| {
                 d.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand))

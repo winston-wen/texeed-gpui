@@ -266,11 +266,7 @@ pub(super) fn validate(m: &Value) -> Result<()> {
     let entries = array(&m["Entries"]);
     let prompt = text(&m["Prompt"]).trim();
     ensure!(!entries.is_empty() || !prompt.is_empty(), "消息不能为空。");
-    ensure!(
-        prompt.encode_utf16().count() <= 80000,
-        "消息超过 8 万字符。"
-    );
-    ensure!(entries.len() <= 20, "一次最多提交 20 条附件。");
+    attachments::validate_batch(prompt, entries, &[])?;
     for e in entries {
         attachments::validate_entry(e)?
     }
@@ -316,6 +312,7 @@ impl Workspace {
         header[KEY] = q;
         write(b, i, header)?;
         if clear {
+            chat.mentions = Default::default();
             chat.composer.update(cx, |e, cx| e.set_value("", w, cx));
             for (n, row) in chat.rows.iter_mut().enumerate() {
                 refresh_files(&mut row.form, b.header(i), &b.turns(i)[n])

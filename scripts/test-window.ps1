@@ -1,4 +1,4 @@
-param([ValidateSet('alt','title','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -13,6 +13,7 @@ if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
@@ -65,6 +66,7 @@ function Get-TestBounds {
     $rect=[WindowCheck+Rect]::new()
     for($attempt=0;$attempt -lt 12;$attempt++){
         if(![WindowCheck]::GetWindowRect($hwnd,[ref]$rect)){throw "Window unavailable"}
+        if($script:freeBounds){return $rect}
         $expected=[int]($width*$scale)
         if(![WindowCheck]::IsIconic($hwnd) -and ($rect.Right-$rect.Left) -eq $expected -and ($rect.Bottom-$rect.Top) -eq [int](760*$scale)){
             return $rect
@@ -163,13 +165,18 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
         if($Scene -eq 'priority'){Set-Content "$fixture/path.txt" (Split-Path $project -Leaf)}
     }
     New-Item $project -ItemType Directory -Force | Out-Null
+    if($Scene -eq 'mention'){
+        New-Item -ItemType Directory -Force "$project/notes folder" | Out-Null
+        Set-Content "$project/notes folder/lesson.txt" 'Path test'
+        Set-Content "$project/lesson.md" '# File'
+    }
     $file=Join-Path $project 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
     if($Scene -eq 'priority'){
@@ -179,6 +186,9 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         if($Probe -eq 'keys'){Set-Content "$fixture/drop-test" 'Drop';Set-Content "$fixture/outside.md" '# Outside'}
     }
     if($Scene -eq 'batch'){
+        # The catalog includes hidden directories. Include the build cache
+        # before the initial scan so that the first row cannot arrive late.
+        New-Item "$project/.texeed" -ItemType Directory -Force|Out-Null
         $config.LivePreview=$false
         Set-Content "$project/part.tex" 'Chapter' -NoNewline
         Set-Content "$project/second.tex" 'Another' -NoNewline
@@ -272,7 +282,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','attachments','models','stream','live','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','mention','attachments','models','stream','live','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -309,6 +319,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/第二 章.markdown" @('# 第二章','','目标章节在下方。','','## 平均 速度','','内容。','','[返回文档](links.md#跳转)') -Encoding utf8NoBOM
     }
     if($Scene -eq 'media'){
+        New-Item "$project/.texeed" -ItemType Directory -Force | Out-Null
         New-Item "$project/assets" -ItemType Directory -Force | Out-Null
         $file=Join-Path $project 'media.md'
         Copy-Item "$root/windows/assets/TeXeed.png" "$project/logo.png" -Force
@@ -357,6 +368,36 @@ $state=if($Restore){$Restore}else{Join-Path $fixture ("state-"+[Guid]::NewGuid()
 if(!$Restore){
     New-Item $state -ItemType Directory | Out-Null
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
+}
+if($Scene -eq 'mention'){Set-Content "$state/mention-test" 'mention'}
+if($Scene -eq 'corners'){
+    if(!$Restore){
+        $config.LivePreview=$false
+        $config.AutoCropPdf=$false
+        $config|ConvertTo-Json|Set-Content "$state/settings.json" -Encoding utf8NoBOM
+        & "$PSScriptRoot/legacy-fixture.ps1" -State $state
+        $item=Get-ChildItem "$state/reading-history" -Filter *.json|Select-Object -First 1
+        $data=Get-Content $item.FullName -Raw|ConvertFrom-Json -AsHashtable
+        $originPath=Split-Path $data.Entry
+        $data.MainEntries=@('main','other','notes','appendix'|ForEach-Object{"$originPath\$_.tex"})
+        $data.RightTabs=@($data.MainEntries|ForEach-Object{"@texeed:preview:$_"})
+        $data.LeftTabs=@($data.Entry)
+        $data.PreviewPositions=@{}
+        $data.PreviewDocks=@()
+        $data.DockLayout=$null
+        $data.Sidebar='outline'
+        $data|ConvertTo-Json -Depth 20 |Set-Content $item.FullName -Encoding utf8NoBOM
+        Push-Location "$state/renamed"
+        try{
+            foreach($name in 'other','notes','appendix'){
+                Set-Content "$name.tex" ("\documentclass{article}\begin{document}\Huge "+$name+"\end{document}")
+                xelatex -no-shell-escape -halt-on-error -interaction=batchmode "$name.tex"|Out-Null
+                if($LASTEXITCODE){throw "Cannot compile $name"}
+            }
+        }finally{Pop-Location}
+    }
+    $file=Join-Path $state 'renamed/main.tex'
+    $startArgs.ArgumentList='"'+$file+'"'
 }
 if($Scene -eq 'legacy'){
     if(!$Restore){
@@ -454,7 +495,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if(($Scene -eq 'legacy' -and $Probe -eq 'send') -or ($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -in 'annotate','host','proof','budget' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','live','grade','queue','recovery'){
+    if(($Scene -eq 'legacy' -and $Probe -eq 'send') -or ($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or ($Scene -eq 'mention' -and $Restore) -or $Scene -in 'annotate','host','proof','budget' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','live','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -546,17 +587,17 @@ try{
         Send-WindowKey 35
         Send-ChatText '% Main'
         Save-Frame main
-        Send-WindowClick 115 215
+        Send-WindowClick 115 242
         Send-WindowClick 385 112
         Send-WindowKey 35
         Send-ChatText ' draft'
         Save-Frame note
-        Send-WindowClick 115 270
+        Send-WindowClick 115 298
         Send-WindowClick 399 92
         Send-WindowKey 35
         Send-ChatText ' section'
         Save-Frame more
-        Send-WindowClick 115 242
+        Send-WindowClick 115 270
         Send-WindowClick 399 92
         Send-WindowKey 35
         Send-ChatText ' part'
@@ -566,7 +607,7 @@ try{
         Save-Frame compiled
         if(!(Get-Content $file -First 1).EndsWith('% Main') -or (Get-Content "$project/part.tex" -Raw) -cne 'Chapter part' -or (Get-Content "$project/second.tex" -Raw) -cne 'Another section'){throw 'TeX sources were not saved together'}
         if((Get-Content "$project/note.md" -Raw) -cne 'Private'){throw 'Unrelated Markdown leaked into the build'}
-        Send-WindowClick 115 215
+        Send-WindowClick 115 242
         Send-WindowKey 121
         Start-Sleep -Milliseconds 500
         Save-Frame saved
@@ -1002,7 +1043,7 @@ try{
         Save-Frame recolor
         Send-WindowClick 20 94
         Save-Frame files
-        Send-WindowClick 114 298
+        Send-WindowClick 114 326
         Start-Sleep -Milliseconds 730
         Save-Frame explorer
         Send-WindowKey 27
@@ -1036,7 +1077,7 @@ try{
         Send-WindowClick 1080 739
         Save-Frame source
         if($Probe -eq 'keys'){
-            Send-Drag 119 298 523 198 inserted
+            Send-Drag 119 326 523 198 inserted
             Send-WindowKey 123
             $raw=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
             Send-WindowKey 116
@@ -2504,6 +2545,58 @@ try{
         }
         }
     }
+    if($Scene -eq 'mention' -and $Restore){
+        Set-Content "$project/notes folder/lesson.txt" 'edited after selection'
+        Send-WindowClick 1148 730
+        Start-Sleep -Milliseconds 1300
+        Save-Frame sent
+        Send-WindowClick 484 662
+        Send-ChatText 'follow up'
+        Send-WindowClick 1148 730
+        Start-Sleep -Milliseconds 1300
+        Save-Frame followup
+    }
+    if($Scene -eq 'mention' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'abc@lesson'
+        Save-Frame mail
+        Send-ChatText ' @LeSS'
+        Start-Sleep -Milliseconds 450
+        Save-Frame choices
+        Send-WindowKey 40
+        Save-Frame second
+        Send-WindowKey 13
+        Save-Frame file
+        Send-ChatText '@"notes f'
+        Save-Frame folder
+        Send-WindowKey 9
+        Save-Frame selected
+        if($Probe -eq 'keys'){
+            Send-WindowKey 120
+            Send-WindowKey 8
+            Save-Frame removed
+            Send-WindowKey 116
+            Save-Frame undo
+            Send-WindowKey 117
+            Save-Frame redo
+            Send-WindowKey 116
+            Save-Frame again
+        }
+        Send-WindowKey 35
+        Send-ChatText '@exer'
+        Send-WindowKey 27
+        Save-Frame escaped
+        Send-ChatText ' @lesson.m'
+        Save-Frame mouse
+        Send-WindowClick 362 622
+        Save-Frame clicked
+        Send-WindowClick 408 630
+        Save-Frame links
+        Send-WindowClick 403 590
+        Send-WindowClick 769 507
+        Save-Frame ready
+    }
     if($Scene -eq 'ai' -and !$Restore){
         Send-WindowClick 422 20
         Save-Frame 'ai-menu'
@@ -2600,6 +2693,22 @@ try{
         Send-Pointer 0x205 0 100 298
         Send-WindowClick 145 345
         Save-Frame 'priority'
+    }
+    if($Scene -eq 'corners' -and !$Restore){
+        Send-Drag 788 55 8 48 northwest
+        Send-Drag 788 55 1186 48 northeast
+        Send-Drag 788 414 14 747 southwest
+        Send-Drag 788 414 1186 747 southeast
+        Send-Drag 470 414 901 236 together
+        Send-Drag 881 55 14 747 apart
+        Send-Drag 522 397 522 480 linked
+        Send-WindowKey 40
+        Save-Frame stepped
+    }
+    if($Scene -eq 'corners' -and $Restore){
+        Send-Drag 358 55 945 245 releaseLeft
+        Send-Drag 890 55 918 628 returnFirst
+        Send-Drag 790 55 896 636 releaseRight
     }
     if($Scene -eq 'dock' -and !$Restore){
         Send-WindowClick 20 94
@@ -2700,6 +2809,28 @@ try{
         Save-Frame parent
         Send-WindowKey 27
         Save-Frame closed
+    }
+    if($Scene -eq 'fullscreen'){
+        $script:freeBounds=$true
+        Send-WindowKey 122
+        Start-Sleep -Milliseconds 820
+        Save-Frame entered
+        Start-Sleep -Milliseconds 2100
+        Save-Frame hidden
+        Send-Pointer 0x200 0 120 4
+        Save-Frame below
+        Send-Pointer 0x200 0 120 3
+        Save-Frame edge
+        Send-WindowKey 27
+        Save-Frame dismissed
+        Send-Pointer 0x200 0 200 1
+        Save-Frame again
+        $rect=Get-TestBounds
+        Send-WindowClick ([int](($rect.Right-$rect.Left)/$scale)-51) 18
+        Start-Sleep -Milliseconds 900
+        Save-Frame restored
+        if(((Get-TestBounds).Right-(Get-TestBounds).Left) -ne [int]($width*$scale)){throw "Fullscreen restore button failed"}
+        $script:freeBounds=$false
     }
     if($Scene -eq 'alt'){
         Set-Content "$fixture/alt-test" 'keys'
@@ -2855,6 +2986,14 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
 }
+if($Scene -eq 'fullscreen'){
+    Compare-Region entered hidden 0.38 0.06 0.24 0.065 $false
+    Compare-Region hidden below 0.01 0 0.3 0.045
+    Compare-Region hidden edge 0.01 0 0.3 0.045 $false
+    Compare-Region hidden dismissed 0.01 0 0.3 0.045
+    Compare-Region edge again 0.01 0 0.06 0.045
+    Compare-Region initial restored 0.01 0 0.3 0.045
+}
 if($Scene -eq 'alt'){
     Compare-Region initial chord 0.03 0 0.42 0.42
     Compare-Region initial focused 0.03 0 0.06 0.05 $false
@@ -2883,6 +3022,54 @@ if($Scene -eq 'title' -and $Probe -eq 'themes'){
         & $PSCommandPath -Scene title -WaitMs 1500 -Probe themes -Restore $state
         Compare-Region reloaded restored 0.51 0.28 0.22 0.21
     }
+}
+if($Scene -eq 'corners' -and !$Restore){
+    $layout=(Get-Content "$state/layouts/*.json" -Raw | ConvertFrom-Json).layout
+    $layout|ConvertTo-Json -Depth 24|Set-Content "$fixture/grid.json"
+    $columns=$layout.root.kind.Split.children
+    if($layout.free -or $columns.Count -ne 2){throw "Expected two quarter-view columns"}
+    $names='northwest','northeast','southwest','southeast'
+    foreach($i in 0..3){
+        $col=$columns[$i%2]
+        $cells=$col.kind.Split.children
+        $row=[int][math]::Floor($i/2)
+        $active=$cells[$row].kind.Leaf.active.Preview
+        if($cells.Count -ne 2 -or $null -eq $active -or $active -ne $i){throw "Wrong active PDF in cell $i"}
+        $frame=[Drawing.Bitmap]::new("$fixture/$($names[$i])-cue.png")
+        try{
+            foreach($j in 0..3){
+                $pt=$frame.GetPixel([int](@(542,919)[$j%2]*$frame.Width/1200),[int](@(202,620)[[math]::Floor($j/2)]*$frame.Height/760))
+                $tinted=if($LightTheme){$pt.B-$pt.R -gt 24}else{$pt.R-$pt.B -gt 25}
+                if($tinted -ne ($i -eq $j)){throw "Cue $i at cell $j has unexpected colour $pt"}
+            }
+        }finally{$frame.Dispose()}
+    }
+    if($columns[0].kind.Split.share -ne $columns[1].kind.Split.share -or $columns[0].kind.Split.share -lt .625){throw "Linked resize or Down key failed"}
+    foreach($x in .35,.74){
+        Compare-Region linked stepped $x .621 .16 .05 $false
+        Compare-Region southeast apart $x .16 .16 .21
+    }
+    Compare-Region southeast together .70 .15 .19 .18 $false
+    & $PSCommandPath -Scene corners -Restore $state -WaitMs 3000 -LightTheme:$LightTheme
+    foreach($y in .10,.705){foreach($x in .30,.66){Compare-Region stepped restored $x $y .30 .19}}
+    $final=(Get-Content "$state/layouts/*.json" -Raw | ConvertFrom-Json).layout.root.kind.Split.children
+    if($final.Count -ne 2 -or !$final[0].kind.Leaf -or !$final[1].kind.Leaf -or $final[0].kind.Leaf.keys.Count -ne 2 -or $final[1].kind.Leaf.keys.Count -ne 3){throw "Corner collapse failed"}
+    "Verified four corner targets, linked resize, keyboard step, restored pages, merge and collapse."
+}
+if($Scene -eq 'mention' -and !$Restore){
+    Compare-Region mail choices 0.26 0.782 0.182 0.057 $false
+    Compare-Region choices second 0.26 0.782 0.182 0.057 $false
+    Compare-Region escaped mouse 0.26 0.81 0.182 0.026 $false
+    if($Probe -eq 'keys'){
+        Compare-Region removed redo 0.263 0.814 0.11 0.021
+        Compare-Region selected undo 0.263 0.814 0.11 0.021
+        Compare-Region removed undo 0.263 0.814 0.11 0.021 $false
+    }
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state mention
+    if($LASTEXITCODE){throw "Unexpected path selection"}
+    & $PSCommandPath -Scene mention -WaitMs 1800 -LightTheme:$LightTheme -Probe $Probe -Restore $state
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state mention-sent
+    if($LASTEXITCODE){throw "Unexpected path requests"}
 }
 if($Scene -eq 'legacy'){
     & "$PSScriptRoot/legacy-fixture.ps1" -State $state -Verify

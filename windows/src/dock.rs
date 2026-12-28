@@ -64,6 +64,8 @@ pub enum Drop {
     Merge,
     Split(Edge),
     Outer(Edge),
+    Corner { right: bool, bottom: bool },
+    Fill,
 }
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Scope {
@@ -77,6 +79,7 @@ pub enum Scope {
 #[derive(Clone)]
 pub struct Region {
     pub id: usize,
+    pub divider: Rc<std::cell::OnceCell<gpui::FocusHandle>>,
     pub bounds: Rc<Cell<Bounds<Pixels>>>,
 }
 impl Default for Region {
@@ -84,6 +87,7 @@ impl Default for Region {
         static NEXT: AtomicUsize = AtomicUsize::new(1);
         Self {
             id: NEXT.fetch_add(1, Ordering::Relaxed),
+            divider: Default::default(),
             bounds: Default::default(),
         }
     }
@@ -135,12 +139,29 @@ impl Group {
 }
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Node {
+    #[serde(default)]
+    pub role: Role,
     #[serde(skip)]
     pub region: Region,
     pub kind: Kind,
 }
+// Only corner columns share their horizontal divider. An ordinary split
+// permanently hands placement to the free-form layout for this workspace.
+#[derive(Default, Clone, Copy, Serialize, Deserialize, PartialEq, Debug)]
+pub enum Role {
+    #[default]
+    Ordinary,
+    Outer {
+        first: bool,
+    },
+    Corner {
+        bottom: bool,
+    },
+}
+
 #[derive(Clone, Serialize, Deserialize)]
 pub enum Kind {
+    Vacant,
     Leaf(Group),
     Split {
         rows: bool,
@@ -148,9 +169,11 @@ pub enum Kind {
         children: Box<[Node; 2]>,
     },
 }
+mod corners;
 impl Node {
     fn leaf(key: Key) -> Self {
         Self {
+            role: Role::Ordinary,
             region: Region::default(),
             kind: Kind::Leaf(Group {
                 keys: vec![key],
@@ -165,6 +188,7 @@ impl Node {
             children.swap(0, 1)
         }
         *self = Self {
+            role: Role::Ordinary,
             region: Region::default(),
             kind: Kind::Split {
                 rows: edge.rows(),
@@ -175,6 +199,7 @@ impl Node {
     }
     pub fn find(&self, f: &impl Fn(&Group) -> bool) -> Option<(&Region, &Group)> {
         match &self.kind {
+            Kind::Vacant => None,
             Kind::Leaf(g) => f(g).then_some((&self.region, g)),
             Kind::Split { children, .. } => children.iter().find_map(|n| n.find(f)),
         }
@@ -184,12 +209,13 @@ impl Node {
             return Some(self);
         }
         match &mut self.kind {
-            Kind::Leaf(_) => None,
+            Kind::Vacant | Kind::Leaf(_) => None,
             Kind::Split { children, .. } => children.iter_mut().find_map(|n| n.node(id)),
         }
     }
     fn prune(mut self) -> Option<Self> {
         match self.kind {
+            Kind::Vacant => None,
             Kind::Leaf(ref g) => {
                 if g.keys.is_empty() {
                     None
@@ -203,7 +229,24 @@ impl Node {
                 rows,
             } => {
                 let [a, b] = *children;
-                match (a.prune(), b.prune()) {
+                let mut pair = [a.prune(), b.prune()];
+                if let Role::Corner { bottom } = self.role {
+                    if pair[usize::from(bottom)].is_some() {
+                        pair[usize::from(!bottom)].get_or_insert_with(Node::vacant);
+                    }
+                } else if self.role == Role::Ordinary
+                    && !rows
+                    && pair
+                        .iter()
+                        .flatten()
+                        .any(|c| matches!(c.role, Role::Corner { .. }))
+                {
+                    for side in &mut pair {
+                        side.get_or_insert_with(Node::vacant);
+                    }
+                }
+                let [a, b] = pair;
+                match (a, b) {
                     (Some(a), Some(b)) => {
                         self.kind = Kind::Split {
                             children: Box::new([a, b]),
@@ -219,6 +262,7 @@ impl Node {
     }
     fn remap(&mut self, map: &impl Fn(Key) -> Option<Key>, used: &mut HashSet<Key>) {
         match &mut self.kind {
+            Kind::Vacant => (),
             Kind::Leaf(g) => {
                 g.keys = g
                     .keys
@@ -247,6 +291,8 @@ impl Node {
 }
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct Layout {
+    #[serde(default)]
+    pub free: bool,
     pub root: Option<Node>,
     pub focused: Option<Key>,
 }
@@ -338,6 +384,24 @@ impl Layout {
             return;
         };
         let source = r.id;
+        if let Drop::Corner { right, bottom } = action {
+            if key.preview() && !self.free {
+                self.place_corner(key, right, bottom);
+            }
+            return;
+        }
+        if action == Drop::Fill {
+            let Some(root) = self.root.as_mut() else {
+                return;
+            };
+            if let Some(slot) = root.node(target).filter(|s| matches!(s.kind, Kind::Vacant)) {
+                *slot = Node::leaf(key);
+                self.group(source).unwrap().remove(&[key]);
+                self.prune();
+                self.select(key)
+            }
+            return;
+        }
         if source == target {
             match action {
                 Drop::Insert(i) => {
@@ -359,14 +423,20 @@ impl Layout {
         }
         self.group(source).unwrap().remove(&[key]);
         match action {
-            Drop::Split(edge) => self
-                .root
-                .as_mut()
-                .unwrap()
-                .node(target)
-                .unwrap()
-                .split(key, edge),
-            Drop::Outer(edge) => self.root.as_mut().unwrap().split(key, edge),
+            Drop::Corner { .. } | Drop::Fill => unreachable!(),
+            Drop::Split(edge) => {
+                self.free = true;
+                let root = self.root.as_mut().unwrap();
+                root.release_grid();
+                root.node(target).unwrap().split(key, edge)
+            }
+            Drop::Outer(edge) => {
+                let root = self.root.as_mut().unwrap();
+                root.split(key, edge);
+                root.role = Role::Outer {
+                    first: edge.first(),
+                };
+            }
             Drop::Merge | Drop::Insert(_) => {
                 let g = self.group(target).unwrap();
                 let idx = if let Drop::Insert(i) = action {

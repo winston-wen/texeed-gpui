@@ -16,6 +16,7 @@ impl Workspace {
             return;
         }
         self.nav.close();
+        self.nav.revealed = w.is_fullscreen();
         let previous = w.focused(cx);
         let field = cx.new(|cx| {
             InputState::new(w, cx)
@@ -173,5 +174,128 @@ impl Workspace {
         self.nav.close();
         cx.stop_propagation();
         cx.notify()
+    }
+}
+
+use std::time::{Duration, Instant};
+
+pub(super) struct FullscreenHint {
+    entered: bool,
+    start: Instant,
+    palette: Palette,
+    _dismiss: Task<()>,
+}
+
+impl Render for FullscreenHint {
+    fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let t = self.start.elapsed().as_secs_f32();
+        let alpha = if cx.reduce_motion() {
+            1.
+        } else if t < 0.18 {
+            w.request_animation_frame();
+            t / 0.18
+        } else if t < 2.2 {
+            1.
+        } else {
+            if t < 2.6 {
+                w.request_animation_frame()
+            }
+            ((2.6 - t) / 0.4).max(0.)
+        };
+        let p = self.palette;
+        div()
+            .absolute()
+            .top(px(54.))
+            .w_full()
+            .flex()
+            .justify_center()
+            .child(
+                div()
+                    .bg(p.raised)
+                    .text_color(p.ink)
+                    .border_1()
+                    .border_color(p.line)
+                    .rounded(px(6.))
+                    .px(px(20.))
+                    .py(px(10.))
+                    .opacity(alpha)
+                    .child(if self.entered {
+                        "已进入全屏 · 按 F11 退出"
+                    } else {
+                        "已退出全屏"
+                    }),
+            )
+    }
+}
+impl Workspace {
+    pub(super) fn toggle_fullscreen(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        let entered = !w.is_fullscreen();
+        w.toggle_fullscreen();
+        let host = cx.weak_entity();
+        self.fullscreen_hint = Some(cx.new(|cx| {
+            let _dismiss = cx.spawn(async move |hint, cx| {
+                cx.background_executor()
+                    .timer(Duration::from_millis(2200))
+                    .await;
+                let _ = hint.update(cx, |_, cx| cx.notify());
+                cx.background_executor()
+                    .timer(Duration::from_millis(400))
+                    .await;
+                let _ = host.update(cx, |ws, cx| {
+                    if ws
+                        .fullscreen_hint
+                        .as_ref()
+                        .is_some_and(|h| h.entity_id() == hint.entity_id())
+                    {
+                        ws.fullscreen_hint = None;
+                        cx.notify()
+                    }
+                });
+            });
+            FullscreenHint {
+                entered,
+                start: Instant::now(),
+                palette: self.p,
+                _dismiss,
+            }
+        }));
+    }
+    pub(super) fn fullscreen_buttons(&self, cx: &mut Context<Self>) -> impl IntoElement {
+        use gpui_component::{Icon, IconName};
+        let p = self.p;
+        div().flex().h_full().flex_none().children(
+            [
+                ("最小化", IconName::WindowMinimize),
+                ("还原", IconName::WindowRestore),
+                ("关闭", IconName::WindowClose),
+            ]
+            .into_iter()
+            .enumerate()
+            .map(|(i, (name, icon))| {
+                div()
+                    .id(("full-caption", i))
+                    .role(Role::Button)
+                    .aria_label(name)
+                    .w(px(34.))
+                    .h_full()
+                    .flex()
+                    .justify_center()
+                    .items_center()
+                    .hover(move |s| {
+                        if i == 2 {
+                            s.bg(rgb(0xc42b1c)).text_color(white())
+                        } else {
+                            s.bg(p.hover)
+                        }
+                    })
+                    .child(Icon::new(icon).size(px(12.)))
+                    .tooltip(move |w, cx| gpui_component::tooltip::Tooltip::new(name).build(w, cx))
+                    .on_click(cx.listener(move |ws, _, w, cx| match i {
+                        0 => w.minimize_window(),
+                        1 => ws.run(Cmd::Fullscreen, w, cx),
+                        _ => ws.run(Cmd::Exit, w, cx),
+                    }))
+            }),
+        )
     }
 }

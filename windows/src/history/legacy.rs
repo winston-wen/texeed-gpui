@@ -1,7 +1,7 @@
 //! WPF ProjectReadingState is read only when no GPUI snapshot exists. Convert
 //! names to relative paths before checking existence, including after a move.
 use super::*;
-use dock::{Group, Kind, Layout, Node};
+use dock::{Group, Kind, Layout, Node, Role};
 use serde_json::Value;
 use std::{collections::BTreeMap, ops::Range};
 
@@ -145,6 +145,7 @@ impl Import<'_> {
         let active = current.unwrap_or(*keys.first()?);
         Some(Node {
             region: Default::default(),
+            role: Role::Ordinary,
             kind: Kind::Leaf(Group {
                 keys,
                 active,
@@ -157,6 +158,7 @@ fn join(a: Option<Node>, b: Option<Node>, rows: bool, share: f32) -> Option<Node
     match (a, b) {
         (Some(x), Some(y)) => Some(Node {
             region: Default::default(),
+            role: Role::Ordinary,
             kind: Kind::Split {
                 rows,
                 share: share.clamp(0.05, 0.95),
@@ -239,23 +241,63 @@ fn convert(v: &Value, root: &Path, active: Option<&str>) -> Result<Snapshot> {
     let mut layout = tree(&v["DockLayout"], &mut groups);
     let left = num(&v["LeftWidth"], 1.).max(1.);
     let right = num(&v["RightWidth"], 1.).max(1.);
-    let columns = join(
-        groups.remove(&0),
-        groups.remove(&1),
-        false,
-        left / (left + right),
-    );
+    let free = layout.is_some();
+    let mut columns = [groups.remove(&0), groups.remove(&1)];
+    if !free {
+        let top = num(&v["PreviewTopShare"], 0.5);
+        for (id, dock) in &extra {
+            let Some(label) = dock["Corner"]
+                .as_str()
+                .filter(|s| matches!(*s, "TopLeft" | "BottomLeft" | "TopRight" | "BottomRight"))
+            else {
+                continue;
+            };
+            let slot = &mut columns[usize::from(label.ends_with("Right"))];
+            if slot
+                .as_ref()
+                .is_some_and(|n| matches!(n.role, Role::Corner { .. }))
+            {
+                continue;
+            }
+            if let Some(dock) = groups.remove(id) {
+                let bottom = label.starts_with("Bottom");
+                let mut rows = [Some(dock), Some(slot.take().unwrap_or_else(Node::vacant))];
+                if bottom {
+                    rows.swap(0, 1)
+                }
+                let [a, b] = rows;
+                *slot = join(a, b, true, top);
+                slot.as_mut().unwrap().role = Role::Corner { bottom };
+            }
+        }
+        if columns
+            .iter()
+            .flatten()
+            .any(|n| matches!(n.role, Role::Corner { .. }))
+        {
+            for slot in &mut columns {
+                slot.get_or_insert_with(Node::vacant);
+            }
+        }
+    }
+    let [first, second] = columns;
+    let columns = join(first, second, false, left / (left + right));
     layout = join(layout, columns, false, 0.5);
     for (id, d) in extra {
         if let Some(g) = groups.remove(&id) {
             let edge = d["Edge"].as_str().unwrap_or("Right");
             let rows = matches!(edge, "Top" | "Bottom");
             let share = num(&d["Share"], 0.5);
-            layout = if matches!(edge, "Top" | "Left") {
+            let outer = layout.is_some();
+            let first = matches!(edge, "Top" | "Left");
+            layout = if first {
                 join(Some(g), layout, rows, share)
             } else {
                 join(layout, Some(g), rows, 1. - share)
             };
+            if outer {
+                layout.as_mut().unwrap().role = Role::Outer { first }
+            }
         }
     }
     for (i, doc) in data.docs.iter_mut().enumerate() {
@@ -287,9 +329,11 @@ fn convert(v: &Value, root: &Path, active: Option<&str>) -> Result<Snapshot> {
     }
     Ok(Snapshot {
         version: 1,
+        window: placement::Placement::legacy(v),
         documents: data.docs,
         chats: data.chats,
         layout: Layout {
+            free,
             root: layout,
             focused: selected,
         },
@@ -329,6 +373,34 @@ pub(super) fn load(root: &Path, entry: &Path, active: Option<&str>) -> Result<Op
 mod tests {
     use super::*;
     use serde_json::json;
+    #[::core::prelude::v1::test]
+    fn corner_docks_import_with_shared_row_height() -> Result<()> {
+        let old = json!({"Entry":"C:\\Old\\a.tex","MainEntries":["C:\\Old\\a.tex","C:\\Old\\b.tex"],
+        "LeftTabs":["C:\\Old\\a.tex"],"PreviewTopShare":0.64,
+        "PreviewDocks":[
+            {"Corner":"TopLeft","Edge":"Top","Tabs":["@texeed:preview"]},
+            {"Corner":"BottomRight","Edge":"Bottom","Tabs":["@texeed:preview:C:\\Old\\b.tex"]}
+        ]});
+        let mut snap = convert(&old, Path::new("C:\\New"), None)?;
+        snap.layout.remap(Some);
+        let Kind::Split {
+            rows: false,
+            children,
+            ..
+        } = snap.layout.root.unwrap().kind
+        else {
+            panic!()
+        };
+        for (i, col) in children.iter().enumerate() {
+            assert_eq!(col.role, Role::Corner { bottom: i == 1 });
+            assert_eq!(col.corner_share(), Some(0.64));
+            let Kind::Split { children, .. } = &col.kind else {
+                panic!()
+            };
+            assert!(matches!(&children[i].kind,Kind::Leaf(g) if g.active==Key::Preview(i)));
+        }
+        Ok(())
+    }
     #[::core::prelude::v1::test]
     fn moved_project_uses_names_once_and_rejects_escaping_sources() -> Result<()> {
         let old = json!({

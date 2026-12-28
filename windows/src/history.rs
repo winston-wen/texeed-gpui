@@ -1,6 +1,8 @@
 //! The root directory identifies a project even when its name changes.
 use super::*;
 mod legacy;
+mod placement;
+pub(crate) use placement::Frame;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{fs, path::Component};
@@ -98,6 +100,8 @@ struct Entry {
 #[derive(Serialize, Deserialize)]
 struct Snapshot {
     version: u32,
+    #[serde(default)]
+    window: Option<placement::Placement>,
     documents: Vec<Entry>,
     #[serde(default)]
     chats: Vec<String>,
@@ -176,6 +180,7 @@ impl Workspace {
         }
         let record = Snapshot {
             version: 1,
+            window: self.frame.saved,
             documents,
             chats: self.ai.ids(),
             layout: self.layout.clone(),
@@ -302,6 +307,7 @@ impl Workspace {
                 Some(Key::Source(i))
             }
         });
+        self.frame.restore(record.window, w, cx);
         self.layout = record.layout;
         // A Markdown launch path can be a background tab in a restored TeX
         // group. Preserve the editor that supplied the composer context.

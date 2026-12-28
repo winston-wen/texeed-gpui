@@ -95,7 +95,7 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
-        if(existsSync(join(state,'legacy-test'))){
+        if(existsSync(join(state,'legacy-test'))||existsSync(join(state,'mention-test'))){
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{id:'answer',type:'message',role:'assistant',content:[{type:'output_text',text:'收到。'}]}]}})+'\n\n');
             return;
@@ -329,6 +329,32 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='mention'||action==='mention-sent'){
+        const file='@"notes folder/lesson.txt"',folder='@"notes folder/"';
+        const tokens=entries=>entries.map(e=>e.__texeed_mention_token_v1);
+        const draft='abc@lesson '+file+' '+folder+' @exer @lesson.md ';
+        if(action==='mention'){
+            assert.equal(header.Draft,draft);
+            assert.deepEqual(tokens(header.Entries),[file,folder,'@lesson.md']);
+            assert.equal(header.Entries[2].AttachmentSelection??header.Entries[2].Selected,false);
+            assert.deepEqual(header.Entries.map(e=>e.Files[0].ReferenceKind),['file','directory','file']);
+        }else{
+            assert.equal(Turns.length,2);
+            assert.equal(Turns[0].Question,draft.trim());
+            assert.deepEqual(tokens(Turns[0].SentAnnotations),[file,folder]);
+            assert.deepEqual(tokens(header.Entries),[undefined]);
+            assert.equal(header.Entries[0].AttachmentSelection??header.Entries[0].Selected,false);
+            const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+            assert.equal(requests.length,2);
+            const [first,later]=requests.map(r=>JSON.stringify(r.input));
+            assert(first.includes('edited after selection') && first.includes('[已选目录首层]'));
+            assert(!later.includes('edited after selection') && !later.includes('[本轮文件引用'));
+            assert(!first.includes('# File') && !later.includes('# File'));
+            assert.equal(Turns[1].Question,'follow up');
+        }
+        console.log('Verified '+action+' references and draft state.');
+        process.exit(0);
+    }
     if(action==='find'){
         assert.equal(book.ActiveConversationId,'c1');
         assert.deepEqual(Turns.slice(0,3).map(t=>t.Collapsed),[true,false,true]);

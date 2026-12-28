@@ -915,21 +915,36 @@ impl Workspace {
                     .child(
                         h_flex()
                             .items_end()
-                            .child(div().flex_1().min_w_0().child({
-                                let input = editor(&chat.composer, cx)
-                                    .appearance(false)
-                                    .bordered(false)
-                                    .aria_label("AI 对话输入");
-                                if self.settings.replace_currency_symbols {
-                                    div()
-                                        .relative()
-                                        .child(input)
-                                        .child(crate::typing::composer_layer(&chat.composer))
-                                        .into_any_element()
-                                } else {
-                                    input.into_any_element()
-                                }
-                            }))
+                            .child(
+                                div()
+                                    .relative()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .capture_action(cx.listener(
+                                        move |ws, _: &input::Undo, _, cx| ws.mention_replay(i, cx),
+                                    ))
+                                    .capture_action(cx.listener(
+                                        move |ws, _: &input::Redo, _, cx| ws.mention_replay(i, cx),
+                                    ))
+                                    .children(self.mention_menu(i, cx))
+                                    .child({
+                                        let input = editor(&chat.composer, cx)
+                                            .appearance(false)
+                                            .bordered(false)
+                                            .aria_label("AI 对话输入");
+                                        if self.settings.replace_currency_symbols {
+                                            div()
+                                                .relative()
+                                                .child(input)
+                                                .child(crate::typing::composer_layer(
+                                                    &chat.composer,
+                                                ))
+                                                .into_any_element()
+                                        } else {
+                                            input.into_any_element()
+                                        }
+                                    }),
+                            )
                             .child(
                                 v_flex()
                                     .w(px(56.))

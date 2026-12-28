@@ -117,6 +117,14 @@ struct Index {
     limit: bool,
 }
 
+pub(in crate::ai) fn mention_catalog(root: &Path) -> Result<Vec<(String, bool)>> {
+    Ok(discover(root, ".", 8)?
+        .entries
+        .into_iter()
+        .map(|e| (e.name, e.kind == Kind::Directory))
+        .collect())
+}
+
 fn discover(root: &Path, start: &str, depth: usize) -> Result<Index> {
     let mut index = Index::default();
     let mut visited = 0;

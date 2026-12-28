@@ -14,9 +14,11 @@ mod form;
 mod grading;
 mod graph;
 mod host;
+mod json_text;
 mod library;
 mod live;
 mod marks;
+mod mention;
 mod models;
 mod oauth;
 mod paste;
@@ -63,6 +65,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    mentions: mention::State,
     search: Option<find::Search>,
     details: HashMap<(usize, usize), activity::Details>,
     grants: std::collections::HashSet<String>,
@@ -361,6 +364,7 @@ impl Workspace {
         queue::restore(b, i);
         let composer = cx.new(|cx| {
             EditorState::new(w, cx)
+                .auto_close(false)
                 .line_number(true)
                 .soft_wrap(true)
                 .default_value(text(&b.header(i)["Draft"]).to_string())
@@ -368,14 +372,14 @@ impl Workspace {
         let sub = cx.subscribe_in(
             &composer,
             w,
-            move |this, e, event: &input::InputEvent, _, cx| {
-                if matches!(event, input::InputEvent::Change) {
-                    let draft = e.read(cx).value().to_string();
-                    let book = this.ai.book.as_mut().unwrap();
-                    if text(&book.header(i)["Draft"]) != draft {
-                        book.edit_header(i)["Draft"] = json!(draft);
-                        this.save_chat_later(cx)
-                    }
+            move |this, e, event: &input::InputEvent, w, cx| {
+                if this
+                    .ai
+                    .chats
+                    .get(&i)
+                    .is_some_and(|chat| &chat.composer == e)
+                {
+                    this.composer_event(i, event, w, cx);
                 }
             },
         );
@@ -386,6 +390,7 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                mentions: Default::default(),
                 search: None,
                 details: Default::default(),
                 grants: Default::default(),

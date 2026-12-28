@@ -7,6 +7,7 @@ use std::{
     sync::LazyLock,
 };
 mod files;
+pub(super) use files::mention_catalog;
 mod shell;
 mod write;
 

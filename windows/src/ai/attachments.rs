@@ -1,6 +1,7 @@
 //! Uploaded files are immutable. A path reference grants read access to the
 //! selected object or subtree, evaluated again on each tool call.
 use super::*;
+mod inline;
 use anyhow::{Context as _, ensure};
 use base64::{
     Engine as _,
@@ -62,11 +63,38 @@ pub(super) fn take_selected(
             validate_entry(e)?;
             sent.push(e.clone())
         } else {
-            kept.push(e.clone())
+            let mut entry = e.clone();
+            if confirm.is_none() {
+                mention::detach(&mut entry);
+            }
+            kept.push(entry)
         }
     }
     ensure!(sent.len() <= 20, "一次最多提交 20 条附件。");
     Ok((sent, kept))
+}
+
+pub(super) fn validate_batch(prompt: &str, entries: &[Value], forms: &[Value]) -> Result<()> {
+    let mut chars = prompt.encode_utf16().count();
+    let mut images = 0;
+    for e in entries {
+        chars += text(&e["Question"]).encode_utf16().count()
+            + text(&e["AnswerAnchor"]["Quote"]).encode_utf16().count();
+        for source in array(&e["Sources"]) {
+            chars += text(&source["Text"]).encode_utf16().count();
+        }
+        for b in array(&e["PdfBlocks"]) {
+            images += text(&b["ImageBase64"]).len()
+        }
+    }
+    for s in forms {
+        chars += form::describe(s).encode_utf16().count() + 100
+    }
+    ensure!(
+        entries.len() <= 20 && chars <= 80000 && images <= 24_000_000,
+        "每批最多 20 个问题、8 万字符和约 18 MB 截图，请分批提交。"
+    );
+    Ok(())
 }
 
 pub(super) fn validate_entry(e: &Value) -> Result<()> {
@@ -265,6 +293,7 @@ impl Item {
 }
 
 pub(super) struct Catalog {
+    current: HashSet<String>,
     items: Vec<Item>,
     dir: PathBuf,
 }
@@ -280,14 +309,19 @@ impl Catalog {
     pub fn from_history<'a>(turns: impl Iterator<Item = &'a Value>, q: &Value) -> Self {
         let mut seen = HashSet::new();
         let mut items = vec![];
-        for turn in turns {
+        let mut current = HashSet::new();
+        let mut turns = turns.peekable();
+        while let Some(turn) = turns.next() {
+            let last = turns.peek().is_none();
+            let replies = array(&turn["InputReplies"]);
             let entries = array(&turn["SentAnnotations"])
                 .iter()
-                .chain(
-                    array(&turn["InputReplies"])
+                .map(|entry| (entry, replies.is_empty()))
+                .chain(replies.iter().enumerate().flat_map(|(n, r)| {
+                    array(&r["Files"])
                         .iter()
-                        .flat_map(|r| array(&r["Files"])),
-                )
+                        .map(move |entry| (entry, n + 1 == replies.len()))
+                }))
                 .chain(
                     array(&q["Items"])
                         .iter()
@@ -296,18 +330,25 @@ impl Catalog {
                                 && matches!(text(&m["State"]), "accepted" | "dispatching")
                                 && m["TargetTurnId"] == turn["Id"]
                         })
-                        .flat_map(|m| array(&m["Entries"])),
+                        .flat_map(|m| array(&m["Entries"]).iter().map(|e| (e, true))),
                 );
-            for entry in entries {
+            for (entry, active) in entries {
                 for (i, f) in array(&entry["Files"]).iter().enumerate() {
                     let item = Item::new(entry, i, f);
+                    if last && active && f["ReferenceKind"] == "file" {
+                        current.insert(item.handle.clone());
+                    }
                     if seen.insert(item.handle.clone()) {
                         items.push(item)
                     }
                 }
             }
         }
-        Self { items, dir: root() }
+        Self {
+            current,
+            items,
+            dir: root(),
+        }
     }
     pub fn enabled(&self) -> bool {
         !self.items.is_empty()
@@ -824,6 +865,19 @@ impl Workspace {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn batch_limit_counts_source_anchor_and_serialized_exercises() {
+        let entries =
+            [json!({"Question":"问","Sources":[{"Text":"文"}],"AnswerAnchor":{"Quote":"😀"}})];
+        let forms = [json!({"TurnId":"a","Values":{"text:q":"是"},"AmbiguousLegacy":{"a":"b"}})];
+        let form = form::describe(&forms[0]);
+        assert!(form.contains("\\u662F") && form.contains("请先向用户核对"));
+        let mut s = "x".repeat(80000 - 4 - form.encode_utf16().count() - 100);
+        validate_batch(&s, &entries, &forms).unwrap();
+        s.push('字');
+        assert!(validate_batch(&s, &entries, &forms).is_err());
+    }
+
     fn entry(id: &str, files: Vec<Value>) -> Value {
         json!({"Id":id,"EntryKind":"attachment","Files":files})
     }

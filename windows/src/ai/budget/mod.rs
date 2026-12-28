@@ -13,6 +13,13 @@ use summary::{Stage, summarize};
 use textual::{cost, record};
 type Status = futures_channel::mpsc::UnboundedSender<String>;
 const MEMORY: &str = "gpuiContextMemory";
+pub(super) fn inline_budget(window: Option<u64>, input: &[Value]) -> usize {
+    (Budget::new(window).limit / 2).saturating_sub(estimate(&record(input)))
+}
+pub(super) fn inline_cost(s: &str) -> usize {
+    cost(s).div_ceil(3)
+}
+
 fn estimate(s: &str) -> usize {
     cost(s).div_ceil(3) + 512
 }
@@ -98,6 +105,9 @@ impl History {
         }
         input.extend(send::history_input(&b.turns(i)[n..=n], queue));
         (input, history)
+    }
+    pub(super) fn current_start(&self) -> usize {
+        self.end(self.entries.len())
     }
     fn end(&self, n: usize) -> usize {
         if n == 0 { 0 } else { self.entries[n - 1].end }

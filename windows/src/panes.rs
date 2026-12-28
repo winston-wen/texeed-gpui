@@ -44,6 +44,87 @@ fn edge(b: Rect, pos: Pos, band: f32) -> Option<Edge> {
         band,
     )
 }
+fn corner_target(root: &Node, key: Key, owner: usize, pos: Pos, left: Pixels) -> Option<Target> {
+    let mut area = root.region.bounds.get();
+    if pos.x < left
+        || pos.x > area.right()
+        || pos.y < area.top()
+        || pos.y > area.bottom()
+        || (pos.x - left).min(area.right() - pos.x) >= px(12.)
+        || (pos.y - area.top()).min(area.bottom() - pos.y) >= px(12.)
+    {
+        return None;
+    }
+    let mut hit = root;
+    while let Kind::Split { children, .. } = &hit.kind {
+        let Some(next) = children
+            .iter()
+            .find(|n| n.region.bounds.get().contains(&pos))
+        else {
+            break;
+        };
+        hit = next;
+    }
+    if let Kind::Leaf(g) = &hit.kind
+        && (hit.region.id != owner || g.keys.len() > 1)
+        && g.strip.bounds().contains(&pos)
+        && (0..g.keys.len()).any(|i| {
+            g.strip
+                .bounds_for_item(i)
+                .is_some_and(|b| b.contains(&(pos - g.strip.offset())))
+        })
+    {
+        return None;
+    }
+    let mut base = root;
+    while let dock::Role::Outer { first } = base.role {
+        let Kind::Split {
+            children,
+            rows,
+            share,
+        } = &base.kind
+        else {
+            return None;
+        };
+        let dock = &children[usize::from(!first)];
+        if !matches!(&dock.kind,Kind::Leaf(g) if g.keys==[key]) {
+            area = portion(area, *rows, *share, !first);
+        }
+        base = &children[usize::from(first)];
+    }
+    if area.size.width < px(8.) || area.size.height < px(8.) {
+        return None;
+    }
+    let left = if let Kind::Split { share, .. } = &base.kind {
+        *share
+    } else {
+        0.5
+    };
+    let top = base.corner_share().unwrap_or(0.5);
+    let right = pos.x >= area.right() - px(12.);
+    let bottom = pos.y >= area.bottom() - px(12.);
+    let cue = portion(portion(area, false, left, !right), true, top, !bottom);
+    Some(Target {
+        id: root.region.id,
+        action: Drop::Corner { right, bottom },
+        cue,
+    })
+}
+fn portion(mut b: Rect, rows: bool, share: f32, first: bool) -> Rect {
+    let (size, start) = if rows {
+        (&mut b.size.height, &mut b.origin.y)
+    } else {
+        (&mut b.size.width, &mut b.origin.x)
+    };
+    let space = (*size - px(4.)).max(px(0.));
+    if first {
+        *size = space * share
+    } else {
+        *start += space * share + px(4.);
+        *size = space * (1. - share)
+    }
+    b
+}
 fn half(mut b: Rect, edge: Edge) -> Rect {
     if edge.rows() {
         let h = (b.size.height - px(4.)).max(px(0.)) / 2.;
@@ -91,10 +172,23 @@ impl Workspace {
     fn target(&self, key: Key, pos: Pos, shift: bool) -> Option<Target> {
         let root = self.layout.root.as_ref()?;
         let bounds = root.region.bounds.get();
+        let (owner, _) = self.layout.owner(key)?;
+        if key.preview()
+            && !self.layout.free
+            && root.supports_grid()
+            && let Some(target) = corner_target(
+                root,
+                key,
+                owner.id,
+                pos,
+                self.project.rail.bounds.get().left(),
+            )
+        {
+            return Some(target);
+        }
         if !bounds.contains(&pos) {
             return None;
         }
-        let (owner, _) = self.layout.owner(key)?;
         if key.preview()
             && shift
             && let Some(side) = edge(bounds, pos, 0.07)
@@ -112,7 +206,11 @@ impl Workspace {
                 .find(|n| n.region.bounds.get().contains(&pos))?;
         }
         let Kind::Leaf(g) = &node.kind else {
-            return None;
+            return Some(Target {
+                id: node.region.id,
+                action: Drop::Fill,
+                cue: node.region.bounds.get(),
+            });
         };
         let id = node.region.id;
         let bounds = node.region.bounds.get();
@@ -167,9 +265,14 @@ impl Workspace {
             return;
         };
         let b = node.region.bounds.get();
+        let linked = matches!(node.role, dock::Role::Corner { .. });
         if let Kind::Split { rows, share, .. } = &mut node.kind {
             let (offset, len, min) = if *rows {
-                (pos.y - b.top(), b.size.height, 95.)
+                (
+                    pos.y - b.top(),
+                    b.size.height,
+                    if linked { 52. } else { 95. },
+                )
             } else {
                 (pos.x - b.left(), b.size.width, 135.)
             };
@@ -177,6 +280,10 @@ impl Workspace {
             if space > 0. {
                 let minimum = (min / space).clamp(0.05, 0.45);
                 *share = ((f32::from(offset) - 2.) / space).clamp(minimum, 1. - minimum);
+                if linked {
+                    let top = *share;
+                    self.layout.root.as_mut().unwrap().resize_corners(top);
+                }
             }
         }
     }
@@ -587,6 +694,7 @@ impl Workspace {
                     .size_full(),
             );
         match &n.kind {
+            Kind::Vacant => view.bg(p.bg).into_any_element(),
             Kind::Leaf(g) => {
                 let key = g.active;
                 let body = match key {
@@ -645,14 +753,44 @@ impl Workspace {
                     cell.style().flex_grow = Some(weight);
                     cell
                 };
+                let axis_rows = *rows;
+                let region = n.region.clone();
+                let focus = region.divider.get_or_init(|| cx.focus_handle()).clone();
                 let split = div()
                     .id(("split", id))
+                    .track_focus(&focus)
+                    .tab_index(0)
+                    .on_key_down(cx.listener(move |ws, e: &KeyDownEvent, w, cx| {
+                        let delta = match (axis_rows, e.keystroke.key.as_str()) {
+                            (true, "up") | (false, "left") => -10.,
+                            (true, "down") | (false, "right") => 10.,
+                            _ => return,
+                        };
+                        let Some(node) = ws.layout.root.as_mut().and_then(|r| r.node(id)) else {
+                            return;
+                        };
+                        let Kind::Split { share, .. } = node.kind else {
+                            return;
+                        };
+                        let b = region.bounds.get();
+                        let mut pos = b.center();
+                        if axis_rows {
+                            pos.y = b.top() + (b.size.height - px(4.)) * share + px(2. + delta);
+                        } else {
+                            pos.x = b.left() + (b.size.width - px(4.)) * share + px(2. + delta);
+                        }
+                        ws.resize(id, pos);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        cx.notify()
+                    }))
                     .flex_shrink_0()
                     .bg(p.line)
                     .hover(move |d| d.bg(p.accent))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
+                        cx.listener(move |this, _, w, cx| {
+                            focus.focus(w, cx);
                             this.gesture = Some(Gesture::Resize(id));
                             cx.stop_propagation()
                         }),

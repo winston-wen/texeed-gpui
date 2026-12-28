@@ -1,5 +1,6 @@
 # Run the real modal pickers on a private desktop. Never switch desktops or
 # inject keyboard input into another application.
+param([switch]$PlacementOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=(Resolve-Path "$root/target/debug/texeed-gpui.exe").Path
@@ -49,10 +50,17 @@ public static class PickerTest {
         int p; int t=GetWindowThreadProcessId(w,out p);
         return GetGUIThreadInfo(t,ref info)&&info.owner==w&&(info.flags&8)!=0;
     }
-    public static int Start(string desktop,string path,string dir){
+    [DllImport("user32")] static extern bool GetWindowRect(IntPtr w,out Rect bounds);
+    [DllImport("user32")] public static extern bool IsZoomed(IntPtr w);
+    [DllImport("user32")] public static extern IntPtr SetThreadDpiAwarenessContext(IntPtr context);
+    public static int[] Geometry(IntPtr w){
+        Rect b; if(!GetWindowRect(w,out b))throw new InvalidOperationException();
+        return new[]{b.left,b.top,b.right-b.left,b.bottom-b.top};
+    }
+    public static int Start(string desktop,string path,string dir,string file=""){
         Startup s=new Startup();s.cb=Marshal.SizeOf(s);s.desktop=desktop;
         Info i;
-        if(!CreateProcess(path,new StringBuilder("\""+path+"\""),IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,dir,ref s,out i))throw new System.ComponentModel.Win32Exception();
+        if(!CreateProcess(path,new StringBuilder("\""+path+"\""+(file.Length>0?" \""+file+"\"":"")),IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,dir,ref s,out i))throw new System.ComponentModel.Win32Exception();
         CloseHandle(i.process);CloseHandle(i.thread);return i.id;
     }
     public static IntPtr Find(IntPtr d,int app,string title){
@@ -90,6 +98,53 @@ function Wait-PickerWindow([string]$Title){
 }
 try{
     $env:TEXEED_GPUI_HOME=$dir
+    if($PlacementOnly){
+        $dpictx=[PickerTest]::SetThreadDpiAwarenessContext(-4)
+        try{
+            New-Item -ItemType Directory "$dir/placement" |Out-Null
+            $file=Join-Path $dir 'placement/test.md'
+            Set-Content $file '# 窗口位置'
+            foreach($mode in 'seed','normal','maximized','fullscreen','return','restore','both','returnMax','restoreMax'){
+                $wantMax=$mode -in 'maximized','both','returnMax','restoreMax'
+                $wantFull=$mode -in 'fullscreen','both'
+                if($mode -in 'normal','maximized','fullscreen','both'){
+                    $layout=Get-ChildItem "$dir/layouts/*.json"|Select-Object -First 1
+                    $data=Get-Content $layout.FullName -Raw |ConvertFrom-Json -AsHashtable
+                    $data.window=@{normal=@(45,58,920,596);maximized=$wantMax;fullscreen=$wantFull}
+                    $data|ConvertTo-Json -Depth 30|Set-Content $layout.FullName -Encoding utf8NoBOM
+                }
+                $proc=[Diagnostics.Process]::GetProcessById([PickerTest]::Start($name,$exe,$dir,$file))
+                [void]$proc.Handle
+                $main=Wait-PickerWindow 'placement — TeXeed'
+                Start-Sleep -Milliseconds 1400
+                $scale=[PickerTest]::GetDpiForWindow($main)/96
+                $actual=@([PickerTest]::Geometry($main)|ForEach-Object {$_/$scale})
+                $max=[PickerTest]::IsZoomed($main)
+                "Placement $mode, zoomed=$max, DIP $actual"
+                if($wantFull -or $mode -in 'return','returnMax'){
+                    if($actual[2] -le 920 -or $actual[3] -le 596){throw 'Fullscreen not restored'}
+                }
+                if($mode -in 'return','returnMax'){
+                    [void][PickerTest]::PostMessage($main,256,122,1)
+                    [void][PickerTest]::PostMessage($main,257,122,-1073741823)
+                    Start-Sleep -Milliseconds 1100
+                    $actual=@([PickerTest]::Geometry($main)|ForEach-Object {$_/$scale})
+                }
+                if($mode -in 'normal','return','restore'){
+                    foreach($j in 0..3){if([Math]::Abs($actual[$j]-@(45,58,920,596)[$j]) -gt 1){throw "Wrong $mode bounds $actual"}}
+                }
+                if($wantMax -and !$wantFull -and ![PickerTest]::IsZoomed($main)){throw 'Did not restore maximized state'}
+                [void][PickerTest]::PostMessage($main,16,0,0)
+                if(!$proc.WaitForExit(5000) -or $proc.ExitCode -ne 0){throw 'Placement fixture failed to exit'}
+                if($mode -ne 'seed'){
+                    $saved=(Get-Content $layout.FullName -Raw|ConvertFrom-Json).window
+                    if(($saved.normal -join ',') -ne '45,58,920,596'){throw "Lost normal rectangle in $mode $($saved.normal)"}
+                    if($saved.fullscreen -ne $wantFull -or $saved.maximized -ne $wantMax){throw "Wrong saved $mode placement $saved"}
+                }
+            }
+        }finally{[void][PickerTest]::SetThreadDpiAwarenessContext($dpictx)}
+        return
+    }
     $proc=[Diagnostics.Process]::GetProcessById([PickerTest]::Start($name,$exe,$dir))
     [void]$proc.Handle
     $main=Wait-PickerWindow 'TeXeed'

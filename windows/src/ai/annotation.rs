@@ -61,6 +61,7 @@ impl Notes {
 pub(super) fn targets(layout: &dock::Layout, preferred: usize) -> Vec<usize> {
     fn collect(node: &dock::Node, out: &mut Vec<usize>) {
         match &node.kind {
+            dock::Kind::Vacant => (),
             dock::Kind::Leaf(g) => out.extend(
                 g.keys
                     .iter()

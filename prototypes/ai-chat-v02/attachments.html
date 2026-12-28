@@ -16,6 +16,11 @@ button.primary{background:var(--accent);color:var(--bg)}#pending{border-top:1px 
 #picker{background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px;inset:auto;margin:0}
 #picker button{display:block;background:transparent;border:0;width:100%;text-align:left}#picker button:hover{background:var(--line)}
 #message{background:var(--code);border-radius:5px;padding:6px 10px}#bar{color:var(--accent);display:flex;align-items:center;gap:10px}#bar:after{content:'';flex:1;height:1px;background:var(--line)}
+footer{position:relative}
+#paths{position:absolute;bottom:100%;left:10px;min-width:260px;max-width:min(520px,95%);max-height:220px;overflow:auto;border:1px solid var(--line);border-radius:5px;background:var(--panel);color:var(--ink);padding:4px;box-shadow:0 6px 14px #0002}
+#paths button{display:block;width:100%;height:26px;padding:0 8px;font-size:13px;text-align:left;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:0;background:none}
+#paths [aria-selected=true]{background:color-mix(in srgb,var(--accent) 16%,var(--panel))}
+#paths button:hover{background:var(--line)}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　附件作答<a href="index.html">返回会话表单</a><a style="margin-right:16px" href="paste.html">粘贴图片</a></header>
@@ -27,7 +32,7 @@ button.primary{background:var(--accent);color:var(--bg)}#pending{border-top:1px 
 <p id="outcome"></p><div id="messages"></div>
 </main>
 <div id="pending"></div>
-<footer><textarea rows="3" aria-label="AI 对话输入"></textarea>
+<footer><div role="listbox" aria-label="引用项目路径" id="paths" hidden></div><textarea rows="3" placeholder="输入 @ 引用演示项目中的路径" aria-controls="paths" aria-autocomplete="list" aria-label="AI 对话输入"></textarea>
 <section><button id="add">＋</button><aside>本地交互演示，仅保存文件名和草稿</aside><button id="submit" class="primary">发送</button></section></footer>
 <div id="picker" popover><button>上传文件</button><button>引用文件</button><button>引用文件夹</button></div>
 <input type="file" hidden multiple>
@@ -78,14 +83,94 @@ function status(){
   $('#submit').textContent=sendable||state.answer||state.ended?'发送':'停止';
   $('#submit').disabled=!sendable&&Boolean(state.answer||state.ended);
 }
-$('textarea').value=state.draft;
-$('textarea').oninput=e=>{state.draft=e.target.value;save();status()};
-$('textarea').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.repeat){e.preventDefault();if($('#submit').textContent==='发送')$('#submit').click()}};
+const editor=$('textarea'), paths=$('#paths'), removed=[];
+const project=['notes folder/','sections/','exercise.md','lesson.md','main.tex','notes folder/lesson.txt','sections/method.tex'];
+let start=0,index=0,options=[];
+editor.value=state.draft;
+function close(){paths.hidden=true;editor.removeAttribute('aria-activedescendant')}
+function highlight(){
+  [...paths.children].forEach((el,i)=>el.setAttribute('aria-selected',i===index));
+  editor.setAttribute('aria-activedescendant','path-'+index);
+  paths.children[index]?.scrollIntoView({block:'nearest'});
+}
+function choose(n){
+  const name=options[n],token='@'+(/\s/u.test(name)?'"'+name+'"':name);
+  editor.setSelectionRange(start,editor.selectionStart);
+  // Let the browser keep the replacement in its native undo history.
+  if(document.execCommand('insertText',false,token+' ')){
+    state.items.push({token,name,form:false,on:true});
+    save();render();
+  }
+  close();
+}
+function match(){
+  const left=editor.value.slice(0,editor.selectionStart);
+  start=left.lastIndexOf('@');
+  if(start<0||start&&!/[\s([]/u.test(left[start-1]))return close();
+  let q=left.slice(start+1);
+  if(q.startsWith('"')){
+    q=q.slice(1);if(/["\r\n]/u.test(q))return close();
+  }else if(/\s/u.test(q))return close();
+  options=project.filter(s=>s.replace(/\/$/u,'').includes(q.replaceAll('\\','/').toLowerCase())).slice(0,12);
+  if(!options.length)return close();
+  index=0;paths.replaceChildren();
+  options.forEach((s,i)=>{
+    const b=document.createElement('button');
+    b.id='path-'+i;b.textContent=s;b.tabIndex=-1;b.setAttribute('role','option');
+    b.onmousedown=e=>{e.preventDefault();choose(i)};
+    paths.append(b);
+  });
+  paths.hidden=false;highlight();
+}
+function count(text,token){
+  let i=0,n=0;
+  while((i=text.indexOf(token,i))>=0){
+    const end=i+token.length;
+    if((!i||/[\s([]/u.test(text[i-1]))&&(end===text.length||/[\s,.)\]]/u.test(text[end])))n++;
+    i=end;
+  }
+  return n;
+}
+editor.oninput=e=>{
+  const before=state.draft,after=editor.value,undo=['historyUndo','historyRedo'].includes(e.inputType);
+  for(const token of new Set(removed.map(r=>r.item.token))){
+    let more=count(after,token)-count(before,token);
+    if(more<=0)continue;
+    for(const record of removed.filter(r=>r.item.token===token)){
+      if(undo&&more--<=0)break;
+      if(undo)state.items.splice(record.i,0,record.item);
+      removed.splice(removed.indexOf(record),1);
+    }
+  }
+  const seen=new Map();
+  state.items=state.items.filter((item,i)=>{
+    if(!item.token)return true;
+    const n=(seen.get(item.token)||0)+1;seen.set(item.token,n);
+    if(n<=count(after,item.token))return true;
+    removed.push({item,i});return false;
+  });
+  state.draft=after;save();render();if(!e.isComposing)match();
+};
+editor.onblur=close;
+editor.onkeydown=e=>{
+  if(e.isComposing)return;
+  if(!paths.hidden&&!e.ctrlKey&&!e.shiftKey&&!e.metaKey&&!e.altKey){
+    if(e.key==='Escape'){e.preventDefault();close();return}
+    if(['ArrowDown','ArrowUp'].includes(e.key)){
+      e.preventDefault();index=Math.max(0,Math.min(options.length-1,index+(e.key==='ArrowDown'?1:-1)));highlight();return;
+    }
+    if(['Tab','Enter'].includes(e.key)){e.preventDefault();choose(index);return}
+  }
+  if(e.ctrlKey&&e.key==='Enter'&&!e.repeat){e.preventDefault();if($('#submit').textContent==='发送')$('#submit').click()}
+};
 $('#confirm').onclick=()=>{state.answer=consume(true);save();render()};
 $('#stop').onclick=()=>{state.ended=true;save();render()};
 $('#submit').onclick=()=>{
   if($('#submit').textContent==='停止')return $('#stop').click();
-  state.sent.push({draft:state.draft,items:consume(false)});$('textarea').value=state.draft='';save();render();
+  state.sent.push({draft:state.draft.trim(),items:consume(false)});
+  for(const item of state.items)delete item.token;
+  removed.length=0;editor.value=state.draft='';close();save();render();
 };
 render();
+if(location.hash==='#inspect' && !state.draft){editor.focus();editor.value='请核对 @les';match()}
 </script></html>

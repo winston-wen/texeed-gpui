@@ -322,6 +322,38 @@ impl Schema {
     }
 }
 
+// Count the .NET representation even when the connector supports compact UTF-8.
+// Submissions contain only string fields, maps and attachment name arrays.
+pub(super) fn describe(s: &Value) -> String {
+    use super::json_text::encoded;
+    fn write(v: &Value) -> String {
+        match v {
+            Value::String(s) => encoded(s),
+            Value::Array(a) => format!("[{}]", a.iter().map(write).collect::<Vec<_>>().join(",")),
+            Value::Object(m) => format!(
+                "{{{}}}",
+                m.iter()
+                    .map(|(k, v)| format!("{}:{}", encoded(k), write(v)))
+                    .collect::<Vec<_>>()
+                    .join(",")
+            ),
+            _ => v.to_string(),
+        }
+    }
+    let mut out = String::from(
+        "用户填写的回答控件（字段键使用 text: 单行、textarea: 多行、radio: 单选、checkbox: 多选加原始字段 id；空字符串表示未填写）：\n",
+    );
+    let fields = ["TurnId", "Values", "Attachments", "AmbiguousLegacy"]
+        .map(|key| format!("\"{key}\":{}", write(&s[key])));
+    out.push_str(&format!("{{{}}}", fields.join(",")));
+    if s["AmbiguousLegacy"]
+        .as_object()
+        .is_some_and(|a| !a.is_empty())
+    {
+        out.push_str("\nAmbiguousLegacy 中的旧值因多个不同类型的控件共用同一 ID 而无法确定归属，请先向用户核对，不要推断。");
+    }
+    out
+}
 #[cfg(test)]
 mod tests {
     use super::*;
