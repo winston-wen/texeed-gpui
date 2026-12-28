@@ -23,6 +23,9 @@ try {
         cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene priority -WaitMs 1800 -LightTheme -Probe keys
+    & "$PSScriptRoot/test-window.ps1" -Scene batch -WaitMs 1800 -LightTheme:$LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene reload -WaitMs 1800 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene command -WaitMs 1800 -LightTheme:$LightTheme
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme

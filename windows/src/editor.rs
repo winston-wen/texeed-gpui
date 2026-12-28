@@ -11,15 +11,42 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.switch(Destination::Open(path.to_path_buf(), separate), w, cx)
+    }
+    pub(super) fn switch(
+        &mut self,
+        target: Destination,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
         self.message.clear();
-        let path = std::path::absolute(path)?;
+        let reload = matches!(target, Destination::Reload);
+        let (path, separate) = match &target {
+            Destination::Open(path, separate) => (std::path::absolute(path)?, *separate),
+            Destination::Reload => {
+                let Some(tab) = self.tabs.get(self.primary_entry().unwrap_or(0)) else {
+                    return Ok(());
+                };
+                (tab.doc.path.clone(), true)
+            }
+        };
         let dir = path
             .parent()
             .ok_or_else(|| anyhow::anyhow!("无效的文档路径"))?;
+        let previous_root = self.project.root.clone();
+        let dir = if reload {
+            anyhow::ensure!(
+                latex::safe(&previous_root, &path),
+                "项目入口已失效或包含目录链接。"
+            );
+            previous_root.as_path()
+        } else {
+            dir
+        };
         let same_root = !self.tabs.is_empty()
             && (storage::same(dir, &self.project.root)
                 || (!separate && path.starts_with(&self.project.root)));
-        if same_root {
+        if same_root && !reload {
             if storage::markdown(&path) {
                 return self.open_source(&path, w, cx);
             }
@@ -36,15 +63,22 @@ impl Workspace {
             return Ok(());
         }
         let doc = Document::load(&path)?;
-        if !self.finish(Some((path.clone(), separate)), w, cx) {
+        if !self.finish(Some(target), w, cx) {
             return Ok(());
         }
-        let session = ai::Session::open(dir)?;
+        if !reload {
+            self.ai = ai::Session::open(dir)?;
+        }
         self.cancel_pointer();
-        self.ai = session;
+        self.navigation = None;
+        self.active = 0;
         self.tabs.clear();
         self.follow = Default::default();
         self.project = project::Project::new(dir, w, cx);
+        match watch::Monitor::start(dir, w, cx) {
+            Ok(monitor) => self.project.monitor = Some(monitor),
+            Err(e) => self.message = format!("无法监视项目文件。{e:#}"),
+        }
         if let Err(e) = self.settings(|s| s.visit(&path)) {
             self.message = format!("{e:#}")
         }
@@ -56,14 +90,22 @@ impl Workspace {
             self.history_writable = false;
             self.message = format!("无法恢复分栏，已保留原记录。{e:#}")
         }
+        match project::priority::load(dir) {
+            Ok(Some(priority)) => self.project.priority = priority,
+            Ok(None) => {}
+            Err(e) => self.message = format!("无法读取优先显示设置。{e:#}"),
+        }
         if storage::tex(&path) {
             let new_entry = !self.tabs[i].is_entry();
-            self.promote(i);
+            if new_entry || !reload {
+                self.promote(i);
+            }
             if self.layout.root.is_none() || new_entry {
                 self.layout.open(Key::Preview(i))
             }
         }
-        if self.layout.owner(Key::Source(i)).is_some() {
+        if self.layout.owner(Key::Source(i)).is_some() || (reload && self.layout.focused.is_some())
+        {
             self.focus_view(w, cx)
         } else {
             self.activate(Key::Source(i), w, cx)

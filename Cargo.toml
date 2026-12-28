@@ -9,6 +9,8 @@ name = "texeed-gpui"
 path = "windows/src/main.rs"
 
 [dependencies]
+notify="9"
+async-channel="2"
 libloading="0.8.9"
 lsp-types = "0.97"
 raw-window-handle = "0.6"

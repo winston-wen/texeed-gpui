@@ -1,9 +1,10 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','command','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop','follow','table','code','command'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'priority' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -151,12 +152,32 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','command','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
-    if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
+    if($Scene -in 'project','priority'){
+        $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
+        if($Scene -eq 'priority'){Set-Content "$fixture/path.txt" (Split-Path $project -Leaf)}
+    }
     New-Item $project -ItemType Directory -Force | Out-Null
     $file=Join-Path $project 'main.tex'
     Copy-Item "$root/windows/assets/new.tex" $file -Force
+    if($Scene -eq 'priority'){
+        $config.LivePreview=$false
+        Set-Content "$project/note.md" '# Priority'
+        $list="$project/.texeed/explorer.json"
+        if($Probe -eq 'keys'){Set-Content "$fixture/drop-test" 'Drop';Set-Content "$fixture/outside.md" '# Outside'}
+    }
+    if($Scene -eq 'batch'){
+        $config.LivePreview=$false
+        Set-Content "$project/part.tex" 'Chapter' -NoNewline
+        Set-Content "$project/second.tex" 'Another' -NoNewline
+        Set-Content "$project/note.md" 'Private' -NoNewline
+        Set-Content $file @('\documentclass{article}','\begin{document}','\input{part}','\input{second}','\end{document}')
+    }
+    if($Scene -eq 'reload'){
+        $config.LivePreview=$false
+        Set-Content $file 'Original' -NoNewline
+    }
     if($Scene -eq 'command'){
         $config.LivePreview=$false
         Set-Content "$fixture/command-test" 'keyboard'
@@ -273,7 +294,7 @@ if($Scene -eq 'rail'){
         (Get-Content "$project/main.tex" -Raw).Replace('A New Beginning','Second Document')|Set-Content "$project/other.tex"
         Set-Content "$project/note.md" '# 同一个项目' -Encoding utf8NoBOM
     }
-    $entry=if(!$Restore -or $Scene -eq 'index'){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
+    $entry=if(!$Restore -or $Scene -in 'index','priority'){'main.tex'}elseif($Probe -eq 'note'){'note.md'}else{'other.tex'}
     $startArgs.ArgumentList='"'+(Join-Path $project $entry)+'"'
 }
 $previousEnv=@($env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE)
@@ -338,6 +359,131 @@ try{
         Send-WindowKey 13
         Start-Sleep -Milliseconds 560
         Save-Frame 'dismissed'
+    }
+    if($Scene -eq 'priority' -and $Restore){
+        Start-Sleep -Milliseconds 560
+        Save-Frame restored
+        Send-WindowClick 110 150
+        Save-Frame activated
+    }
+    if($Scene -eq 'priority' -and !$Restore){
+        Send-WindowClick 20 94
+        Save-Frame files
+        Send-Drag 110 214 136 142 escape -Cancel
+        if(Test-Path $list){throw 'Priority changed on Escape'}
+        Send-Drag 110 214 450 170 away
+        if(Test-Path $list){throw 'Priority changed outside drop target'}
+        Send-Drag 110 214 136 142 pinned
+        if(((Get-Content $list -Raw|ConvertFrom-Json).PriorityFiles -join ',') -ne 'note.md'){ throw 'Drag did not pin' }
+        Send-WindowClick 110 150
+        Save-Frame opened
+        Send-Pointer 0x204 2 107 151
+        Send-Pointer 0x205 0 107 151
+        Save-Frame menu
+        Send-WindowClick 145 196
+        Save-Frame cleared
+        if(@((Get-Content $list -Raw|ConvertFrom-Json).PriorityFiles).Count){throw 'Unable to unpin'}
+        if($Probe -eq 'keys'){
+            Send-WindowClick 340 56
+            Send-WindowClick 489 251
+            Send-Pointer 0x200 0 93 148
+            Send-WindowKey 123
+            Send-Pointer 0x200 1 115 150
+            Start-Sleep -Milliseconds 410
+            Save-Frame dropping
+            Send-Pointer 0x202 0 115 150
+            Start-Sleep -Milliseconds 710
+            Save-Frame dropped
+            if(((Get-Content $list -Raw|ConvertFrom-Json).PriorityFiles -join ',') -ne 'note.md,main.tex'){ throw 'Unexpected external paths' }
+            Send-Pointer 0x200 0 350 412
+            Save-Frame selected
+        }
+    }
+    if($Scene -eq 'batch'){
+        Send-WindowClick 20 94
+        Send-WindowClick 399 92
+        Send-WindowKey 35
+        Send-ChatText '% Main'
+        Save-Frame main
+        Send-WindowClick 115 215
+        Send-WindowClick 385 112
+        Send-WindowKey 35
+        Send-ChatText ' draft'
+        Save-Frame note
+        Send-WindowClick 115 270
+        Send-WindowClick 399 92
+        Send-WindowKey 35
+        Send-ChatText ' section'
+        Save-Frame more
+        Send-WindowClick 115 242
+        Send-WindowClick 399 92
+        Send-WindowKey 35
+        Send-ChatText ' part'
+        Save-Frame part
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 4150
+        Save-Frame compiled
+        if(!(Get-Content $file -First 1).EndsWith('% Main') -or (Get-Content "$project/part.tex" -Raw) -cne 'Chapter part' -or (Get-Content "$project/second.tex" -Raw) -cne 'Another section'){throw 'TeX sources were not saved together'}
+        if((Get-Content "$project/note.md" -Raw) -cne 'Private'){throw 'Unrelated Markdown leaked into the build'}
+        Send-WindowClick 115 215
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 500
+        Save-Frame saved
+        if((Get-Content "$project/note.md" -Raw) -cne 'Private draft'){throw 'Missing independent Markdown edit'}
+        $sourceSaved=$true
+    }
+    if($Scene -eq 'reload'){
+        function Snapshot-Disk([string]$frame){
+            Start-Sleep -Milliseconds 510
+            Send-WindowKey 123
+            Copy-Item "$fixture/source.json" "$fixture/$frame.json" -Force
+            Save-Frame $frame
+        }
+        function Start-Reload {
+            Send-WindowClick 77 20
+            Send-WindowClick 128 204
+            Start-Sleep -Milliseconds 490
+        }
+        Set-Content "$project/external.tmp" 'Synchronized' -NoNewline
+        Move-Item -LiteralPath "$project/external.tmp" -Destination $file -Force
+        Start-Sleep -Milliseconds 1370
+        Snapshot-Disk sync
+        Send-WindowClick 399 92
+        Send-WindowKey 35
+        Send-ChatText ' Draft'
+        Set-Content $file 'External' -NoNewline
+        Start-Sleep -Milliseconds 1330
+        Snapshot-Disk dirty
+        Start-Reload
+        Save-Frame 'confirm'
+        Send-WindowKey 27
+        Snapshot-Disk cancel
+        Start-Reload
+        Send-WindowClick 768 162
+        Snapshot-Disk conflict
+        if((Get-Content $file -Raw) -cne 'External'){throw 'Overwrite during conflict'}
+        Start-Reload
+        Send-WindowClick 706 162
+        Snapshot-Disk discard
+        Send-WindowClick 399 92
+        Send-WindowKey 35
+        Send-ChatText ' Saved'
+        Start-Reload
+        Send-WindowClick 768 162
+        Start-Sleep -Milliseconds 940
+        Snapshot-Disk saved
+        function Assert-Reload([string]$name,[string]$text,[bool]$dirty,[string]$status=''){
+            $item=Get-Content "$fixture/$name.json" -Raw|ConvertFrom-Json
+            if($item.text -cne $text -or $item.dirty -ne $dirty -or !$item.status.Contains($status)){throw "Unexpected $name $item"}
+        }
+        Assert-Reload sync 'Synchronized' $false '已同步'
+        Assert-Reload dirty 'Synchronized Draft' $true '冲突'
+        Assert-Reload cancel 'Synchronized Draft' $true
+        Assert-Reload conflict 'Synchronized Draft' $true '未覆盖'
+        Assert-Reload discard 'External' $false
+        Assert-Reload saved 'External Saved' $false
+        if((Get-Content $file -Raw) -cne 'External Saved'){throw 'Failed to re-read saved text'}
+        $sourceSaved=$true
     }
     if($Scene -eq 'command'){
         function Snapshot-Completion([string]$frame){
@@ -1438,31 +1584,31 @@ try{
     }
     if($Scene -eq 'project'){
         Send-WindowClick 20 94
-        Send-Pointer 0x204 2 105 178
-        Send-Pointer 0x205 0 105 178
-        Send-WindowClick 157 194
+        Send-Pointer 0x204 2 105 242
+        Send-Pointer 0x205 0 105 242
+        Send-WindowClick 157 258
         Start-Sleep -Milliseconds 4400
         Save-Frame 'second'
         Send-WindowClick 100 91
         foreach($ch in 'PART'.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
         Start-Sleep -Milliseconds 300
         Save-Frame 'filter'
-        Send-WindowClick 130 150
+        Send-WindowClick 130 214
         Save-Frame 'shared'
         Send-WindowClick 607 55
         Save-Frame 'eye-second'
         Send-WindowClick 100 91
         Send-WindowKey 27
-        Send-WindowClick 113 122
+        Send-WindowClick 113 186
         Save-Frame 'expanded'
-        Send-WindowClick 130 178
+        Send-WindowClick 130 242
         Save-Frame 'solo'
         Send-WindowClick 697 55
         Save-Frame 'eye-first'
-        Send-Pointer 0x204 2 100 261
-        Send-Pointer 0x205 0 100 261
+        Send-Pointer 0x204 2 100 325
+        Send-Pointer 0x205 0 100 325
         Save-Frame 'file-menu'
-        Send-WindowClick 145 280
+        Send-WindowClick 145 344
         Save-Frame 'rename'
         foreach($ch in 'edited'.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
         Start-Sleep -Milliseconds 200
@@ -1470,20 +1616,20 @@ try{
         Send-WindowKey 13
         Start-Sleep -Milliseconds 450
         Save-Frame 'renamed'
-        Send-Pointer 0x204 2 100 206
-        Send-Pointer 0x205 0 100 206
-        Send-WindowClick 145 253
+        Send-Pointer 0x204 2 100 270
+        Send-Pointer 0x205 0 100 270
+        Send-WindowClick 145 317
         Save-Frame 'priority'
     }
     if($Scene -eq 'dock' -and !$Restore){
         Send-WindowClick 20 94
         Save-Frame 'files'
-        Send-WindowClick 110 178
+        Send-WindowClick 110 242
         Save-Frame 'source-only'
-        Send-Pointer 0x204 2 110 178
-        Send-Pointer 0x205 0 110 178
+        Send-Pointer 0x204 2 110 242
+        Send-Pointer 0x205 0 110 242
         Save-Frame 'entry-menu'
-        Send-WindowClick 154 194
+        Send-WindowClick 154 258
         Start-Sleep -Milliseconds 4000
         Save-Frame 'two'
         Send-Drag 320 56 603 56 cancel -Cancel
@@ -1491,7 +1637,7 @@ try{
         Send-Drag 870 56 510 110 upper
         Send-Drag 320 410 970 715 lower
         Send-Drag 740 300 785 300 resize
-        Send-WindowClick 110 150
+        Send-WindowClick 110 214
         Save-Frame 'markdown'
         Send-WindowClick 315 413
         Save-Frame 'four'
@@ -1552,7 +1698,7 @@ try{
         Send-Pointer 0x208 0 315 56
         Start-Sleep -Milliseconds 200
         Save-Frame 'hidden'
-        Send-WindowClick 110 122
+        Send-WindowClick 110 186
         Save-Frame 'returned'
         $early=(Get-Content $file -First 1).StartsWith(' ')
         Start-Sleep -Milliseconds 6100
@@ -1571,7 +1717,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'source','command' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'source','command','reload','batch' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
@@ -1737,6 +1883,11 @@ if($Scene -eq 'project'){
     $layout=Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1
     $saved=Get-Content $layout.FullName -Raw|ConvertFrom-Json
     if($saved.active_entry -ne 0 -or @($saved.documents|Where-Object entry).Count -ne 2 -or $saved.priority[0] -ne 'edited.md'){throw 'Entry or priority selection failed'}
+}
+if($Scene -eq 'priority' -and !$Restore -and $Probe -eq 'keys'){
+    & $PSCommandPath -Scene priority -WaitMs 1400 -Restore $state -LightTheme:$LightTheme -Probe keys
+    Compare-Region selected restored 0.045 0.144 0.18 0.102
+    Compare-Region restored activated 0.265 0.105 0.19 0.09 $false
 }
 if($Scene -eq 'ai' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify

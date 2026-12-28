@@ -1,4 +1,5 @@
 //! The explorer indexes metadata only. Source buffers are loaded on demand.
+pub mod priority;
 use super::*;
 use gpui_component::{
     Sizable,
@@ -53,6 +54,7 @@ fn catalog(root: &Path) -> Vec<File> {
 }
 #[derive(Default)]
 pub struct Project {
+    pub monitor: Option<watch::Monitor>,
     pub index: sidebar::Index,
     pub sidebar_width: f32,
     pub root: PathBuf,
@@ -63,7 +65,8 @@ pub struct Project {
     pub priority: Vec<PathBuf>,
     files: Vec<File>,
     expanded: HashSet<PathBuf>,
-    visible: Vec<(usize, bool)>,
+    visible: Vec<usize>,
+    pinned: Vec<usize>,
     query: String,
     filter: Option<Entity<InputState>>,
     subscription: Option<Subscription>,
@@ -129,15 +132,21 @@ impl Project {
                 }
             }
         }
-        for p in &self.priority {
-            let path = self.root.join(p);
-            if let Some(i) = self
+        self.pinned.clear();
+        if !self.priority.is_empty() {
+            let by_path = self
                 .files
                 .iter()
-                .position(|f| !f.dir && storage::same(&f.path, &path))
-                && (self.query.is_empty() || selected[i])
-            {
-                self.visible.push((i, true))
+                .enumerate()
+                .filter(|(_, f)| !f.dir)
+                .map(|(i, f)| (f.path.to_string_lossy().to_lowercase(), i))
+                .collect::<std::collections::HashMap<_, _>>();
+            for path in &self.priority {
+                if let Some(&i) =
+                    by_path.get(&self.root.join(path).to_string_lossy().to_lowercase())
+                {
+                    self.pinned.push(i)
+                }
             }
         }
         let mut pending = children
@@ -152,7 +161,7 @@ impl Project {
             if !self.query.is_empty() && !selected[i] {
                 continue;
             }
-            self.visible.push((i, false));
+            self.visible.push(i);
             if file.dir && (!self.query.is_empty() || self.expanded.contains(&file.path)) {
                 pending.extend(children[i].iter().rev())
             }
@@ -267,18 +276,6 @@ impl Workspace {
             });
         }));
     }
-    pub fn toggle_priority(&mut self, path: PathBuf, cx: &mut Context<Self>) -> Result<()> {
-        let relative = path.strip_prefix(&self.project.root)?.to_owned();
-        if self.project.priority(&path) {
-            self.project
-                .priority
-                .retain(|p| !storage::same(p, &relative))
-        } else {
-            self.project.priority.push(relative)
-        }
-        self.project.rebuild();
-        self.save_layout(cx)
-    }
     pub fn file_commands(&self, i: Option<usize>) -> Vec<(&'static str, Cmd, bool)> {
         let mut items = vec![];
         let file = i.and_then(|idx| self.project.files.get(idx));
@@ -307,9 +304,8 @@ impl Workspace {
         ));
         items
     }
-    fn file_row(&self, row: usize, cx: &Context<Self>) -> Stateful<Div> {
+    fn file_row(&self, i: usize, priority: bool, cx: &Context<Self>) -> Stateful<Div> {
         let p = self.p;
-        let (i, priority) = self.project.visible[row];
         let f = &self.project.files[i];
         let path = f.path.clone();
         let active = self
@@ -332,6 +328,14 @@ impl Workspace {
         };
         div()
             .id(("path", i * 2 + usize::from(priority)))
+            .when(!directory && !priority, |d| {
+                d.on_drag(
+                    priority::Link(path.clone(), p, Point::default()),
+                    |link, offset, _, cx| {
+                        cx.new(|_| priority::Link(link.0.clone(), link.1, offset))
+                    },
+                )
+            })
             .w_full()
             .flex()
             .items_center()
@@ -482,6 +486,7 @@ impl Workspace {
             .px_1()
             .child(header)
             .child(search)
+            .child(self.priority_panel(cx))
             .when(rows == 0, |d| {
                 d.child(
                     div()
@@ -501,7 +506,9 @@ impl Workspace {
                     "files",
                     rows,
                     cx.processor(|this, range: Range<usize>, _, cx| {
-                        range.map(|row| this.file_row(row, cx)).collect::<Vec<_>>()
+                        range
+                            .map(|row| this.file_row(this.project.visible[row], false, cx))
+                            .collect::<Vec<_>>()
                     }),
                 )
                 .track_scroll(&self.project.scroll)

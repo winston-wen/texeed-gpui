@@ -90,7 +90,7 @@ mod tests {
             std::fs::write(&file, &input)?;
             let mut d = Document::load(&file)?;
             assert_eq!(d.text, "A🌱\n文字\n");
-            d.save("A🌱\n下一行\n")?;
+            crate::storage::save_batch(dir.path(), [(&mut d, "A🌱\n下一行\n".into())])?;
             assert_eq!(std::fs::read(&file)?, encoding.encode("A🌱\r\n下一行\r\n"));
         }
         Ok(())

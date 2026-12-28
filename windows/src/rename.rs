@@ -149,9 +149,11 @@ impl Workspace {
             t.revision += 1;
             t.failed = t.pdf.is_some();
         }
+        let mut priority_changed = false;
         for p in &mut self.project.priority {
             if storage::same(&self.project.root.join(&*p), old) {
                 p.set_file_name(name);
+                priority_changed = true;
             }
         }
         for t in &mut self.tabs {
@@ -164,6 +166,11 @@ impl Workspace {
             }
         }
         self.message = format!("已重命名：{name}");
+        if priority_changed
+            && let Err(e) = project::priority::save(&self.project.root, &self.project.priority)
+        {
+            self.message.push_str(&format!(" · 优先显示暂未保存 {e:#}"))
+        }
         if self
             .settings
             .recent_projects

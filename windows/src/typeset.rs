@@ -282,24 +282,22 @@ impl Workspace {
         }
         let Some(entry) = self.entry_for(index) else {
             if manual {
-                self.tabs[index].save(cx)?;
+                self.save_sources(SaveScope::Document(index), cx)?;
                 w.set_window_title(&self.caption())
             }
             return Ok(());
         };
-        if index != entry {
-            self.tabs[index].save(cx)?;
-        }
-        let tab = &mut self.tabs[entry];
+        let tab = &self.tabs[entry];
         let path = tab.doc.path.clone();
         if let Some(active) = &self.building {
-            if active.path != path || active.revision != tab.revision {
+            if active.path != path || active.revision != tab.revision || self.tabs[index].dirty {
                 self.pending.push(path, manual)
             }
             return Ok(());
         }
+        self.save_sources(SaveScope::Compile, cx)?;
+        let tab = &mut self.tabs[entry];
         tab.timer = None;
-        tab.save(cx)?;
         let revision = tab.revision;
         let source = tab.doc.text.clone();
         let root = self.project.root.clone();

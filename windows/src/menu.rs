@@ -391,6 +391,11 @@ impl Workspace {
             );
         }
         let mut cmd = None;
+        if k == "escape" && cx.stop_active_drag(w) {
+            cx.stop_propagation();
+            cx.notify();
+            return;
+        }
         if k == "escape" && (self.gesture.is_some() || self.tab_menu.is_some()) {
             self.cancel_pointer();
         } else if k == "escape" && self.clear_filter(w, cx) {

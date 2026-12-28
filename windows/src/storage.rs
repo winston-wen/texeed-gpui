@@ -96,6 +96,12 @@ impl Settings {
     }
 }
 pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
+    let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
+    temp.write_all(data)?;
+    temp.as_file().sync_all()?;
+    persist(temp, path)
+}
+fn persist(temp: NamedTempFile, path: &Path) -> Result<()> {
     // MoveFileExW also needs the extended path when the parent is short
     // but the final filename (e.g. a reading position) crosses MAX_PATH.
     #[cfg(windows)]
@@ -111,10 +117,8 @@ pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
     };
     #[cfg(windows)]
     let path = extended.as_deref().unwrap_or(path);
-    let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
-    temp.write_all(data)?;
-    temp.as_file().sync_all()?;
-    temp.persist(path)?;
+    // PersistError owns the temporary file. Release it before returning the error.
+    temp.persist(path).map_err(|e| e.error)?;
     Ok(())
 }
 
@@ -187,6 +191,7 @@ pub fn create(path: &Path) -> Result<()> {
 
 // Retain original bytes for external change detection and untouched line endings.
 pub struct Document {
+    pub writes: u64,
     pub path: PathBuf,
     disk: Vec<u8>,
     encoding: crate::encoding::Encoding,
@@ -194,6 +199,9 @@ pub struct Document {
     pub text: String,
 }
 impl Document {
+    pub fn identical(&self, other: &Self) -> bool {
+        self.disk == other.disk
+    }
     pub fn load(path: &Path) -> Result<Self> {
         let path = std::path::absolute(path)?;
         ensure!(editable(&path), "文件类型不支持");
@@ -208,33 +216,111 @@ impl Document {
         let text = source.replace("\r\n", "\n");
         Ok(Self {
             path,
+            writes: 0,
             disk,
             text,
             encoding,
             crlf,
         })
     }
-    pub fn save(&mut self, text: &str) -> Result<()> {
-        if text == self.text {
-            return Ok(());
-        }
-        let original = fs::read(&self.path)?;
+    fn unchanged(&self, root: &Path, expected: &[u8]) -> Result<()> {
         ensure!(
-            original == self.disk,
-            "文件已在外部修改，保留当前编辑内容，未覆盖磁盘文件。"
+            crate::latex::safe(root, &self.path),
+            "保存路径不在项目中或包含链接。"
         );
-        ensure!(!self.path.is_symlink(), "无法直接替换符号链接");
-        let disk = if self.crlf {
-            self.encoding
-                .encode(&text.replace("\r\n", "\n").replace('\n', "\r\n"))
-        } else {
-            self.encoding.encode(text)
-        };
-        replace(&self.path, &disk)?;
-        self.disk = disk;
-        self.text = text.to_string();
+        ensure!(
+            self.path.metadata()?.len() == expected.len() as u64
+                && fs::read(&self.path)? == expected,
+            "文件已在外部修改，保留当前编辑内容，未覆盖磁盘文件。{}",
+            self.path.display()
+        );
         Ok(())
     }
+}
+
+struct Staged<'a> {
+    doc: &'a mut Document,
+    text: String,
+    bytes: Vec<u8>,
+    file: Option<NamedTempFile>,
+}
+impl Staged<'_> {
+    fn install(&mut self, root: &Path) -> Result<()> {
+        self.doc.unchanged(root, &self.doc.disk)?;
+        persist(self.file.take().unwrap(), &self.doc.path)
+            .with_context(|| format!("无法替换 {}", self.doc.path.display()))?;
+        Ok(())
+    }
+    fn rollback(&self, root: &Path) -> Result<()> {
+        self.doc.unchanged(root, &self.bytes)?;
+        replace(&self.doc.path, &self.doc.disk)
+    }
+}
+
+// The filesystem has no cross-file atomic rename. Validate the complete
+// batch first, then recheck each destination immediately before replacing it.
+// On error, undo our own writes only where no later writer intervened.
+pub fn save_batch<'a>(
+    root: &Path,
+    edits: impl IntoIterator<Item = (&'a mut Document, String)>,
+) -> Result<()> {
+    let mut saves = vec![];
+    let mut seen = HashSet::new();
+    for (doc, text) in edits {
+        if text == doc.text {
+            continue;
+        }
+        ensure!(
+            seen.insert(doc.path.to_string_lossy().to_lowercase()),
+            "重复的保存路径。"
+        );
+        doc.unchanged(root, &doc.disk)?;
+        let bytes = if doc.crlf {
+            doc.encoding
+                .encode(&text.replace("\r\n", "\n").replace('\n', "\r\n"))
+        } else {
+            doc.encoding.encode(&text)
+        };
+        ensure!(
+            bytes.len() <= 8 * 1024 * 1024,
+            "文本文件不能超过 8 MB。{}",
+            doc.path.display()
+        );
+        let mut file = tempfile::Builder::new()
+            .prefix(".texeed-")
+            .suffix(".tmp")
+            .tempfile_in(doc.path.parent().unwrap())?;
+        file.write_all(&bytes)?;
+        file.as_file().sync_all()?;
+        saves.push(Staged {
+            doc,
+            text,
+            bytes,
+            file: Some(file),
+        });
+    }
+    for i in 0..saves.len() {
+        if let Err(e) = saves[i].install(root) {
+            let mut failed = vec![];
+            for previous in saves[..i].iter().rev() {
+                if let Err(reason) = previous.rollback(root) {
+                    failed.push(format!("{} ({reason:#})", previous.doc.path.display()))
+                }
+            }
+            ensure!(
+                failed.is_empty(),
+                "{e:#}。以下文件无法恢复，已保留编辑内容。{}",
+                failed.join("、")
+            );
+            return Err(e);
+        }
+    }
+    for s in saves {
+        s.doc.writes += 1;
+        s.doc.disk = s.bytes;
+        s.doc.text = s.text;
+    }
+    Ok(())
 }
 pub fn project_file(root: &Path, name: &str) -> Result<PathBuf> {
     let dir = root.join(".texeed");
@@ -297,16 +383,48 @@ mod tests {
         Ok(())
     }
     #[::core::prelude::v1::test]
+    fn batch_conflict_and_locked_second_file_preserve_both_drafts() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let tmp = tempfile::tempdir()?;
+        let root = tmp.path();
+        let (a, b) = (root.join("main.tex"), root.join("child.tex"));
+        fs::write(&a, "A")?;
+        fs::write(&b, "B")?;
+        let (mut first, mut second) = (Document::load(&a)?, Document::load(&b)?);
+        let mut save = || {
+            save_batch(
+                root,
+                [(&mut first, "一".into()), (&mut second, "二".into())],
+            )
+        };
+        fs::write(&b, "外部")?;
+        assert!(save().is_err());
+        assert_eq!(fs::read_to_string(&a)?, "A");
+        assert_eq!(fs::read_to_string(&b)?, "外部");
+        fs::write(&b, "B")?;
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&b)?;
+        let err = save().unwrap_err();
+        assert!(err.to_string().contains("无法替换"));
+        assert_eq!(fs::read_to_string(&a)?, "A");
+        assert_eq!(fs::read_to_string(&b)?, "B");
+        assert_eq!(fs::read_dir(root)?.count(), 2);
+        drop(lock);
+        save()?;
+        assert_eq!(fs::read_to_string(a)?, "一");
+        assert_eq!(fs::read_to_string(b)?, "二");
+        Ok(())
+    }
+    #[::core::prelude::v1::test]
     fn original_encoding_and_conflict() -> Result<()> {
         let tmp = tempfile::tempdir()?;
         let p = tmp.path().join("测试.MD");
         fs::write(&p, "\u{feff}稿\r\n一")?;
         let mut d = Document::load(&p)?;
         assert_eq!(d.text, "稿\n一");
-        d.save("稿\n二")?;
+        save_batch(tmp.path(), [(&mut d, "稿\n二".into())])?;
         assert_eq!(fs::read_to_string(&p)?, "\u{feff}稿\r\n二");
         fs::write(&p, "三")?;
-        assert!(d.save("四").is_err());
+        assert!(save_batch(tmp.path(), [(&mut d, "四".into())]).is_err());
         assert_eq!(fs::read_to_string(&p)?, "三");
         Ok(())
     }

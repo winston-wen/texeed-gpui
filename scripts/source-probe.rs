@@ -56,9 +56,21 @@ if k == "f2" {
     cx.stop_propagation();
     return;
 }
+if k=="f12"&&std::path::Path::new("drop-test").is_file(){
+    let root=self.project.root.clone();
+    let paths=ExternalPaths([root.join("note.md"),root.join("note.md"),root.join("main.tex"),root.join(".texeed"),root.parent().unwrap().join("outside.md")].into_iter().collect());
+    w.defer(cx,move|w,cx|{
+        let position=w.mouse_position();
+        for event in [FileDropEvent::Entered{position,paths},FileDropEvent::Pending{position}]{
+            w.dispatch_event(PlatformInput::FileDrop(event),cx);
+        }
+    });
+    cx.stop_propagation();
+    return
+}
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
-    let sample = serde_json::json!({"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
+    let sample = serde_json::json!({"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return;

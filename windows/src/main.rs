@@ -33,6 +33,7 @@ mod synctex;
 mod syntax;
 mod typeset;
 mod typing;
+mod watch;
 mod welcome;
 mod zoom;
 
@@ -236,12 +237,16 @@ impl Tab {
             .to_string_lossy()
             .into_owned()
     }
-    fn save(&mut self, cx: &App) -> Result<()> {
-        let value = self.editor.read(cx).value();
-        self.doc.save(&value)?;
-        self.dirty = false;
-        Ok(())
-    }
+}
+enum SaveScope {
+    All,
+    Document(usize),
+    Compile,
+}
+#[derive(Clone)]
+enum Destination {
+    Open(PathBuf, bool),
+    Reload,
 }
 struct Workspace {
     confirming: bool,
@@ -276,6 +281,41 @@ struct Workspace {
 }
 
 impl Workspace {
+    fn save_sources(&mut self, scope: SaveScope, cx: &App) -> Result<()> {
+        let mut batch = vec![];
+        for (i, t) in self.tabs.iter().enumerate() {
+            if !t.dirty {
+                continue;
+            }
+            let include = match scope {
+                SaveScope::All => true,
+                SaveScope::Document(n) => i == n,
+                SaveScope::Compile => {
+                    !storage::markdown(&t.doc.path)
+                        || self.tabs.iter().any(|e| {
+                            e.inputs
+                                .as_ref()
+                                .is_some_and(|set| set.contains(&t.doc.path))
+                        })
+                }
+            };
+            if include {
+                batch.push(i)
+            }
+        }
+        let mut edits = vec![];
+        let mut next = batch.iter().copied().peekable();
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if next.next_if_eq(&i).is_some() {
+                edits.push((&mut t.doc, t.editor.read(cx).value().to_string()))
+            }
+        }
+        storage::save_batch(&self.project.root, edits)?;
+        for i in batch {
+            self.tabs[i].dirty = false
+        }
+        Ok(())
+    }
     fn caption(&self) -> String {
         if self.tabs.is_empty() {
             return "TeXeed".into();
@@ -302,7 +342,7 @@ impl Workspace {
     // application is mutably borrowed (e.g. a blinking text cursor).
     fn confirm_changes(
         &mut self,
-        target: Option<(PathBuf, bool)>,
+        target: Option<Destination>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -330,18 +370,16 @@ impl Workspace {
                                 if idx == 0 {
                                     return;
                                 }
-                                if idx == 2 {
-                                    for t in this.tabs.iter_mut().filter(|t| t.dirty) {
-                                        if let Err(e) = t.save(cx) {
-                                            this.message = format!("无法保存。{e:#}");
-                                            cx.notify();
-                                            return;
-                                        }
-                                    }
+                                if idx == 2
+                                    && let Err(e) = this.save_sources(SaveScope::All, cx)
+                                {
+                                    this.message = format!("无法保存。{e:#}");
+                                    cx.notify();
+                                    return;
                                 }
                                 this.discard = idx == 1;
-                                if let Some((path, separate)) = &next {
-                                    if let Err(e) = this.open(path, *separate, w, cx) {
+                                if let Some(target) = &next {
+                                    if let Err(e) = this.switch(target.clone(), w, cx) {
                                         this.message = format!("{e:#}")
                                     }
                                 } else if this.finish(None, w, cx) {
@@ -365,7 +403,7 @@ impl Workspace {
     }
     fn finish(
         &mut self,
-        target: Option<(PathBuf, bool)>,
+        target: Option<Destination>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
@@ -378,6 +416,7 @@ impl Workspace {
             cx.notify();
             return false;
         }
+        self.stop_build();
         if !self.discard && self.tabs.iter().any(|t| t.dirty) {
             if !self.confirming {
                 self.confirm_changes(target, w, cx)
@@ -391,7 +430,6 @@ impl Workspace {
             return false;
         }
         self.cancel_pointer();
-        self.stop_build();
         true
     }
     fn settings(&mut self, edit: impl FnOnce(&mut Settings)) -> Result<()> {
@@ -479,7 +517,7 @@ impl Workspace {
             Cmd::Visit(path) => self.open(&path, true, w, cx)?,
             Cmd::File(path) => self.open_source(&path, w, cx)?,
             Cmd::Entry(path) => self.open(&path, false, w, cx)?,
-            Cmd::Refresh => self.scan_directory(cx),
+            Cmd::Refresh => self.switch(Destination::Reload, w, cx)?,
             Cmd::Reveal(path) => project::reveal(&path)?,
             Cmd::Rename(path) => self.rename_prompt(path, w, cx),
             Cmd::Priority(path) => self.toggle_priority(path, cx)?,
@@ -613,6 +651,7 @@ impl Workspace {
 impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_index(cx);
+        self.resume_external(cx);
         let size = w.viewport_size();
         let width: f32 = size.width.into();
         let narrow = width < NARROW;
