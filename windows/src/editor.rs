@@ -503,10 +503,10 @@ impl Workspace {
                                         if let Some(pdf) = &t.pdf {
                                             let anchor = t.pages.zoom.pending.take();
                                             if let Some(anchor) = anchor {
-                                                t.pages.restore(
+                                                t.pages.restore_after_layout(
                                                     &pdf.pages,
                                                     this.settings.auto_width_maximum_cm,
-                                                    Some(anchor),
+                                                    anchor,
                                                 );
                                             }
                                             t.pages.refresh(w, cx);
@@ -585,14 +585,11 @@ impl Workspace {
                         div()
                             .relative()
                             .overflow_hidden()
-                            .child(
-                                pages::raster(
-                                    page.path.clone(),
-                                    self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
-                                )
-                                .size_full(),
-                            )
-                            .children(tab.pages.highlight.and_then(|m| m.layer(n, page.points))),
+                            .child(pages::raster(
+                                page,
+                                self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
+                            ))
+                            .children(tab.pages.highlight.and_then(|m| m.layer(n, page))),
                     )
                 })),
         );

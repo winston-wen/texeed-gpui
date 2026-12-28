@@ -219,7 +219,7 @@ fn validate_page_input() {
 }
 
 // Only the preview pixels change. Keep PDF exports and the cached source raster in original colors.
-struct DarkPage;
+
 const fn ramp(paper: u16, ink: u16) -> [u8; 256] {
     let mut result = [0; 256];
     let mut i = 0;
@@ -241,30 +241,147 @@ fn recolor(pixels: &mut [u8]) {
         pixel[2] = R[r as usize];
     }
 }
-impl Asset for DarkPage {
-    type Source = PathBuf;
-    type Output = Result<Arc<RenderImage>, ImageCacheError>;
-    fn load(path: PathBuf, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
-        Self::decode(path)
+// Cache only visible tiles and their recent neighbours. A key never retains
+// PDF bytes. The renderer upgrades the weak document when its job starts.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+struct TileKey {
+    generation: u64,
+    page: usize,
+    style: typeset::Display,
+    dark: bool,
+    region: pdfium::Tile,
+}
+#[derive(Clone)]
+struct Request {
+    key: TileKey,
+    doc: std::sync::Weak<pdfium::Document>,
+    geometry: Arc<pdfium::Geometry>,
+}
+impl std::hash::Hash for Request {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.key.hash(state)
     }
 }
-impl DarkPage {
-    async fn decode(path: PathBuf) -> Result<Arc<RenderImage>, ImageCacheError> {
-        let mut pixels = image::open(path)
-            .map_err(|e| ImageCacheError::Image(Arc::new(e)))?
-            .into_rgba8();
-        recolor(pixels.as_mut());
-        Ok(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
+#[derive(Default)]
+struct Tiles {
+    entries: std::collections::VecDeque<Request>,
+    pixels: usize,
+}
+impl Global for Tiles {}
+struct Loader;
+impl Asset for Loader {
+    type Source = Request;
+    type Output = Option<Arc<RenderImage>>;
+    fn load(request: Request, _: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+        Self::decode(request)
     }
 }
-pub fn raster(path: PathBuf, dark: bool) -> Img {
-    if dark {
-        img(move |w: &mut Window, cx: &mut App| w.use_asset::<DarkPage>(&path, cx))
-    } else {
-        img(path)
+impl Loader {
+    async fn decode(request: Request) -> Option<Arc<RenderImage>> {
+        let doc = request.doc.upgrade()?;
+        let key = request.key;
+        let crop = match key.style {
+            typeset::Display::Full => &request.geometry.full,
+            typeset::Display::Edge => &request.geometry.edge,
+            typeset::Display::Compressed => &request.geometry.compressed,
+        };
+        let mut data = doc.render(key.page, crop, key.region).ok()?;
+        if key.dark {
+            for pixel in data.as_chunks_mut::<4>().0 {
+                pixel.swap(0, 2)
+            }
+            recolor(&mut data);
+        }
+        let [w, h] = key.region.size;
+        let pixels = image::RgbaImage::from_raw(w as u32, h as u32, data)?;
+        Some(Arc::new(RenderImage::new(vec![image::Frame::new(pixels)])))
     }
 }
-
+impl Request {
+    fn area(&self) -> usize {
+        self.key.region.size.iter().product()
+    }
+    fn image(self, w: &mut Window, cx: &mut App) -> Option<Arc<RenderImage>> {
+        let cache = cx.default_global::<Tiles>();
+        if let Some(n) = cache.entries.iter().position(|r| r.key == self.key) {
+            cache.entries.remove(n);
+        } else {
+            cache.pixels += self.area()
+        }
+        cache.entries.push_back(self.clone());
+        let mut remove = vec![];
+        while (cache.pixels > 24_000_000 || cache.entries.len() > 192) && cache.entries.len() > 1 {
+            let old = cache.entries.pop_front().unwrap();
+            cache.pixels -= old.area();
+            remove.push(old)
+        }
+        for old in remove {
+            if let Some(Some(image)) = cx.fetch_asset::<Loader>(&old) {
+                cx.drop_image(image, Some(w))
+            }
+            cx.remove_asset::<Loader>(&old);
+        }
+        w.use_asset::<Loader>(&self, cx).flatten()
+    }
+}
+pub fn raster(page: &typeset::Page, dark: bool) -> impl IntoElement {
+    let doc = Arc::downgrade(&page.doc);
+    let geometry = page.geometry.clone();
+    let generation = page.generation;
+    let index = page.index;
+    let style = page.style;
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, cx| {
+            let visible = w.content_mask().bounds.intersect(&bounds);
+            if visible.size.width <= px(0.) || visible.size.height <= px(0.) {
+                return;
+            }
+            let scale = w.scale_factor();
+            let extent = [bounds.size.width, bounds.size.height]
+                .map(|p| (f32::from(p) * scale).round().max(1.) as usize);
+            const STEP: usize = 1024;
+            let indices = |lo: Pixels, hi: Pixels, origin: Pixels, limit: usize| {
+                let a = (f32::from(lo - origin) * scale) as usize / STEP * STEP;
+                let b = ((f32::from(hi - origin) * scale).ceil() as usize).min(limit);
+                (a..b).step_by(STEP)
+            };
+            let paper = if dark { 0x2c2525 } else { 0xffffff };
+            w.paint_quad(fill(bounds, rgb(paper)));
+            for y in indices(visible.top(), visible.bottom(), bounds.top(), extent[1]) {
+                for x in indices(visible.left(), visible.right(), bounds.left(), extent[0]) {
+                    let [tw, th] = [(extent[0] - x).min(STEP), (extent[1] - y).min(STEP)];
+                    let region = pdfium::Tile {
+                        extent,
+                        origin: [x, y],
+                        size: [tw, th],
+                    };
+                    let key = TileKey {
+                        generation,
+                        page: index,
+                        style,
+                        dark,
+                        region,
+                    };
+                    let request = Request {
+                        key,
+                        doc: doc.clone(),
+                        geometry: geometry.clone(),
+                    };
+                    let Some(data) = request.image(w, cx) else {
+                        continue;
+                    };
+                    let area = Bounds::new(
+                        bounds.origin + point(px(x as f32 / scale), px(y as f32 / scale)),
+                        size(px(tw as f32 / scale), px(th as f32 / scale)),
+                    );
+                    let _ = w.paint_image(area, area, Corners::default(), data, 0, false);
+                }
+            }
+        },
+    )
+    .size_full()
+}
 #[::core::prelude::v1::test]
 fn dark_palette_preserves_alpha_and_channel_order() {
     let mut pixels = [0, 0, 0, 255, 255, 255, 255, 255, 0, 255, 255, 42];

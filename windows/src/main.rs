@@ -1,10 +1,12 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod crop;
 mod dock;
 mod history;
 mod latex;
 mod panes;
+mod pdfium;
 mod project;
 mod rail;
 mod rename;

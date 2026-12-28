@@ -3,9 +3,10 @@ $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 Push-Location (Split-Path $PSScriptRoot)
 try {
-    foreach($exe in 'cargo','rustc','xelatex','pdftocairo','synctex'){
+    foreach($exe in 'cargo','rustc','xelatex','synctex'){
         Get-Command $exe | Select-Object Name,Source | Format-Table
     }
+    & "$PSScriptRoot/install-pdfium.ps1"
     cargo fmt --check
     cargo clippy --locked --all-targets -- -D warnings
     cargo build --locked

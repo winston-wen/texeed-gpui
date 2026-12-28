@@ -14,28 +14,57 @@ use std::{
 };
 use tempfile::TempDir;
 
-const DPI: u32 = 120;
+#[derive(Clone, Copy, Hash, PartialEq, Eq)]
+pub enum Display {
+    Full,
+    Edge,
+    Compressed,
+}
+impl Display {
+    pub fn from_settings(s: &Settings) -> Self {
+        match (s.auto_crop_pdf, s.compress_pdf_whitespace) {
+            (false, _) => Self::Full,
+            (true, false) => Self::Edge,
+            (true, true) => Self::Compressed,
+        }
+    }
+}
+#[derive(Clone)]
 pub struct Page {
-    pub path: PathBuf,
-    pub ratio: f32,
+    pub doc: Arc<pdfium::Document>,
+    pub generation: u64,
+    pub index: usize,
+    pub style: Display,
+    pub geometry: Arc<pdfium::Geometry>,
     pub points: Size<f32>,
+    pub ratio: f32,
 }
 impl Page {
-    fn read(path: PathBuf) -> Result<Self> {
-        let mut header = [0; 24];
-        fs::File::open(&path)?.read_exact(&mut header)?;
-        ensure!(header.starts_with(b"\x89PNG\r\n\x1a\n"), "预览图片无效");
-        let width = u32::from_be_bytes(header[16..20].try_into().unwrap());
-        let height = u32::from_be_bytes(header[20..24].try_into().unwrap());
-        ensure!(width != 0 && height != 0, "预览尺寸无效");
-        Ok(Self {
-            path,
-            ratio: width as f32 / height as f32,
-            points: size(
-                width as f32 * 72. / DPI as f32,
-                height as f32 * 72. / DPI as f32,
-            ),
-        })
+    pub fn crop(&self) -> &crop::Crop {
+        match self.style {
+            Display::Full => &self.geometry.full,
+            Display::Edge => &self.geometry.edge,
+            Display::Compressed => &self.geometry.compressed,
+        }
+    }
+    fn set_style(&mut self, style: Display) {
+        self.style = style;
+        let c = self.crop();
+        self.points = size(c.width, c.height);
+        self.ratio = self.points.width / self.points.height;
+    }
+    pub fn source(&self, normalized: [f32; 2]) -> [f32; 2] {
+        let crop = self.crop();
+        let [x, y] = crop.source([normalized[0] * crop.width, normalized[1] * crop.height]);
+        [x / self.geometry.full.width, y / self.geometry.full.height]
+    }
+    pub fn visible(&self, normalized: [f32; 2]) -> [f32; 2] {
+        let crop = self.crop();
+        let [x, y] = crop.visible([
+            normalized[0] * self.geometry.full.width,
+            normalized[1] * self.geometry.full.height,
+        ]);
+        [x / crop.width, y / crop.height]
     }
 }
 pub struct Pdf {
@@ -44,6 +73,13 @@ pub struct Pdf {
     pub generation: u64,
     pub pages: Vec<Page>,
     _dir: TempDir,
+}
+impl Pdf {
+    pub fn set_style(&mut self, style: Display) {
+        for page in &mut self.pages {
+            page.set_style(style)
+        }
+    }
 }
 pub type StopSignal = Arc<AtomicBool>;
 // One queued job per entry. New input postpones only automatic work.
@@ -188,37 +224,32 @@ pub fn compile(
         log.push_str(&execute(&mut cmd, stop, dir.path())?);
     }
     ensure!(file.is_file(), "未生成 PDF");
-    execute(
-        Command::new(tools.find("pdftocairo").context("未找到 pdftocairo.exe")?)
-            .current_dir(dir.path())
-            .args(["-png", "-r", &DPI.to_string()])
-            .arg(&file)
-            .arg("page"),
-        stop,
-        dir.path(),
-    )?;
-    let mut pages = fs::read_dir(dir.path())?
-        .filter_map(|r| r.ok().map(|e| e.path()))
-        .filter(|p| {
-            p.extension().is_some_and(|e| e == "png")
-                && p.file_name()
-                    .unwrap()
-                    .to_string_lossy()
-                    .starts_with("page-")
-        })
-        .collect::<Vec<_>>();
-    pages.sort_by_key(|p| {
-        p.file_stem().unwrap().to_string_lossy()[5..]
-            .parse::<usize>()
-            .unwrap_or_default()
-    });
-    ensure!(!pages.is_empty(), "PDF 无法预览");
+    let (doc, count) = pdfium::Document::open(&file)?;
+    let layouts = fs::read_to_string(file.with_extension("texeed-layout"))
+        .map(|data| crop::layouts(&data, count))
+        .unwrap_or_default();
+    let generation = GENERATION.fetch_add(1, Ordering::Relaxed);
+    let mut pages = Vec::with_capacity(count);
+    for index in 0..count {
+        ensure!(!stop.load(Ordering::Acquire), "已停止编译");
+        let geometry = Arc::new(doc.analyze(index, layouts.get(index).copied())?);
+        let points = size(geometry.full.width, geometry.full.height);
+        pages.push(Page {
+            doc: doc.clone(),
+            geometry,
+            index,
+            generation,
+            points,
+            ratio: points.width / points.height,
+            style: Display::Full,
+        });
+    }
     Ok((
         Pdf {
             file,
             revision: 0,
-            generation: GENERATION.fetch_add(1, Ordering::Relaxed),
-            pages: pages.into_iter().map(Page::read).collect::<Result<_>>()?,
+            generation,
+            pages,
             _dir: dir,
         },
         log,
@@ -297,6 +328,10 @@ impl Workspace {
                     match result {
                         Ok((mut pdf, log)) => {
                             pdf.revision = revision;
+                            pdf.set_style(Display::from_settings(&this.settings));
+                            if let Some(before) = &tab.pdf {
+                                tab.pages.zoom.pending = tab.pages.remember(&before.pages);
+                            }
                             tab.pages.highlight = None;
                             tab.pages.reset_count(pdf.pages.len(), w, cx);
                             tab.pdf = Some(pdf);
@@ -437,7 +472,7 @@ mod tests {
         assert_eq!(q.next(), None);
     }
     #[::core::prelude::v1::test]
-    #[ignore = "requires TeX Live with pdftocairo"]
+    #[ignore = "requires TeX Live with PDFium"]
     fn direct_engine_paths() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let source = dir.path().join("paper.tex");
@@ -463,7 +498,7 @@ mod tests {
         Ok(())
     }
     #[::core::prelude::v1::test]
-    #[ignore = "requires TeX Live with pdftocairo"]
+    #[ignore = "requires TeX Live with PDFium"]
     fn xelatex_round_trip() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("新建 文档.tex");
@@ -471,7 +506,42 @@ mod tests {
         let (pdf, _) = compile(&path, &StopSignal::default(), 2, "")?;
         assert!(fs::read(&pdf.file)?.starts_with(b"%PDF-"));
         assert_eq!(pdf.pages.len(), 1);
-        assert!(fs::read(&pdf.pages[0].path)?.starts_with(b"\x89PNG"));
+        let first = &pdf.pages[0];
+        assert!(first.geometry.compressed.width < first.points.width);
+        assert!(first.geometry.compressed.height < first.geometry.edge.height);
+        assert!(first.geometry.edge.height < first.points.height);
+        let crop = &first.geometry.compressed;
+        let extent = [801, 429];
+        let tile = |origin, size| {
+            first.doc.render(
+                0,
+                crop,
+                pdfium::Tile {
+                    extent,
+                    origin,
+                    size,
+                },
+            )
+        };
+        let whole = tile([0, 0], extent)?;
+        assert!(whole.as_chunks::<4>().0.iter().any(|px| px[0] < 125));
+        for (x, y) in [
+            (150, 210),
+            (166, 211),
+            (0, 210),
+            (150, 0),
+            (230, 70),
+            (310, 190),
+        ] {
+            let part = tile([x, y], [407, 216])?;
+            for (n, line) in part.as_chunks::<{ 407 * 4 }>().0.iter().enumerate() {
+                let base = 4 * ((y + n) * 801 + x);
+                assert!(
+                    line == &whole[base..base + line.len()],
+                    "图块 ({x},{y}) 第 {n} 行不匹配"
+                );
+            }
+        }
         assert!(pdf.file.with_extension("synctex.gz").exists());
         assert_eq!(fs::read_dir(dir.path())?.count(), 1);
         Ok(())

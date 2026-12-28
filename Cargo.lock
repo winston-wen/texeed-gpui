@@ -5780,6 +5780,7 @@ dependencies = [
  "gpui-kit-assets",
  "gpui_platform",
  "image",
+ "libloading",
  "markdown",
  "regex",
  "reqwest",

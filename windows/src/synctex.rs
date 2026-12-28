@@ -19,17 +19,28 @@ pub struct Marker {
     rect: Bounds<f32>,
 }
 impl Marker {
-    pub fn layer(self, page: usize, points: Size<f32>) -> Option<Div> {
+    fn mapped(self, sheet: &typeset::Page) -> Self {
+        let c = sheet.crop();
+        let [x, y] = c.visible([self.rect.left(), self.rect.top()]);
+        let [r, b] = c.visible([self.rect.right(), self.rect.bottom()]);
+        Self {
+            page: self.page,
+            rect: Bounds::new(point(x, y), size(r - x, b - y)),
+        }
+    }
+    pub fn layer(self, page: usize, sheet: &typeset::Page) -> Option<Div> {
+        let points = sheet.points;
         if page != self.page {
             return None;
         }
+        let marker = self.mapped(sheet);
         Some(
             div()
                 .absolute()
-                .left(relative(self.rect.left() / points.width))
-                .top(relative(self.rect.top() / points.height))
-                .w(relative(self.rect.size.width / points.width))
-                .h(relative(self.rect.size.height / points.height))
+                .left(relative(marker.rect.left() / points.width))
+                .top(relative(marker.rect.top() / points.height))
+                .w(relative(marker.rect.size.width / points.width))
+                .h(relative(marker.rect.size.height / points.height))
                 .min_w(px(30.))
                 .min_h(px(12.))
                 .border_1()
@@ -162,9 +173,10 @@ impl Tab {
                     (position.x - rect.left()) / rect.size.width * size.width,
                     (position.y - rect.top()) / rect.size.height * size.height,
                 );
+                let [x, y] = pdf.pages[page].crop().source([at.x, at.y]);
                 return Some(Hit {
                     page,
-                    at,
+                    at: point(x, y),
                     generation: pdf.generation,
                 });
             }
@@ -180,6 +192,7 @@ impl Tab {
 
         let viewport = scroll.bounds();
         let pt = pdf.pages[m.page].points;
+        let m = m.mapped(&pdf.pages[m.page]);
         let y = rect.top() + rect.size.height * (m.rect.top() / pt.height);
         let max = scroll.max_offset();
         let offset = (viewport.top() + viewport.size.height * 0.35 - y).clamp(-max.y, px(0.));

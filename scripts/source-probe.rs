@@ -18,7 +18,7 @@ if k=="f11"{
     let b=t.pages.paper_bounds(0,&pdf.pages).unwrap();
     let offset=t.pages.scroll.offset();
     let sample=serde_json::json!({"page":hit.map(|p|p.page),"x":hit.map(|p|p.at.x),"y":hit.map(|p|p.at.y),
-        "width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
+        "bands":pdf.pages[0].crop().bands.len(),"inset":pdf.pages[0].crop().left,"height":f32::from(b.size.height),"width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
     std::fs::write("page.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return

@@ -9,6 +9,7 @@ name = "texeed-gpui"
 path = "windows/src/main.rs"
 
 [dependencies]
+libloading="0.8.9"
 base64 = "0.22"
 futures-channel = "0.3"
 futures-util = "0.3"

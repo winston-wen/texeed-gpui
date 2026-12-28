@@ -1,0 +1,21 @@
+% Companion input for the preview. Report physical, per-page boxes in scaled TeX points.
+\makeatletter
+\ifdefined\AddToHook
+  \newwrite\TeXeedLayoutStream
+  \immediate\openout\TeXeedLayoutStream="\jobname.texeed-layout"
+  \immediate\write\TeXeedLayoutStream{TeXeed layout 1}
+  \AddToHook{shipout/after}[texeed/layout]{%
+    \begingroup
+    \dimen0=\oddsidemargin
+    \if@twoside\ifodd\c@page\else\dimen0=\evensidemargin\fi\fi
+    \advance\dimen0 by 1in \advance\dimen0 by \hoffset
+    \dimen2=\textwidth \dimen4=\paperwidth \dimen6=\paperheight
+    \dimen0=\dimexpr\dimen0*\mag/1000\relax
+    \dimen2=\dimexpr\dimen2*\mag/1000\relax
+    \dimen4=\dimexpr\dimen4*\mag/1000\relax
+    \dimen6=\dimexpr\dimen6*\mag/1000\relax
+    \immediate\write\TeXeedLayoutStream{\number\dimen4:\number\dimen6:\number\dimen0:\number\dimen2}%
+    \endgroup
+  }
+\fi
+\makeatother

@@ -188,7 +188,9 @@ impl Workspace {
                 }
             });
             self.tabs[i].pages.current = entry.page;
-            self.tabs[i].pages.zoom.manual = entry.manual_zoom.filter(|z| (0.2..=3.).contains(z));
+            self.tabs[i].pages.zoom.manual = entry
+                .manual_zoom
+                .filter(|z| (0.2..=if self.settings.auto_crop_pdf { 8. } else { 3. }).contains(z));
             self.tabs[i].pages.zoom.pending = entry.paper;
             self.tabs[i].pages.retained_width =
                 entry.width.filter(|n| (32.0..=32768.0).contains(n)).map(px);

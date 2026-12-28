@@ -67,7 +67,15 @@ impl pages::Navigation {
                 || (column - 2. * SIDE).max(1.).min(limit * 96. / 2.54) / max,
                 |z| z * DIPS_PER_POINT,
             )
-            .min(3. * DIPS_PER_POINT);
+            .min(
+                pages.first().map_or(3., |p| {
+                    if p.style == typeset::Display::Full {
+                        3.
+                    } else {
+                        8.
+                    }
+                }) * DIPS_PER_POINT,
+            );
         let widest = max * scale;
         let mut pad = self.zoom.padding;
         let side = SIDE.max((width - widest) * 0.5);
@@ -121,10 +129,10 @@ impl pages::Navigation {
                 best = d;
                 result = Some(Anchor {
                     page: n,
-                    sheet: [
+                    sheet: pages[n].source([
                         (near.x - b.left()) / b.size.width,
                         (near.y - b.top()) / b.size.height,
-                    ],
+                    ]),
                     view: [
                         visible.x / viewport.size.width,
                         visible.y / viewport.size.height,
@@ -142,6 +150,41 @@ impl pages::Navigation {
             .pending
             .or_else(|| self.anchor(pages, self.scroll.bounds().center()))
     }
+    // Taffy rounds each page edge at display scale. For an existing layout,
+    // summing nominal heights accumulates an error even between identical runs.
+    pub fn restore_after_layout(&mut self, pages: &[Page], limit: f32, anchor: Anchor) {
+        if let Some(page) = pages.get(anchor.page)
+            && let Some(rect) = self.paper_bounds(anchor.page, pages)
+            && (self.plan(pages, limit).sheet(page).height - f32::from(rect.size.height)).abs()
+                <= 1.0
+        {
+            let view = self.scroll.bounds();
+            let sheet = page.visible(anchor.sheet);
+            let delta = view.origin
+                + point(
+                    view.size.width * anchor.view[0],
+                    view.size.height * anchor.view[1],
+                )
+                - rect.origin
+                - point(rect.size.width * sheet[0], rect.size.height * sheet[1]);
+            let max = self.scroll.max_offset();
+            if delta.y <= px(0.01)
+                && delta.y >= -max.y - px(0.01)
+                && (self.zoom.manual.is_none()
+                    || delta.x <= px(0.01) && delta.x >= -max.x - px(0.01))
+            {
+                let x = if self.zoom.manual.is_some() {
+                    delta.x.clamp(-max.x, px(0.))
+                } else {
+                    px(0.)
+                };
+                self.scroll
+                    .set_offset(point(x, delta.y.clamp(-max.y, px(0.))));
+                return;
+            }
+        }
+        self.restore(pages, limit, Some(anchor))
+    }
     pub fn restore(&mut self, pages: &[Page], limit: f32, point: Option<Anchor>) {
         self.zoom.padding = [0.; 4];
         let Some(anchor) = point else { return };
@@ -153,8 +196,9 @@ impl pages::Navigation {
         self.zoom.pending = None;
         let n = anchor.page.min(pages.len() - 1);
         let plan = self.plan(pages, limit);
+        let sheet = pages[n].visible(anchor.sheet);
         let x = if self.zoom.manual.is_some() {
-            plan.left(&pages[n]) + plan.sheet(&pages[n]).width * anchor.sheet[0].clamp(0., 1.)
+            plan.left(&pages[n]) + plan.sheet(&pages[n]).width * sheet[0].clamp(0., 1.)
                 - f32::from(view.width) * anchor.view[0].clamp(0., 1.)
         } else {
             0.
@@ -163,7 +207,7 @@ impl pages::Navigation {
         let mut y = 0.;
         for (i, p) in pages.iter().enumerate() {
             if i == n {
-                y = height + SPACE + plan.sheet(p).height * anchor.sheet[1].clamp(0., 1.)
+                y = height + SPACE + plan.sheet(p).height * sheet[1].clamp(0., 1.)
                     - f32::from(view.height) * anchor.view[1].clamp(0., 1.);
             }
             height += plan.sheet(p).height + SPACE * 2.;
@@ -197,11 +241,21 @@ impl Workspace {
             return;
         };
         let limit = self.settings.auto_width_maximum_cm;
-        let pages = t.pdf.as_ref().map_or(&[][..], |p| p.pages.as_slice());
         let pos = pointer.unwrap_or_else(|| t.pages.scroll.bounds().center());
-        let anchor = t.pages.anchor(pages, pos);
+        let anchor = if let Some(pdf) = &mut t.pdf {
+            let anchor = t.pages.anchor(&pdf.pages, pos).or(t.pages.zoom.pending);
+            let style = typeset::Display::from_settings(&self.settings);
+            if pdf.pages.first().is_some_and(|p| p.style != style) {
+                pdf.set_style(style)
+            }
+            anchor
+        } else {
+            t.pages.zoom.pending
+        };
+        let pages = t.pdf.as_ref().map_or(&[][..], |p| p.pages.as_slice());
         t.pages.retained_width = None;
-        t.pages.zoom.manual = value.map(|z| z.clamp(0.2, 3.));
+        t.pages.zoom.manual =
+            value.map(|z| z.clamp(0.2, if self.settings.auto_crop_pdf { 8. } else { 3. }));
         t.pages.restore(pages, limit, anchor);
         let id = t.editor.entity_id();
         let weak = cx.weak_entity();

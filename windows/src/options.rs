@@ -39,6 +39,8 @@ struct Options {
     live: bool,
     currency: bool,
     invert: bool,
+    crop: bool,
+    compress: bool,
     error: String,
     events: Vec<Subscription>,
     p: Palette,
@@ -51,7 +53,7 @@ fn valid_num(value: &str, min: f32, max: f32) -> Option<f32> {
         .filter(|n| (min..=max).contains(n))
 }
 fn percentage(value: &str) -> Option<f32> {
-    valid_num(value.trim().trim_end_matches(['%', '％']), 20., 300.).map(|n| n / 100.)
+    valid_num(value.trim().trim_end_matches(['%', '％']), 20., 800.).map(|n| n / 100.)
 }
 fn percent(z: f32) -> String {
     let s = format!("{:.2}", z * 100.);
@@ -158,6 +160,8 @@ impl Workspace {
                 live: s.live_preview,
                 currency: s.replace_currency_symbols,
                 invert: s.invert_pdf_colors,
+                crop: s.auto_crop_pdf,
+                compress: s.compress_pdf_whitespace,
                 error: String::new(),
                 events: vec![],
                 p: self.p,
@@ -208,7 +212,11 @@ impl Options {
                 .manual
                 .filter(|&n| percent(n) == text.as_ref())
                 .or_else(|| percentage(&text));
-            ensure!(z.is_some(), "缩放倍率须为 20–300%。");
+            let max = if self.crop { 800. } else { 300. };
+            ensure!(
+                z.is_some_and(|z| z <= max / 100.),
+                "缩放倍率须为 20–{max}%。"
+            );
             z
         };
         Ok((limit.unwrap_or(self.original.auto_width_maximum_cm), zoom))
@@ -220,6 +228,8 @@ impl Options {
         let _ = self.owner.update(cx, |ws, cx| {
             ws.settings.auto_width_maximum_cm = limit;
             ws.settings.invert_pdf_colors = self.invert;
+            ws.settings.auto_crop_pdf = self.crop;
+            ws.settings.compress_pdf_whitespace = self.compress;
             if let Some(i) = self.entry {
                 ws.set_zoom(i, z, None, w, cx)
             }
@@ -251,7 +261,12 @@ impl Options {
         let _ = self.owner.update(cx, |ws, cx| {
             ws.settings.auto_width_maximum_cm = self.original.auto_width_maximum_cm;
             ws.settings.invert_pdf_colors = self.original.invert_pdf_colors;
+            ws.settings.auto_crop_pdf = self.original.auto_crop_pdf;
+            ws.settings.compress_pdf_whitespace = self.original.compress_pdf_whitespace;
             if let Some(i) = self.entry {
+                if let Some(pdf) = &mut ws.tabs[i].pdf {
+                    pdf.set_style(typeset::Display::from_settings(&self.original))
+                }
                 let pages = &mut ws.tabs[i].pages;
                 pages.zoom = self.original_zoom;
                 pages.retained_width = self.retained;
@@ -315,9 +330,23 @@ impl Options {
                 s.editor_font_family = font;
                 s.replace_currency_symbols = self.currency;
                 s.invert_pdf_colors = self.invert;
+                s.auto_crop_pdf = self.crop;
+                s.compress_pdf_whitespace = self.compress;
                 s.auto_width_maximum_cm = limit;
             })?;
             ws.editor_font = editor_font(&ws.settings);
+            for (j, t) in ws.tabs.iter_mut().enumerate() {
+                if self.entry != Some(j)
+                    && let Some(pdf) = &mut t.pdf
+                {
+                    let anchor = t.pages.remember(&pdf.pages);
+                    pdf.set_style(typeset::Display::from_settings(&ws.settings));
+                    if !self.crop {
+                        t.pages.zoom.manual = t.pages.zoom.manual.map(|v| v.min(3.))
+                    }
+                    t.pages.restore(&pdf.pages, limit, anchor);
+                }
+            }
             if let Some(i) = self.entry
                 && ws.tabs[i].pages.zoom.manual != z
             {
@@ -354,7 +383,11 @@ impl Options {
         let z = percentage(&self.percent.read(cx).value()).unwrap_or(1.);
         self.fit = false;
         self.percent.update(cx, |e, cx| {
-            e.set_value(percent((z * factor).clamp(0.2, 3.)), w, cx)
+            e.set_value(
+                percent((z * factor).clamp(0.2, if self.crop { 8. } else { 3. })),
+                w,
+                cx,
+            )
         });
         self.preview(w, cx)
     }
@@ -559,6 +592,36 @@ impl Render for Options {
                                 s.invert = *b;
                                 s.preview(w, cx)
                             })),
+                    )
+                    .child(
+                        h_flex()
+                            .gap_4()
+                            .child(
+                                Checkbox::new("crop")
+                                    .checked(self.crop)
+                                    .label("PDF 自动裁边")
+                                    .on_change(cx.listener(|s, b: &bool, w, cx| {
+                                        s.crop = *b;
+                                        if !s.crop
+                                            && percentage(&s.percent.read(cx).value())
+                                                .is_some_and(|n| n > 3.)
+                                        {
+                                            s.percent
+                                                .update(cx, |e, cx| e.set_value("300%", w, cx));
+                                        }
+                                        s.preview(w, cx)
+                                    })),
+                            )
+                            .child(
+                                Checkbox::new("compress")
+                                    .checked(self.compress)
+                                    .disabled(!self.crop)
+                                    .label("压缩纵向空白")
+                                    .on_change(cx.listener(|s, b: &bool, w, cx| {
+                                        s.compress = *b;
+                                        s.preview(w, cx)
+                                    })),
+                            ),
                     )
                     .child(section("编辑器"))
                     .child(

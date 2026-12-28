@@ -156,10 +156,26 @@ impl Engine {
             "-synctex=1",
             "-jobname=preview",
         ])
-        .arg(format!("./{}", file.to_string_lossy()));
+        .arg(driver(file, out)?);
         Ok((cmd, if managed { 1 } else { 2 }, out.join("preview.pdf")))
     }
 }
+fn driver(file: &std::ffi::OsStr, out: &Path) -> Result<String> {
+    let name = format!("./{}", file.to_string_lossy());
+    if name.contains(['%', '{', '}', '\r', '\n', '#']) {
+        return Ok(name);
+    }
+    let dir = out.join("texeed-driver");
+    fs::create_dir_all(&dir)?;
+    let driver = dir.join("texeed-layout.tex");
+    let tex = format!(
+        "{}\n\\input{{\\detokenize{{{name}}}}}\n",
+        include_str!("../assets/layout.tex")
+    );
+    fs::write(&driver, tex)?;
+    Ok(driver.to_string_lossy().replace('\\', "/"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -192,7 +208,11 @@ mod tests {
             .get_args()
             .map(|s| s.to_string_lossy())
             .collect::<Vec<_>>();
-        for arg in ["-norc", "-no-shell-escape", "-xelatex", "./-test.tex"] {
+        assert!(
+            fs::read_to_string(temp.path().join("texeed-driver/texeed-layout.tex"))?
+                .contains("./-test.tex")
+        );
+        for arg in ["-norc", "-no-shell-escape", "-xelatex"] {
             assert!(args.iter().any(|s| s == arg))
         }
         Ok(())

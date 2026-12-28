@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -eq 'zoom'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'zoom','crop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -101,9 +101,11 @@ $old=[WindowCheck]::SetThreadDpiAwarenessContext(-4)
 $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
+# Keep original full-page navigation and scaling scenarios. Crop tests exercise defaults separately.
+if($Scene -in 'zoom','options','sync','pages','dock','measure'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -370,6 +372,48 @@ try{
         Save-Frame 'margin'
         Send-WindowKey 27
     }
+    if($Scene -eq 'crop'){
+        function Get-CropSample([string]$label,[int]$y){
+            Send-Pointer 0x200 0 884 $y
+            Send-WindowKey 122
+            Save-Frame $label
+            $sample=Get-Content "$fixture/page.json" -Raw|ConvertFrom-Json
+            $sample|ConvertTo-Json|Set-Content "$fixture/$label.json"
+            return $sample
+        }
+        $start=Get-CropSample 'compressed' 134
+        if($start.bands -lt 2 -or $start.inset -lt 70 -or !$start.y){throw "Invalid compressed sheet. $($start|ConvertTo-Json -Compress)"}
+        Send-WindowKey 112
+        $larger=Get-CropSample 'magnified' 134
+        if([math]::Abs($larger.y-$start.y) -gt 1 -or [math]::Abs($larger.x-$start.x) -gt 1){throw 'Compressed page point moved under pointer'}
+        Send-WindowClick 278 20
+        Send-WindowClick 278 206
+        Start-Sleep -Milliseconds 450
+        Save-Frame 'options'
+        Send-WindowClick 462 519
+        Send-WindowClick 763 700
+        Start-Sleep -Milliseconds 400
+        $cancelled=Get-CropSample 'cancelled' 134
+        if($cancelled.bands -ne $start.bands -or [math]::Abs($larger.y-$cancelled.y) -gt 1){throw 'Cancelled compression changed the preview'}
+        Send-WindowClick 278 20
+        Send-WindowClick 278 206
+        Start-Sleep -Milliseconds 450
+        Send-WindowClick 462 519
+        Save-Frame 'preview-edge'
+        Send-WindowClick 837 700
+        Start-Sleep -Milliseconds 430
+        $edge=Get-CropSample 'edge' 134
+        if($edge.bands -ne 1 -or $edge.inset -ne $start.inset -or $edge.height -lt 550){throw "Expected outer trim only. $($edge|ConvertTo-Json -Compress)"}
+        Send-WindowClick 278 20
+        Send-WindowClick 278 206
+        Start-Sleep -Milliseconds 450
+        Send-WindowClick 335 519
+        Save-Frame 'preview-full'
+        Send-WindowClick 837 700
+        Start-Sleep -Milliseconds 430
+        $full=Get-CropSample 'full' 134
+        if($full.bands -ne 1 -or $full.inset -ne 0 -or $full.height -le $edge.height){throw "Expected entire PDF. $($full|ConvertTo-Json -Compress)"}
+    }
     if($Scene -eq 'options'){
         Send-WindowClick 278 20
         Save-Frame 'menu'
@@ -380,7 +424,7 @@ try{
             Send-WindowClick 850 421
             Send-WindowClick 335 489
             Save-Frame 'preview'
-            Send-WindowClick 765 672
+            Send-WindowClick 765 704
             Start-Sleep -Milliseconds 500
             Save-Frame 'cancelled'
             Send-WindowClick 278 20
@@ -393,9 +437,9 @@ try{
             Save-Frame 'engines'
             Send-WindowClick 537 255
             Send-WindowClick 850 421
-            Send-WindowClick 335 563
+            Send-WindowClick 335 595
             Save-Frame 'chosen'
-            Send-WindowClick 837 672
+            Send-WindowClick 837 704
             Start-Sleep -Milliseconds 500
             Save-Frame 'saved'
             $prefs=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json
