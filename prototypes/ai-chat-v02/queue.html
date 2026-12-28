@@ -1,0 +1,102 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 排队与引导</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#383031;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:900px;background:var(--bg);color:var(--ink);font:14px/22px "IBM Plex Sans","Microsoft YaHei UI",sans-serif;height:100dvh;display:flex;flex-direction:column}
+header,section,footer,.row{display:flex;align-items:center;gap:8px}
+header,footer{padding:8px 14px;background:var(--panel)}header{border-bottom:1px solid var(--line)}a{color:inherit;text-decoration:none}button{font:inherit;background:none;color:inherit;padding:2px 8px;border:none;border-radius:5px;cursor:pointer}button:disabled{opacity:.35;cursor:default}button:enabled:hover,.drag{background:var(--code)}
+header span,footer small,.row span{flex:1}
+main{flex:1;overflow:auto;padding:16px;font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif}
+article{white-space:pre-wrap;margin-bottom:22px}article>div{background:var(--code);border-radius:5px;padding:8px;margin-bottom:14px}small,.hint,#heading{color:var(--muted);font-size:13px}
+b{font-weight:400;color:var(--accent)}#pending{border-top:1px solid var(--line);padding:6px 12px}#list{overflow:auto;max-height:150px}.row{padding:2px;font-size:13px}.row span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}.row span[draggable=true]{cursor:grab}.row span:focus-visible{outline:1px solid var(--accent)}
+section{border-top:1px solid var(--muted);padding:8px 14px 0;background:var(--panel)}aside{display:grid;gap:6px}aside button{font-size:20px}
+textarea{flex:1;font:15px/22px monospace;color:var(--ink);resize:none;border:0;background:transparent;caret-color:#38bca4;outline-color:var(--accent)}
+#send{background:var(--accent);color:var(--panel)}#heading{justify-content:space-between}#heading button{color:var(--ink)}
+</style>
+<header><a href="index.html">‹ 会话表单</a><span>排队与引导</span><small>本地模拟</small><button id="finish">完成当前任务</button><button id="fail">模拟中断</button></header>
+<main id="transcript"></main>
+<div id="pending"><div class="row" id="heading"></div><div id="list"></div></div>
+<section><textarea id="draft" rows="3" aria-label="对话输入" placeholder="输入下一步或补充说明"></textarea><aside>
+<button id="guide" title="引导当前任务">⤴</button><button id="enqueue" title="排队作为下一轮">≣↓</button></aside></section>
+<footer><small>在任务进行中添加消息，拖动或按 Alt 加上下方向键排序。</small><button id="send"></button></footer>
+<script>
+const key='texeed-gpui:queue-v1', $=id=>document.getElementById(id)
+const get=()=>JSON.parse(localStorage.getItem(key))
+let state=get()??{turns:[{text:'帮我检查这篇文稿。',guidance:[],running:true}],items:[{text:'列出需要补充的参考文献。',id:'a'},{text:'整理最后一节。',id:'b'}],draft:'',paused:false}
+const last=()=>state.turns.at(-1),busy=()=>last()?.running,save=()=>localStorage.setItem(key,JSON.stringify(state))
+if(get()&&busy()){last().running=false;last().answer='程序中止'}
+if(get()&&state.items.length)state.paused=true
+$('draft').value=state.draft
+const el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text})
+function button(text,click){return Object.assign(el('button',text),{onclick:click})}
+function add(text){state.turns.push({text,guidance:[],running:true})}
+function advance(){if(!state.paused&&!busy()&&state.items.length)add(state.items.shift().text);render()}
+function stop(reason){last().running=false;last().answer=reason;state.paused=!!state.items.length;render()}
+$('finish').onclick=()=>{last().running=false;last().answer='任务完成。';advance()}
+$('fail').onclick=()=>stop('程序中止')
+function compose(mode){
+ const text=state.draft.trim()
+ if(!text)return
+ if(mode==='queue')state.items.push({id:crypto.randomUUID(),text})
+ if(mode==='guide')last().guidance.push(text)
+ if(mode==='new')add(text)
+ state.draft=''
+ save()
+ $('draft').value=''
+ render()
+}
+$('draft').oninput=e=>{state.draft=e.target.value;save();$('send').disabled=!busy()&&!state.draft.trim()}
+$('guide').onclick=()=>compose('guide')
+$('enqueue').onclick=()=>compose('queue')
+$('send').onclick=()=>busy()?stop('用户中止'):compose('new')
+function move(id,target,after){
+ const a=state.items.findIndex(m=>m.id===id), b=state.items.findIndex(m=>m.id===target)
+ if(a<0||b<0||a===b)return
+ const [m]=state.items.splice(a,1)
+ state.items.splice(b+Number(after)-Number(a<b),0,m)
+ render();document.getElementById('msg-'+id)?.focus()
+}
+function render(){
+ save()
+ const main=$('transcript')
+ main.replaceChildren()
+ state.turns.forEach((t,i)=>{
+   const a=el('article','')
+   a.append(el('div',t.text),el('b','['+(i+1)+']　'))
+   for(const msg of t.guidance)a.append(el('small','引导 · '+msg),el('br',''))
+   a.append(t.running?el('small','●　正在生成回答'):el('span',t.answer))
+   main.append(a)
+ })
+ main.scrollTop=main.scrollHeight
+ $('pending').hidden=!state.items.length
+ $('heading').replaceChildren(el('span','待处理消息'+(state.paused?' · 已暂停':'')))
+ if(state.paused)$('heading').append(button('继续排队',()=>{state.paused=false;advance()}))
+ $('list').replaceChildren()
+ state.items.forEach((m,i)=>{
+   const r=el('div',''),label=el('span',(busy()?'':'排队 · 等待　')+m.text)
+   r.className='row'
+   label.id='msg-'+m.id;label.tabIndex=0;label.draggable=state.items.length>1
+   label.ondragstart=e=>e.dataTransfer.setData('text/plain',m.id)
+   r.ondragover=e=>{e.preventDefault();r.classList.add('drag')}
+   r.ondragleave=()=>r.classList.remove('drag')
+   r.ondrop=e=>{e.preventDefault();r.classList.remove('drag');move(e.dataTransfer.getData('text/plain'),m.id,e.clientY>r.getBoundingClientRect().top+r.offsetHeight/2)}
+   label.onkeydown=e=>{if(e.altKey&&['ArrowDown','ArrowUp'].includes(e.key)){e.preventDefault();const down=e.key==='ArrowDown';move(m.id,state.items[i+(down?1:-1)]?.id,down)}}
+   r.append(label,button('编辑',()=>{
+      const e=el('textarea',m.text)
+      r.replaceChildren(e,button('保存',()=>{if(e.value.trim()){m.text=e.value;render()}}))
+      e.focus()
+   }))
+   if(busy())r.append(button('转为引导',()=>{last().guidance.push(m.text);state.items.splice(i,1);render()}))
+   r.append(button('×',()=>{state.items.splice(i,1);render()}))
+   $('list').append(r)
+ })
+ for(const id of ['finish','fail','enqueue','guide'])$(id).disabled=!busy()
+ $('send').textContent=busy()?'停止':'发送';$('send').disabled=!busy()&&!state.draft.trim()
+}
+render()
+</script>
+</html>

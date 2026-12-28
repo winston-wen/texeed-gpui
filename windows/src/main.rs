@@ -51,6 +51,8 @@ gpui_kit_assets::icon_assets!(
         Bookmark,
         Tag,
         ListChecks,
+        CornerRightUp,
+        ListEnd,
         FileText,
         Eye,
         EyeOff,

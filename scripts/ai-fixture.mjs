@@ -42,6 +42,18 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(request.input[0].content==='queue'){
+            const step=turn++;
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            const event=e=>res.write('data: '+JSON.stringify(e)+'\n\n');
+            const complete=text=>{event({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}});res.end()};
+            if(step===0){event({type:'response.completed',response:{output:[{type:'function_call',name:'ask_user',arguments:JSON.stringify(scenarios.decision),call_id:'decision'}]}});res.end();return}
+            event({type:'response.output_text.delta',delta:'正在处理第 '+step+' 个请求…'});
+            if(step===1||step===2||step===5)return;
+            if(step===6){event({type:'response.failed',response:{error:{code:'server_is_overloaded'}}});res.end();return}
+            setTimeout(()=>complete('已完成第 '+step+' 个请求。'),400);
+            return;
+        }
         if(request.input[0].content==='recovery'){
             const output=text=>({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text}]}]}});
             const response=[
@@ -144,6 +156,25 @@ if (action==='serve'){
     }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    if(action==='queue'){
+        assert.deepEqual(requests.map(r=>r.input.filter(e=>e.role==='user').map(e=>e.content)),
+         [['queue'],['queue'],['queue','third'],['queue','third','guide'],['queue','third','guide','second-edited'],
+          ['queue','third','guide','second-edited','first'],['queue','third','guide','second-edited','first','unknown']]);
+        const tool=requests[1].input.filter(e=>e.type==='function_call_output');
+        assert.equal(tool.length,1);
+        for(const r of requests.slice(2,4))assert.deepEqual(r.input.filter(e=>e.type==='function_call_output'),tool);
+        assert.equal(header.Draft,'draft');
+        const queue=header.__texeed_followups_v1;
+        assert.equal(queue.Paused,true);
+        assert.deepEqual(queue.Items.map(m=>[m.Prompt,m.State]),[['third','accepted'],['guide','accepted'],['later','pending'],['unknown','unknown']]);
+        assert.deepEqual(queue.Items.filter(m=>m.Kind==='steer').map(m=>m.TargetTurnId),[Turns[0].Id,Turns[0].Id,Turns[2].Id]);
+        assert.deepEqual(Turns.map(t=>t.Question),['queue','second-edited','first']);
+        assert.equal(Turns[2].EndReason,'program');
+        const ids=Turns.slice(1).map(t=>t.gpuiQueuedMessageId);
+        assert(ids.every(id=>id&&!queue.Items.some(m=>m.Id===id))&&ids[0]!==ids[1]);
+        console.log('Verified steering, tool reuse, drag, editing, ordered handoff, uncertain guidance and draft.');
+        process.exit(0);
+    }
     if(action==='recovery'){
         assert.equal(requests.length,4);
         assert.equal(Turns.length,1);

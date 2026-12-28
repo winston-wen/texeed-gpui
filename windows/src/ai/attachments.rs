@@ -63,16 +63,7 @@ pub(super) fn take_selected(
                 None => !waiting_entry(e, header, turns),
             };
         if take {
-            ensure!(
-                e["EntryKind"] == "attachment"
-                    && !array(&e["Files"]).is_empty()
-                    && ["Images", "Sources", "PdfBlocks"]
-                        .iter()
-                        .all(|k| array(&e[*k]).is_empty())
-                    && e["AnswerAnchor"].is_null()
-                    && text(&e["Question"]).trim().is_empty(),
-                "暂不支持发送该批注或图片。原内容已保留。"
-            );
+            validate_entry(e)?;
             sent.push(e.clone())
         } else {
             kept.push(e.clone())
@@ -82,6 +73,19 @@ pub(super) fn take_selected(
     Ok((sent, kept))
 }
 
+pub(super) fn validate_entry(e: &Value) -> Result<()> {
+    ensure!(
+        e["EntryKind"] == "attachment"
+            && !array(&e["Files"]).is_empty()
+            && ["Images", "Sources", "PdfBlocks"]
+                .iter()
+                .all(|k| array(&e[*k]).is_empty())
+            && e["AnswerAnchor"].is_null()
+            && text(&e["Question"]).trim().is_empty(),
+        "暂不支持发送该批注或图片。原内容已保留。"
+    );
+    Ok(())
+}
 fn root() -> PathBuf {
     storage::home().join("ai/attachments")
 }
@@ -329,15 +333,31 @@ pub(super) struct Catalog {
     dir: PathBuf,
 }
 impl Catalog {
+    #[cfg(test)]
     pub fn new(turns: &[Value]) -> Self {
+        Self::with_guidance(turns, &Value::Null)
+    }
+    pub fn with_guidance(turns: &[Value], q: &Value) -> Self {
         let mut seen = HashSet::new();
         let mut items = vec![];
         for turn in turns {
-            let entries = array(&turn["SentAnnotations"]).iter().chain(
-                array(&turn["InputReplies"])
-                    .iter()
-                    .flat_map(|r| array(&r["Files"])),
-            );
+            let entries = array(&turn["SentAnnotations"])
+                .iter()
+                .chain(
+                    array(&turn["InputReplies"])
+                        .iter()
+                        .flat_map(|r| array(&r["Files"])),
+                )
+                .chain(
+                    array(&q["Items"])
+                        .iter()
+                        .filter(|m| {
+                            m["Kind"] == "steer"
+                                && matches!(text(&m["State"]), "accepted" | "dispatching")
+                                && m["TargetTurnId"] == turn["Id"]
+                        })
+                        .flat_map(|m| array(&m["Entries"])),
+                );
             for entry in entries {
                 for (i, f) in array(&entry["Files"]).iter().enumerate() {
                     let item = Item::new(entry, i, f);

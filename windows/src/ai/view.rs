@@ -550,6 +550,9 @@ impl Workspace {
                     .child("正在读取附件…"),
             )
         }
+        if let Some(dock) = self.pending_view(i, cx) {
+            panel = panel.child(dock)
+        }
         let entries = array(&header["Entries"]);
         if !entries.is_empty() {
             panel = panel.child(
@@ -614,21 +617,67 @@ impl Workspace {
                 .bg(p.panel)
                 .text_size(px(14.))
                 .line_height(px(22.))
-                .child({
-                    let input = editor(&chat.composer, cx)
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label("AI 对话输入");
-                    if self.settings.replace_currency_symbols {
-                        div()
-                            .relative()
-                            .child(input)
-                            .child(crate::typing::composer_layer(&chat.composer))
-                            .into_any_element()
-                    } else {
-                        input.into_any_element()
-                    }
-                })
+                .child(
+                    h_flex()
+                        .items_end()
+                        .child(div().flex_1().min_w_0().child({
+                            let input = editor(&chat.composer, cx)
+                                .appearance(false)
+                                .bordered(false)
+                                .aria_label("AI 对话输入");
+                            if self.settings.replace_currency_symbols {
+                                div()
+                                    .relative()
+                                    .child(input)
+                                    .child(crate::typing::composer_layer(&chat.composer))
+                                    .into_any_element()
+                            } else {
+                                input.into_any_element()
+                            }
+                        }))
+                        .child(
+                            v_flex()
+                                .w(px(56.))
+                                .items_center()
+                                .gap(px(7.))
+                                .pb(px(6.))
+                                .children(
+                                    [
+                                        (
+                                            true,
+                                            "引导当前任务",
+                                            gpui_kit_assets::IconName::CornerRightUp,
+                                        ),
+                                        (
+                                            false,
+                                            "排队作为下一轮",
+                                            gpui_kit_assets::IconName::ListEnd,
+                                        ),
+                                    ]
+                                    .map(
+                                        |(steer, label, icon)| {
+                                            Button::new(label)
+                                                .small()
+                                                .ghost()
+                                                .tooltip(label)
+                                                .icon(gpui_component::Icon::new(icon))
+                                                .disabled(
+                                                    chat.pending.is_none() || chat.reading > 0,
+                                                )
+                                                .on_click(cx.listener(move |this, _, w, cx| {
+                                                    this.change_queue(
+                                                        i,
+                                                        "",
+                                                        queue::Action::Add(steer),
+                                                        w,
+                                                        cx,
+                                                    )
+                                                }))
+                                        },
+                                    ),
+                                ),
+                        ),
+                )
                 .child(
                     h_flex()
                         .px_2()

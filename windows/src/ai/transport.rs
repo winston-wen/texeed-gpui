@@ -214,7 +214,7 @@ async fn request(
     }
     Ok(v)
 }
-async fn retry(url: &str, key: &str, body: &[u8], out: &Stream) -> Result<Value> {
+async fn retry(url: &str, key: &str, body: &[u8], out: &Stream, guidance: bool) -> Result<Value> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .connect_timeout(Duration::from_secs(30))
@@ -241,6 +241,9 @@ async fn retry(url: &str, key: &str, body: &[u8], out: &Stream) -> Result<Value>
         } else {
             return Err(error);
         };
+        if guidance {
+            anyhow::bail!("引导请求的处理状态不明，请检查会话后再决定是否重试。")
+        }
         let seconds = delay(attempt);
         attempt = attempt.saturating_add(1);
         let _ = out.unbounded_send(Progress::Reset);
@@ -256,6 +259,7 @@ pub(super) fn run(
     payload: Value,
     out: Stream,
     cancel: oneshot::Receiver<()>,
+    guidance: bool,
 ) -> Result<Value> {
     let body = serde_json::to_vec(&payload)?;
     drop(payload);
@@ -264,7 +268,7 @@ pub(super) fn run(
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let work = Box::pin(retry(url, key, &body, &out));
+        let work = Box::pin(retry(url, key, &body, &out, guidance));
         match select(cancel, work).await {
             Either::Left(_) => anyhow::bail!("任务已结束"),
             Either::Right((v, _)) => v,

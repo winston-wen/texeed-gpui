@@ -4,6 +4,7 @@ mod form;
 mod library;
 mod models;
 mod profiles;
+mod queue;
 mod send;
 mod store;
 mod transport;
@@ -40,6 +41,7 @@ struct Chat {
     reading: usize,
     abort: Option<futures_channel::oneshot::Sender<()>>,
     live: String,
+    edit_queue: Option<(String, Entity<input::TextareaState>)>,
 }
 struct Row {
     form: Schema,
@@ -218,6 +220,7 @@ impl Workspace {
                 (book.turns(i).is_empty()
                     && text(&h["Draft"]).trim().is_empty()
                     && array(&h["Entries"]).is_empty()
+                    && queue::visible(&h[queue::KEY]).next().is_none()
                     && h["ParentConversationId"].is_null())
                 .then_some(i)
             })
@@ -262,6 +265,7 @@ impl Workspace {
                 .last()
                 .map_or_else(|| t["SentAt"].clone(), |r| r["At"].clone());
         }
+        queue::restore(b, i);
         let composer = cx.new(|cx| {
             EditorState::new(w, cx)
                 .line_number(true)
@@ -298,6 +302,7 @@ impl Workspace {
                 reading: 0,
                 abort: None,
                 live: String::new(),
+                edit_queue: None,
             },
         );
         self.load_models(cx);

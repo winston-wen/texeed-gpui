@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -105,7 +105,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -152,7 +152,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision','history','attachments','models','stream','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -in 'ai','decision','history','attachments','models','stream','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     if($Scene -eq 'source'){
         $file=Join-Path $project "empty.$Probe"
@@ -190,7 +190,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -in 'ai','decision','attachments','models','stream','recovery'){
+    if($Scene -in 'ai','decision','attachments','models','stream','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -683,6 +683,47 @@ try{
         Start-Sleep -Milliseconds 600
         Save-Frame 'recovered'
     }
+    if($Scene -eq 'queue' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'queue'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 550
+        Send-WindowClick 811 294
+        Start-Sleep -Milliseconds 400
+        Save-Frame 'running'
+        foreach($name in 'first','second','third'){
+            Send-WindowClick 427 676
+            Send-ChatText $name
+            Send-WindowClick 1169 698
+        }
+        Save-Frame 'enqueued'
+        Send-Drag 369 569 395 633 'moved'
+        Send-WindowClick 1084 569
+        Send-WindowKey 35
+        Send-ChatText '-edited'
+        Save-Frame 'edit-queue'
+        Send-WindowClick 1158 568
+        Save-Frame 'saved-queue'
+        Send-WindowClick 1134 598
+        Start-Sleep -Milliseconds 550
+        Save-Frame 'converted'
+        Send-WindowClick 421 676
+        Send-ChatText 'guide'
+        Send-WindowClick 1168 675
+        Start-Sleep -Milliseconds 1600
+        Save-Frame 'advanced'
+        Send-WindowClick 421 676
+        Send-ChatText 'later'
+        Send-WindowClick 1169 698
+        Send-WindowClick 421 676
+        Send-ChatText 'unknown'
+        Send-WindowClick 1168 675
+        Send-WindowClick 421 676
+        Send-ChatText 'draft'
+        Start-Sleep -Milliseconds 1400
+        Save-Frame 'paused'
+    }
     if($Scene -eq 'stream' -and !$Restore){
         Send-WindowClick 422 20
         Send-WindowClick 418 57
@@ -1141,6 +1182,13 @@ if($Scene -eq 'models' -and !$Restore){
     & $PSCommandPath -Scene models -WaitMs 900 -Restore $state -LightTheme:$LightTheme
     Compare-Region fresh restored 0.26 0.946 0.66 0.04
     Compare-Region asked second 0.82 0.946 0.12 0.04 $false
+}
+if($Scene -eq 'queue' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state queue
+    if($LASTEXITCODE){throw 'Wrong order or lost message'}
+    & $PSCommandPath -Scene queue -WaitMs 950 -Restore $state -LightTheme:$LightTheme
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state queue
+    if($LASTEXITCODE){throw 'Queue changed on reopening'}
 }
 if($Scene -eq 'stream' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state stream
