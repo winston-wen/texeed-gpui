@@ -237,6 +237,7 @@ impl Workspace {
     }
     fn busy_for_refresh(&self, cx: &App) -> bool {
         self.building.is_some()
+            || self.ai.shell.is_some()
             || self.confirming
             || self
                 .tabs
@@ -249,6 +250,27 @@ impl Workspace {
             monitor.deferred = false;
             let _ = monitor.wake.try_send(());
         }
+    }
+    pub(crate) fn after_shell(
+        &mut self,
+        updates: Vec<Update>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if self.project.monitor.is_some() {
+            let paths = updates.iter().map(|(_, p, _, _)| p.clone()).collect();
+            self.synchronize(
+                Batch {
+                    paths,
+                    ..Default::default()
+                },
+                updates,
+                w,
+                cx,
+            );
+            self.resume_external(cx);
+        }
+        self.scan_directory(cx);
     }
     fn synchronize(
         &mut self,

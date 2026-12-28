@@ -77,6 +77,43 @@ if (action==='serve'){
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',content:[{type:'output_text',text}]}]}})+'\n\n');return;
         }
+        if(request.input[0].content==='project-stop'){
+            const args={command:"Set-Content ready.txt 'started'; Start-Sleep -Seconds 20; Set-Content late.txt 'unexpected'",intent:'测试停止',impact:'在测试目录写标记',working_directory:'.',timeout_seconds:30};
+            const item={type:'function_call',name:'shell',arguments:JSON.stringify(args),call_id:'stop-0'};
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');return;
+        }
+        if(request.input[0].content==='project-consent'){
+            const idx=request.input.filter(t=>t.type==='function_call_output').length;
+            const command=idx===0?'Write-Output denied':idx===4?'Write-Output later':"Set-Content -LiteralPath note.md -Value '# 已更新' -Encoding UTF8; Write-Output '重新加载'";
+            const args={command,intent:'更新测试文稿',impact:'在项目目录写入 note.md',timeout_seconds:10,working_directory:'.'};
+            const item=idx===5?{type:'message',role:'assistant',content:[{type:'output_text',text:'已完成本轮检查。'}]}:{type:'function_call',name:'shell',arguments:JSON.stringify(args),call_id:'shell-'+idx};
+            if(idx===5)writeFileSync(join(state,'observed'),'done');
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');return;
+        }
+        if(request.input[0].content.startsWith?.('project-')){
+            const tex=request.input[0].content==='project-tex',file=tex?'main.tex':'note.md';
+            const results=request.input.filter(m=>m.type==='function_call_output').map(m=>m.output);
+            const hash=results[2]?.match(/SHA256=([0-9A-F]{64})/)?.[1]||'';
+            const read=file=>({file,start_line:1,line_count:100});
+            const replacement={file,old_text:tex?'First paragraph':'第一个例子',new_text:tex?'Another paragraph':'第二个例子',expected_sha256:hash};
+            const create={file:'notes/check.tex',content:'\\documentclass{article}\n\\begin{document}\nIndependent entry\n\\end{document}\n'};
+            const calls=[
+                ['list_files',{}],['search_source',{query:'example'}],['read_source',read(file)],
+                ['read_source',read('../settings.json')],['read_source',read('.vscode/tasks.json')],
+                ['replace_source',{...replacement,expected_sha256:'stale'}],
+                ['replace_source',replacement],['replace_source',{...replacement,old_text:replacement.new_text,new_text:tex?'Checked paragraph':'第三个例子',expected_sha256:''}],
+                ['read_source',read(file)],['save_project',{}],
+                ['create_source',create],['create_source',{...create,content:'do not replace'}],
+                ['compile_project',{entry_file:create.file}]
+            ];
+            const idx=results.length,call=calls[idx];
+            const item=call?{type:'function_call',name:call[0],arguments:JSON.stringify(call[1]),call_id:'host-'+idx}:{type:'message',role:'assistant',content:[{type:'output_text',text:'已完成本轮检查。'}]};
+            if(!call)writeFileSync(join(state,'observed'),'done');
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');return;
+        }
         if(request.input[0].content.startsWith?.('rewrite-')){
             const probe=request.input[0].content.slice(8);
             const step=turn++;
@@ -215,6 +252,58 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='project-stop'){
+        assert.equal(Turns[0].EndReason,'user');
+        assert.equal(readFileSync(log,'utf8').trim().split('\n').length,1);
+        assert(!readdirSync(join(state,'project')).includes('late.txt'));
+        assert.equal(readFileSync(join(state,'project','note.md'),'utf8'),'# 第一个例子未保存恢复');
+        console.log('Verified running command stopped and Markdown editing resumed.'); process.exit(0)
+    }
+    if(action==='project-consent'){
+        const last=JSON.parse(readFileSync(log,'utf8').trim().split('\n').at(-1));
+        const results=last.input.filter(t=>t.type==='function_call_output').map(t=>t.output);
+        assert.equal(header.Permission,1);assert.equal(header.Draft,'下一问');
+        assert.equal(results.length,5);assert.match(results[0],/拒绝/);
+        for(const k of [1,2,3])assert.match(results[k],/退出码：0.*重新加载/s);
+        assert.match(results[4],/用户意见：先说明/);
+        assert.match(readFileSync(join(state,'project','note.md'),'utf8'),/已更新/);
+        console.log('Verified denial, once, exact grant, reuse, feedback and refresh.');process.exit(0)
+    }
+    if(action.startsWith('project-')){
+        const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+        assert.equal(requests.length,14);
+        const results=requests.at(-1).input.filter(m=>m.type==='function_call_output').map(m=>m.output);
+        const tex=action==='project-tex';
+        assert.equal(Turns[0].Answer,'已完成本轮检查。');
+        assert.equal(header.Draft,'下一问');
+        assert.match(results[0],/notes\/README/);assert.doesNotMatch(results[0],/hidden/);
+        assert.match(results[1],/notes\/README:1: private example/);
+        assert.match(results[2],tex?/First paragraph/:action==='project-readonly'?/第一个例子/:/第一个例子未保存/);
+        assert.match(results[3],/相对路径/);assert.match(results[4],/只读构建配置|1: \{\}/);
+        if(action==='project-readonly'){
+            assert.equal(header.Permission,2);
+            for(const r of requests)assert(!r.tools.some(t=>['replace_source','create_source','save_project','compile_project','shell'].includes(t.name)));
+            for(const i of [5,6,7,9,10,11,12])assert.match(results[i],/只读/);
+            assert.match(results[8],/第一个例子/);
+            assert(!readdirSync(join(state,'project','notes')).includes('check.tex'));
+            assert.equal(readFileSync(join(state,'project','note.md'),'utf8'),'# 第一个例子');
+            console.log('Verified read-only mode against unsolicited write tools.');process.exit(0)
+        }
+        assert.match(results[5],/首次修改/);
+        for(const idx of [6,7])assert.match(results[idx],/已修改/);
+        const prev=tex?'First paragraph':'第一个例子未保存',next=tex?'Checked paragraph':'第三个例子未保存';
+        assert(results[8].includes(next));assert.match(results[9],/已保存/);
+        assert.match(results[10],/已创建/);assert.match(results[11],/已有同名|不覆盖/);
+        assert.match(results[12],tex?/编译成功.*check\.tex.*默认入口 main\.tex/:/没有 TeX 主文件/);
+        const dir=join(state,'ai','backups'),backups=readdirSync(dir);
+        assert.equal(backups.length,1);
+        const folder=join(dir,backups[0]),backup=readdirSync(folder).find(s=>!s.endsWith('.json'));
+        assert(readFileSync(join(folder,backup),'utf8').includes(prev));
+        assert(readFileSync(join(state,'project',tex?'main.tex':'note.md'),'utf8').includes(next));
+        assert(readFileSync(join(state,'project','notes','check.tex'),'utf8').includes('Independent entry'));
+        console.log('Verified live reads, boundaries, backup, replacements, writes and compile target.',action);
+        process.exit(0)
+    }
     if(action==='paste'||action==='paste-send'){
         const sent=action==='paste-send';
         const entries=sent?Turns.at(-1).SentAnnotations:header.Entries;
@@ -572,7 +661,8 @@ if (action==='serve'){
         assert.equal(Turns[0].Segments.length,2);
         assert.equal(Turns[0].Segments[1].Text,'接着原来的问题继续。');
         assert.equal(header.Draft,'draft$$');
-        assert.deepEqual(requests[2],requests[3]);
+        const resume=readFileSync(new URL('../prompts/common/Resume.md',import.meta.url),'utf8').trimEnd();
+        assert.deepEqual({...requests[2],instructions:requests[2].instructions+'\n'+resume},requests[3]);
         console.log('Verified cancellation during backoff, original input turn retry, no duplicate confirmation and retained draft.');
         process.exit(0);
     }

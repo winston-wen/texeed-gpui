@@ -21,7 +21,7 @@ pub(in crate::ai) fn extend(payload: &mut Value) {
 pub(in crate::ai) fn is_tool(name: &str) -> bool {
     TOOLS.iter().any(|t| t["name"] == name)
 }
-fn permission(b: &Book, i: usize) -> u64 {
+pub(in crate::ai) fn permission(b: &Book, i: usize) -> u64 {
     let p = &b.header(i)["Permission"];
     if p.is_null() {
         0

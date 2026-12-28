@@ -316,6 +316,9 @@ impl Tab {
 impl Workspace {
     pub fn toggle_markdown(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         let tab = &mut self.tabs[i];
+        if !tab.editor.read(cx).is_editable() {
+            return;
+        }
         let Some(page) = &mut tab.markdown else {
             return;
         };

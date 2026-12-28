@@ -514,6 +514,32 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        if self.markdown_focused(w, cx)
+            && self.tabs[self.active]
+                .editor
+                .read(cx)
+                .presentation()
+                .is_readonly()
+        {
+            if !matches!(
+                k,
+                "left"
+                    | "right"
+                    | "down"
+                    | "up"
+                    | "pageup"
+                    | "pagedown"
+                    | "home"
+                    | "end"
+                    | "c"
+                    | "a"
+                    | "escape"
+            ) {
+                w.prevent_default();
+                cx.stop_propagation();
+            }
+            return;
+        }
         if self.markdown_key(&event.keystroke, w, cx) {
             w.prevent_default();
             cx.stop_propagation();

@@ -534,7 +534,7 @@ impl Workspace {
             cursor: editor.cursor(),
             selection: current_match(editor).unwrap_or_else(|| editor.selected_range()),
             focused: page.focused,
-            caret: page.show_caret && editor.selected_range().is_empty(),
+            caret: page.show_caret && editor.is_editable() && editor.selected_range().is_empty(),
             cell: page.cell,
             font: self.editor_font.clone(),
             editor: tab.editor.clone(),
@@ -574,6 +574,7 @@ impl Workspace {
                     .overflow_hidden()
                     .child(
                         Editor::new(&t)
+                            .readonly(t.read(cx).presentation().is_readonly())
                             .h(px(240.))
                             .appearance(false)
                             .bordered(false)

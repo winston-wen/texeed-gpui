@@ -139,6 +139,9 @@ impl Workspace {
             state.lsp_mut().completion_menu.max_width = px(360.);
             state
         });
+        if self.ai.shell.is_some() {
+            editor.update(cx, |e, cx| e.set_readonly(true, cx));
+        }
         let completion = self.completion_watch(&editor, w, cx);
         let changes = cx.subscribe_in(
             &editor,
@@ -347,6 +350,7 @@ impl Workspace {
             .building
             .as_ref()
             .is_some_and(|b| b.path == owner.doc.path);
+        let readonly = md && tab.editor.read(cx).presentation().is_readonly();
         let status = if running {
             "正在编译…"
         } else if tab.dirty {
@@ -411,6 +415,7 @@ impl Workspace {
                     self.instant_surface(i, cx).into_any_element()
                 } else {
                     Editor::new(&tab.editor)
+                        .readonly(tab.editor.read(cx).presentation().is_readonly())
                         .font(self.editor_font.clone())
                         .text_size(px(self.settings.font_size.clamp(10., 30.)))
                         .h(relative(1.))
@@ -419,7 +424,7 @@ impl Workspace {
                         .aria_label("源码")
                         .into_any_element()
                 })
-                .when(md, |el| self.image_drop_target(i, el, cx))
+                .when(md && !readonly, |el| self.image_drop_target(i, el, cx))
                 .child(typing::input_layer(
                     tab,
                     self.settings.replace_currency_symbols,
@@ -489,16 +494,36 @@ impl Workspace {
                 })
                 .child(div().flex_1())
                 .when(md, |d| {
-                    d.child(self.button(
-                        if tab.instant() {
-                            "切换到源码"
-                        } else {
-                            "切换到即时编辑"
-                        },
-                        Cmd::Mode,
-                        true,
-                        cx,
-                    ))
+                    let action = if readonly {
+                        "只读预览"
+                    } else if tab.instant() {
+                        "切换到源码"
+                    } else {
+                        "切换到即时编辑"
+                    };
+                    d.child(
+                        self.button(action, Cmd::Mode, !readonly, cx)
+                            .id(("md-mode", i))
+                            .when(readonly, |d| {
+                                d.text_color(if p.bg.l > 0.5 { p.heading } else { p.accent })
+                            })
+                            .when(!readonly, |d| {
+                                d.on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, w, cx| {
+                                        this.activate(Key::Source(i), w, cx)
+                                    }),
+                                )
+                            })
+                            .tooltip(move |w, cx| {
+                                gpui_component::tooltip::Tooltip::new(if readonly {
+                                    "AI 正在处理文件，仍可阅读和滚动".to_owned()
+                                } else {
+                                    format!("{action}（Ctrl+/）")
+                                })
+                                .build(w, cx)
+                            }),
+                    )
                 })
                 .child(format!("行 {}，列 {}", pos.line + 1, pos.character + 1)),
         )

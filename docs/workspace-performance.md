@@ -315,3 +315,18 @@ Direct3D 锁屏窗口。单位仍为两次回调的 ms 和分配 B，每方向�
 [侧栏对照](performance/workspace-7befb96.csv)、[当前](performance/workspace-context.csv)、[会话对照](performance/reading-7befb96-chip.csv)、[当前](performance/reading-context.csv)、[表单](performance/ai-context.csv)。返回会话慢 15 ms，前一组[同版本对照](performance/reading-7befb96.csv)返回首帧为 124.480 ms，波动大于差值。阅读正文比较区像素相同。表单保存回调分别在 273.512 和 272.974 ms，含回调的分配为 401404 和 403178 B。可见题目数不变，底部多三个常驻操作入口，列表在展开时创建。
 
 [首版按钮](performance/reading-context-first.csv)两个方向分别分配 872419 和 872687 B，[复选框操作](performance/ai-context-first.csv)分配 408287 和 410037 B。尝试[缓存入口](performance/bar-reading-current.csv)仍有同等开销。简化按钮装饰与布局后，两方向各少约 26 KB，表单每次少约 7 KB。新增入口的文字、鼠标、焦点与键盘处理仍使切换多约 38 KB、表单多约 17 KB。此测量不包含图片解码、粘贴和展开弹窗。
+
+## 项目工具与文稿只读状态
+
+[fbdb91f](performance/workspace-fbdb91f.csv)和[项目工具版](performance/workspace-host.csv)沿用锁屏 Direct3D、同一工作区、每项十次的中位数。下表为首帧 ms、第二帧 ms、分配 B。
+
+| 操作 | 对照 | 当前 |
+| --- | --- | --- |
+| 展开 | 126.026 / 388.542 / 747381 | 127.978 / 379.682 / 747409 |
+| 收起 | 135.052 / 385.816 / 595632 | 80.699 / 337.967 / 595644 |
+| 切换到源码 | 210.563 / 468.238 / 681448 | 45.599 / 311.246 / 681416 |
+| 切换到即时编辑 | 210.245 / 473.837 / 1099225 | 61.159 / 313.117 / 1099265 |
+
+[Markdown 对照](performance/markdown-fbdb91f.csv)与[当前](performance/markdown-host.csv)相差 −32 和 +40 B。模式按钮增加提示和分栏焦点处理，沿用原位按钮显示只读状态。可见控件数量相同。帧回调受后台节拍影响，本次另有独立窗口回归运行，时间差不能视为加速。测试位于可编辑状态，不含命令实际执行与磁盘同步。
+
+[前版](performance/ai-context.csv)和[当前](performance/ai-host.csv)的题目总数不变。取消与勾选为 125.948 / 382.917 / 401588 和 100.623 / 351.341 / 403350。计入保存回调分别为 275.049 ms、401540 B 与 276.371 ms、403302 B。权限提示现在显示不同级别的实际能力，两个方向分别增加 136 B 与 124 B。

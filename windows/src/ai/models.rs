@@ -268,11 +268,19 @@ impl Workspace {
         let model = models.get(id);
         let (tag, label, tip, disabled) = match kind {
             Choice::Permission => {
-                let n = h["Permission"].as_u64().unwrap_or(0) as usize;
+                let n = revision::runner::permission(self.ai.book.as_ref().unwrap(), i) as usize;
                 (
                     "permission",
                     PERMISSIONS.get(n).copied().unwrap_or("只读").to_string(),
-                    "会话权限",
+                    match n {
+                        0 => {
+                            "按明确指令直接改稿。自动执行命令、修改文件、访问网络，使用当前 Windows 用户权限。"
+                        }
+                        1 => {
+                            "保存 AI 会话改稿及执行 Shell 命令前确认。项目源码编辑、保存和编译自动执行。"
+                        }
+                        _ => "仅使用项目读取与搜索工具。禁止修改、保存、编译及 Shell。",
+                    },
                     false,
                 )
             }
@@ -371,7 +379,7 @@ impl Workspace {
                         options.push((
                             n.to_string(),
                             name.to_string(),
-                            h["Permission"].as_u64().unwrap_or(0) == n as u64,
+                            revision::runner::permission(b, i).min(2) == n as u64,
                             true,
                         ))
                     }

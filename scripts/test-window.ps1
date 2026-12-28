@@ -1,8 +1,9 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -340,6 +341,21 @@ if(!$Restore){
     New-Item $state -ItemType Directory | Out-Null
     $config | ConvertTo-Json | Set-Content "$state/settings.json" -Encoding utf8NoBOM
 }
+if($Scene -eq 'host'){
+    $project=Join-Path $state 'project'
+    New-Item "$project/notes","$project/.vscode" -ItemType Directory|Out-Null
+    Set-Content "$project/notes/README" 'private example for search' -NoNewline
+    Set-Content "$project/.hidden" 'unavailable' -NoNewline
+    Set-Content "$project/.vscode/tasks.json" '{}' -NoNewline
+    if($Probe -eq 'tex'){
+        $file=Join-Path $project 'main.tex'
+        Set-Content $file @('\documentclass{article}','\begin{document}','First paragraph','\end{document}') -Encoding utf8NoBOM
+    }else{
+        $file=Join-Path $project 'note.md'
+        Set-Content $file '# 第一个例子' -NoNewline -Encoding utf8NoBOM
+    }
+    $startArgs.ArgumentList='"'+$file+'"'
+}
 if($Scene -eq 'rail'){
     $project=Join-Path $state 'rail-project'
     if(!$Restore){
@@ -368,7 +384,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -eq 'annotate' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -in 'annotate','host' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -2181,6 +2197,98 @@ try{
         Start-Sleep -Milliseconds 450
         Save-Frame 'answered'
     }
+    if($Scene -eq 'host'){
+        if($Probe -notin 'tex','readonly','consent'){
+            Send-WindowClick 448 92
+            Send-WindowKey 35
+            Send-ChatText '未保存'
+        }
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText "project-$Probe"
+        if($Probe -eq 'consent'){
+            Send-WindowClick 375 735
+            Send-WindowClick 390 695
+        }
+        if($Probe -eq 'readonly'){
+            Send-WindowClick 375 735
+            Save-Frame permission
+            Send-WindowClick 390 728
+            Save-Frame chosen
+        }
+        Send-WindowClick $(if($Probe -eq 'tex'){708}else{1160}) 735
+        if($Probe -eq 'consent'){
+            Start-Sleep -Milliseconds 1400
+            Save-Frame approval
+            Send-WindowClick 602 334
+            Save-Frame detail
+            Send-WindowClick 602 334
+            Send-WindowClick 646 374
+            Start-Sleep -Milliseconds 660
+            Save-Frame once
+            Send-WindowClick 718 374
+            Start-Sleep -Milliseconds 1900
+            Save-Frame similar
+            Send-WindowClick 805 374
+            Start-Sleep -Milliseconds 3500
+            Save-Frame changedCommand
+            Send-WindowClick 892 374
+            Send-ChatText '先说明'
+            Save-Frame feedback
+            Send-WindowClick 904 509
+        }
+        if($Probe -eq 'stop'){
+            $until=(Get-Date).AddSeconds(10)
+            while(!(Test-Path "$project/ready.txt") -and (Get-Date) -lt $until){Start-Sleep -Milliseconds 100}
+            if(!(Test-Path "$project/ready.txt")){Save-Frame timeout; throw 'Command did not start'}
+            Send-WindowClick 333 54
+            Send-WindowClick 448 92
+            Send-WindowKey 35
+            Send-ChatText '禁止'
+            Save-Frame locked
+            Send-WindowClick 1069 746
+            Send-WindowKey 118
+            Save-Frame stillLocked
+            Send-WindowClick 132 20
+            Save-Frame lockedMenu
+            Send-WindowKey 27
+            Send-WindowKey 123
+            $source=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            if(!$source.readonly -or $source.text -ne '# 第一个例子未保存'){throw "Read-only Markdown changed $source"}
+            Send-WindowClick 455 54
+            Send-WindowClick 1160 735
+            Start-Sleep -Milliseconds 1000
+            Save-Frame stopped
+            Send-WindowClick 333 54
+            Send-WindowClick 448 92
+            Send-WindowKey 35
+            Send-ChatText '恢复'
+            Send-WindowKey 123
+            $source=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            Save-Frame editable
+            if($source.readonly -or $source.text -ne '# 第一个例子未保存恢复'){throw "Editing still disabled $source"}
+            Send-WindowKey 121
+            Start-Sleep -Milliseconds 710
+        }else{
+        $until=(Get-Date).AddSeconds(30)
+        while(!(Test-Path "$state/observed") -and (Get-Date) -lt $until){Start-Sleep -Milliseconds 200}
+        Start-Sleep -Milliseconds 850
+        Save-Frame answered
+        Send-ChatText '下一问'
+        Save-Frame draft
+        Send-WindowClick 333 54
+        Save-Frame document
+        if($Probe -eq 'undo'){
+            $step=0
+            foreach($expected in '第二个例子未保存','第一个例子未保存','第二个例子未保存','第三个例子未保存'){
+                if($step++ -lt 2){Send-WindowKey 116}else{Send-WindowKey 117}
+                Send-WindowKey 123
+                $text=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
+                if($text -ne "# $expected"){throw "Unexpected undo step $step $text"}
+            }
+        }
+        }
+    }
     if($Scene -eq 'ai' -and !$Restore){
         Send-WindowClick 422 20
         Save-Frame 'ai-menu'
@@ -2376,7 +2484,7 @@ try{
     if($proc -and !$proc.HasExited){
         if($Scene -in 'source','command','reload','batch' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
-            if($Scene -in 'code','table' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
+            if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
         }
     }
@@ -2596,6 +2704,11 @@ if($Scene -eq 'priority' -and !$Restore -and $Probe -eq 'keys'){
     & $PSCommandPath -Scene priority -WaitMs 1400 -Restore $state -LightTheme:$LightTheme -Probe keys
     Compare-Region selected restored 0.045 0.144 0.18 0.102
     Compare-Region restored activated 0.265 0.105 0.19 0.09 $false
+}
+if($Scene -eq 'host'){
+    if($Probe -eq 'stop'){ Compare-Region locked stillLocked 0.85 0.969 0.09 0.029 }
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state "project-$Probe"
+    if($LASTEXITCODE){throw "Project tool request mismatch"}
 }
 if($Scene -eq 'ai' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify

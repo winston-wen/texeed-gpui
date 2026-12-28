@@ -150,9 +150,8 @@ impl Connection {
             .map(|c| text(&c["text"]))
             .collect())
     }
-    fn payload(&self, input: &[Value], waiting: bool, files: bool) -> Value {
-        let mut payload = json!({"model":self.model,"stream":true,"store":false,"input":input,
-                "instructions":"使用 Markdown 回答。可使用 {{text:id}}、独占一行的 {{textarea:id}}、{{radio:id:value:标签}}、{{checkbox:id:标签}} 与 {{file:id:用途}}。普通练习随下一条消息提交。答案决定下一步方向时先调用 await_user_input，再在最终答复中给出问题和表单。"});
+    fn payload(&self, input: &[Value], waiting: bool, files: bool, instructions: String) -> Value {
+        let mut payload = json!({"model":self.model,"stream":true,"store":false,"input":input,"instructions":instructions});
         if input
             .iter()
             .any(|e| text(&e["content"]).starts_with("可供判题的最近表单快照。"))
@@ -180,17 +179,26 @@ impl Connection {
     }
     async fn exchange(
         &self,
-        (mut input, mut catalog, mut editor): (
+        (mut input, mut catalog, mut editor, resuming): (
             Vec<Value>,
             Arc<Catalog>,
             Option<revision::runner::Runner>,
+            bool,
         ),
         i: usize,
         token: &str,
         owner: &WeakEntity<Workspace>,
         cx: &mut AsyncWindowContext,
     ) -> Result<(String, bool, Option<Value>)> {
+        let mut host = owner.update_in(cx, |ws, _, _| host::Runner::new(ws, i, token))??;
         let mut waiting = false;
+        let branch = owner.update_in(cx, |ws, _, _| {
+            ws.ai
+                .book
+                .as_ref()
+                .is_some_and(|b| b.header(i)["ParentConversationId"].is_string())
+        })?;
+        let mut commentary = 0;
         let mut dispatched = vec![];
         loop {
             let active = |workspace: &Workspace| {
@@ -235,8 +243,17 @@ impl Connection {
                 chat.live.clear();
             })?;
             let revisions = !waiting && editor.as_ref().is_some_and(|r| r.enabled());
+            let access = owner.update_in(cx, |ws, _, _| host.access(ws))??;
             let worker = cx.background_spawn(async move {
-                let mut payload = connection.payload(&input, waiting, files);
+                let mut payload = connection.payload(
+                    &input,
+                    waiting,
+                    files,
+                    host::instructions(access, waiting, branch, resuming),
+                );
+                if !waiting {
+                    host::extend(&mut payload, access)
+                }
                 if revisions {
                     revision::runner::extend(&mut payload)
                 }
@@ -338,6 +355,12 @@ impl Connection {
                                 result
                             }
                         },
+                        name if host::is_tool(name) => {
+                            match host.call(name, text(&item["arguments"]), owner, cx).await {
+                                Ok(s) => s,
+                                Err(e) => format!("项目操作未完成。{e:#}"),
+                            }
+                        }
                         name if revision::runner::is_tool(name) => {
                             if let Some(r) = editor.as_mut().filter(|r| r.enabled()) {
                                 match r
@@ -395,7 +418,24 @@ impl Connection {
             if resume {
                 continue;
             }
+            if !answer.trim().is_empty()
+                && array(&output["output"])
+                    .iter()
+                    .filter(|v| v["type"] == "message")
+                    .all(|v| v["phase"] == "commentary")
+            {
+                commentary += 1;
+                ensure!(commentary <= 2, "模型只返回了行动说明，本轮未完成。");
+                input.push(json!({"role":"assistant","content":answer}));
+                input.push(json!({"role":"developer","content":include_str!("../../../prompts/tasks/ProgressReminder.md").trim_end()}));
+                continue;
+            }
             if !waiting && editor.as_mut().is_some_and(|r| r.remind(&mut input)) {
+                continue;
+            }
+            if !waiting && let Some(note) = host.reminder() {
+                input.push(json!({"role":"assistant","content":answer}));
+                input.push(json!({"role":"developer","content":note}));
                 continue;
             }
             ensure!(!answer.trim().is_empty(), "AI 没有返回文本。");
@@ -558,6 +598,14 @@ impl Workspace {
             .as_ref()
             .is_some_and(|(target, _)| *target == n)
         {
+            if let Some((token, stop)) = &self.ai.shell
+                && chat.pending.as_ref().is_some_and(|(_, id)| id == token)
+            {
+                stop.store(true, std::sync::atomic::Ordering::Release);
+            }
+            if let Some(e) = chat.writing.take() {
+                e.update(cx, |e, cx| e.set_readonly(false, cx))
+            }
             chat.pending = None;
             chat.abort = None;
             partial = std::mem::take(&mut chat.live);
@@ -868,7 +916,13 @@ impl Workspace {
         chat.viewport.list.set_follow_mode(FollowMode::Tail);
         cx.spawn_in(w, async move |this, cx| {
             let result = conn
-                .exchange((input, catalog, editor), i, &token, &this, cx)
+                .exchange(
+                    (input, catalog, editor, retry.is_some()),
+                    i,
+                    &token,
+                    &this,
+                    cx,
+                )
                 .await;
             let _ = this.update_in(cx, |this, w, cx| {
                 let Some(chat) = this.ai.chats.get_mut(&i) else {

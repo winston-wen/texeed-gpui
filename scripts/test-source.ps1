@@ -29,6 +29,8 @@ try {
         cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene host -Probe stop -WaitMs 1800 -LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene host -Probe undo -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene paste -WaitMs 1800
     & "$PSScriptRoot/test-window.ps1" -Scene paste -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -LightTheme -Probe keys

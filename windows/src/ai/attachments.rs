@@ -105,7 +105,7 @@ pub(super) fn root() -> PathBuf {
     storage::home().join("ai/attachments")
 }
 
-fn checked_name(name: &str) -> bool {
+pub(super) fn checked_name(name: &str) -> bool {
     let stem = name
         .split('.')
         .next()
@@ -125,11 +125,11 @@ fn checked_name(name: &str) -> bool {
 
 // Keep each parent open without FILE_SHARE_DELETE while inspecting descendants.
 // Open the reparse point itself, so a concurrent link swap cannot redirect reads.
-struct Checked {
-    file: File,
+pub(super) struct Checked {
+    pub(super) file: File,
     _parents: Vec<File>,
 }
-fn checked(path: &Path, directory: bool) -> Result<Checked> {
+pub(super) fn checked(path: &Path, directory: bool) -> Result<Checked> {
     ensure!(
         path.is_absolute()
             && matches!(path.components().next(),Some(Component::Prefix(p)) if matches!(p.kind(),Prefix::Disk(_)|Prefix::UNC(..))),

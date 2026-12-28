@@ -25,6 +25,8 @@ struct Choice {
 }
 struct Decision {
     data: Question,
+    command: Option<Entity<EditorState>>,
+    details: bool,
     editor: Entity<TextareaState>,
     expanded: bool,
     result: Option<oneshot::Sender<String>>,
@@ -41,10 +43,50 @@ impl Question {
         Ok(q)
     }
     pub fn show(self, p: Palette, w: &mut Window, cx: &mut App) -> oneshot::Receiver<String> {
+        self.present(None, p, w, cx)
+    }
+    pub(super) fn approval(
+        question: String,
+        command: String,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> oneshot::Receiver<String> {
+        let options = ["拒绝", "允许一次", "允许类似"]
+            .into_iter()
+            .map(|s| Choice {
+                label: s.into(),
+                description: String::new(),
+            })
+            .collect();
+        let input = cx.new(|cx| {
+            let mut e = EditorState::new(w, cx)
+                .line_number(true)
+                .soft_wrap(true)
+                .default_value(command);
+            e.set_readonly(true, cx);
+            e
+        });
+        Self { question, options }.present(Some(input), p, w, cx)
+    }
+    fn present(
+        self,
+        command: Option<Entity<EditorState>>,
+        p: Palette,
+        w: &mut Window,
+        cx: &mut App,
+    ) -> oneshot::Receiver<String> {
+        let title = if command.is_some() {
+            "允许执行此命令？"
+        } else {
+            "需要你的决定"
+        };
         let (tx, rx) = oneshot::channel();
         let editor = cx.new(|cx| TextareaState::new(w, cx).auto_grow(3, 7));
         let state = cx.new(|_| Decision {
             data: self,
+            command,
+            details: false,
             editor,
             expanded: false,
             result: Some(tx),
@@ -53,7 +95,7 @@ impl Question {
         w.open_dialog(cx, move |dialog, _, _| {
             let state = state.clone();
             dialog
-                .title("需要你的决定")
+                .title(title)
                 .width(px(700.))
                 .overlay_closable(false)
                 .child(state.clone())
@@ -89,13 +131,42 @@ impl Render for Decision {
         let p = self.p;
         let mut choices = h_flex().flex_wrap().justify_end().gap_2();
         let mut form = v_form().child(field().child(self.data.question.clone()));
+        if let Some(editor) = &self.command {
+            form = form.child(
+                field().child(
+                    Button::new("inspect-command")
+                        .ghost()
+                        .label(if self.details {
+                            "⌄ 收起命令全文"
+                        } else {
+                            "› 查看命令全文"
+                        })
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            this.details = !this.details;
+                            cx.notify()
+                        })),
+                ),
+            );
+            if self.details {
+                form = form.child(
+                    field().child(
+                        Editor::new(editor)
+                            .readonly(true)
+                            .h(px(140.))
+                            .aria_label("PowerShell 命令"),
+                    ),
+                )
+            }
+        }
         for (idx, choice) in self.data.options.iter().enumerate() {
             let label = choice.label.clone();
-            form = form.child(
-                field()
-                    .label(label.clone())
-                    .child(div().text_color(p.muted).child(choice.description.clone())),
-            );
+            if self.command.is_none() {
+                form = form.child(
+                    field()
+                        .label(label.clone())
+                        .child(div().text_color(p.muted).child(choice.description.clone())),
+                );
+            }
             choices = choices.child(
                 Button::new(("choice", idx))
                     .label(label.clone())

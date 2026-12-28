@@ -419,6 +419,11 @@ impl Workspace {
         if !self.finish_history_rename(cx) {
             return false;
         }
+        if matches!(target, Some(Destination::Reload)) && self.ai.shell.is_some() {
+            self.message = "请等待项目命令结束后再重新加载。".into();
+            cx.notify();
+            return false;
+        }
         self.ai.save_positions();
         if let Err(e) = self.ai.flush() {
             self.message = format!("会话草稿未能保存。{e:#}");
@@ -437,6 +442,9 @@ impl Workspace {
             self.message = format!("保存分栏失败。{e:#} 再次退出将跳过布局保存。");
             cx.notify();
             return false;
+        }
+        if let Some((_, stop)) = &self.ai.shell {
+            stop.store(true, std::sync::atomic::Ordering::Release);
         }
         self.cancel_pointer();
         true

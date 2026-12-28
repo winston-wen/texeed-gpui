@@ -10,6 +10,7 @@ mod folding;
 mod form;
 mod grading;
 mod graph;
+mod host;
 mod library;
 mod marks;
 mod models;
@@ -36,6 +37,7 @@ use unicode_segmentation::UnicodeSegmentation;
 const ORIGIN: &str = "__texeed_form_attachment_origin_v1";
 #[derive(Default)]
 pub struct Session {
+    pub(crate) shell: Option<(String, std::sync::Arc<std::sync::atomic::AtomicBool>)>,
     preview: Option<math::Preview>,
     jump: Option<math::Location>,
     fold_press: Option<folding::Press>,
@@ -54,6 +56,9 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    grants: std::collections::HashSet<String>,
+    writing: Option<Entity<EditorState>>,
+
     exclude_source: bool,
     revisions: HashMap<usize, revision::Editing>,
     marks: marks::Shelf,
@@ -363,6 +368,8 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                grants: Default::default(),
+                writing: None,
                 exclude_source: false,
                 revisions: HashMap::new(),
                 marks: marks::Shelf::new(b, i, &rows),

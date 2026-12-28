@@ -114,6 +114,7 @@ pub struct Running {
     pub revision: u64,
     pub path: PathBuf,
     pub stop: StopSignal,
+    pub completion: Option<futures_channel::oneshot::Sender<()>>,
 }
 
 // TeX Live on Windows can emit paths in the system ANSI code page, including
@@ -145,7 +146,9 @@ fn tool_output(bytes: &[u8]) -> String {
 
 // Managers such as latexmk may launch TeX, BibTeX and a PDF driver.
 // Closing this private job also stops descendants on cancellation or app exit.
-fn supervise(child: &std::process::Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+pub(crate) fn supervise(
+    child: &std::process::Child,
+) -> std::io::Result<std::os::windows::io::OwnedHandle> {
     use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
     use windows_sys::Win32::System::JobObjects::*;
     // SAFETY: the job is private, and the child handle outlives assignment.
@@ -285,6 +288,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        anyhow::ensure!(self.ai.shell.is_none(), "请等待项目命令结束。");
         if index >= self.tabs.len() {
             return Ok(());
         }
@@ -315,6 +319,7 @@ impl Workspace {
             revision,
             path: path.clone(),
             stop: stop.clone(),
+            completion: None,
         });
         let engine = self.settings.engine;
         let custom = self.settings.engine_path.clone();
@@ -333,7 +338,8 @@ impl Workspace {
                 {
                     return;
                 }
-                let path = this.building.take().unwrap().path;
+                let finished = this.building.take().unwrap();
+                let path = finished.path;
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.doc.path == path) {
                     tab.inputs = Some(inputs);
                     match result {
@@ -354,6 +360,9 @@ impl Workspace {
                             tab.log = format!("{e:#}");
                         }
                     }
+                }
+                if let Some(tx) = finished.completion {
+                    let _ = tx.send(());
                 }
                 this.resume_source(w, cx);
                 while let Some((next, manual)) = this.pending.next() {
