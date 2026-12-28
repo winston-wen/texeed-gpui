@@ -14,7 +14,7 @@ pub const DRAFT: &str = "texeedFormDraftV1";
 pub const LOCK: &str = "texeedFormLockedV1";
 pub const SUBMISSIONS: &str = "texeedFormSubmissionsV1";
 pub const REOPEN: &str = "texeedFormManualReopenV1";
-static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
+pub(super) static TOKEN: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
     r"\{\{(?:(text|textarea):([A-Za-z0-9-]{1,64})|radio:([A-Za-z0-9-]{1,64}):([A-Za-z0-9-]{1,64}):([^{}\r\n:|]{1,80})|(checkbox|file):([A-Za-z0-9-]{1,64}):([^{}\r\n:|]{1,80}))\}\}"
 ).unwrap()

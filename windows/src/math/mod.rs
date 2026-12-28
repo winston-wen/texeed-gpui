@@ -2,7 +2,7 @@ mod breaks;
 pub(crate) use breaks::spaced;
 mod cache;
 pub(crate) mod notation;
-pub(crate) use tex::{Asset, Formula};
+pub(crate) use tex::{Asset, Formula, compile};
 mod reference;
 mod tex;
 pub use reference::{Location, Preview};

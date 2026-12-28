@@ -1,0 +1,319 @@
+use super::*;
+use gpui_component::Disableable;
+use gpui_component::{
+    Sizable, WindowExt,
+    button::{Button, ButtonVariants},
+    h_flex,
+    input::Textarea,
+    menu::{PopupMenu, PopupMenuItem},
+    v_flex,
+};
+use marks::Region;
+impl Workspace {
+    pub(in crate::ai) fn revision_actions(
+        &self,
+        i: usize,
+        n: usize,
+        hit: Option<(usize, usize)>,
+        cx: &Context<Self>,
+    ) -> impl Fn(PopupMenu) -> PopupMenu + use<> {
+        let can = self
+            .ai
+            .book
+            .as_ref()
+            .and_then(|b| b.turns(i).get(n))
+            .is_some_and(model::can_edit)
+            && self.ai.chats[&i]
+                .pending
+                .as_ref()
+                .is_none_or(|(ix, _)| *ix != n);
+        let a = cx.weak_entity();
+        let b = a.clone();
+        let c = a.clone();
+        move |m| {
+            if !can {
+                return m;
+            }
+            let a = a.clone();
+            let b = b.clone();
+            let c = c.clone();
+            m.separator()
+                .item(
+                    PopupMenuItem::new(if hit.is_some() {
+                        "整理这一段"
+                    } else {
+                        "整理这一轮"
+                    })
+                    .on_click(move |_, w, cx| {
+                        let _ = a.update(cx, |ws, cx| ws.start_revision(i, n, hit, w, cx));
+                    }),
+                )
+                .item(
+                    PopupMenuItem::new("请 AI 改这一轮").on_click(move |_, w, cx| {
+                        let _ = b.update(cx, |ws, cx| {
+                            if let Some(chat) = ws.ai.chats.get(&i) {
+                                chat.composer.update(cx, |e, cx| {
+                                    let old = e.value();
+                                    let prior =
+                                        regex::Regex::new(r"^请改写第 [0-9]+ 轮：").unwrap();
+                                    let value = format!(
+                                        "请改写第 {} 轮：{}",
+                                        n + 1,
+                                        prior.replace(&old, "")
+                                    );
+                                    let at = value.len();
+                                    e.set_value(value, w, cx);
+                                    e.focus(w, cx);
+                                    e.set_selected_range(at..at, cx);
+                                });
+                                ws.ai.book.as_mut().unwrap().edit_header(i)["Draft"] =
+                                    json!(chat.composer.read(cx).value().to_string());
+                                ws.save_chat_later(cx);
+                            }
+                        });
+                    }),
+                )
+                .item(PopupMenuItem::new("编辑历史").on_click(move |_, w, cx| {
+                    let _ = c.update(cx, |ws, cx| ws.revision_history(i, n, w, cx));
+                }))
+        }
+    }
+    pub(in crate::ai) fn revision_menu(
+        &mut self,
+        i: usize,
+        n: usize,
+        pos: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let actions = self.revision_actions(i, n, None, cx);
+        let m = PopupMenu::build(w, cx, move |m, _, _| actions(m));
+        self.open_context(m, pos, w, cx)
+    }
+    fn revision_history(&self, i: usize, n: usize, w: &mut Window, cx: &mut Context<Self>) {
+        let t = &self.ai.book.as_ref().unwrap().turns(i)[n];
+        let mut versions = vec![];
+        let mut numbered = array(&t["RevisionHistory"]).to_vec();
+        if numbered.is_empty() {
+            numbered.push(json!({"Author":"ai","Id":"original","At":t["AnsweredAt"]}))
+        }
+        for (k, v) in numbered.iter().enumerate().rev() {
+            let label = match text(&v["Author"]) {
+                "user" => "用户",
+                _ => "AI",
+            };
+            let name = if k == 0 {
+                "原答".to_owned()
+            } else {
+                format!("修订 {k}")
+            };
+            let title = format!("{name}　{label}　{}", folding::stamp(&v["At"]));
+            let body = serde_json::from_value::<Vec<Block>>(v["Rows"].clone())
+                .ok()
+                .map(|rows| {
+                    let mut segments = rows
+                        .iter()
+                        .map(|r| r.segment_id.as_str())
+                        .collect::<Vec<_>>();
+                    segments.dedup();
+                    segments
+                        .into_iter()
+                        .map(|id| {
+                            v["Sources"][id]
+                                .as_str()
+                                .map(str::to_owned)
+                                .unwrap_or_else(|| assemble(&rows, id).0)
+                        })
+                        .collect::<Vec<_>>()
+                        .join("\n\n")
+                })
+                .unwrap_or_else(|| text(&t["Answer"]).into());
+            versions.push((title, body))
+        }
+        let p = self.p;
+        w.open_dialog(cx, move |d, _, _| {
+            d.title(format!("第 {} 轮 · 编辑历史", n + 1))
+                .width(px(680.))
+                .child(
+                    v_flex()
+                        .gap_3()
+                        .id("revisions")
+                        .max_h(px(480.))
+                        .overflow_y_scroll()
+                        .children(versions.iter().map(|(label, body)| {
+                            v_flex()
+                                .gap_1()
+                                .border_b_1()
+                                .border_color(p.line)
+                                .pb_3()
+                                .child(div().text_color(p.accent).child(label.clone()))
+                                .child(
+                                    div()
+                                        .text_size(px(16.))
+                                        .line_height(px(26.))
+                                        .child(body.clone()),
+                                )
+                        })),
+                )
+        });
+    }
+    fn block_menu(
+        &mut self,
+        key: (usize, usize),
+        index: usize,
+        pos: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let owner = cx.weak_entity();
+        let m = PopupMenu::build(w, cx, move |mut menu, _, _| {
+            for (level, label) in [
+                "正文",
+                "一级标题",
+                "二级标题",
+                "三级标题",
+                "四级标题",
+                "五级标题",
+                "六级标题",
+                "删除这一段",
+            ]
+            .iter()
+            .enumerate()
+            {
+                let owner = owner.clone();
+                if level == 7 {
+                    menu = menu.separator()
+                }
+                menu = menu.item(PopupMenuItem::new(*label).on_click(move |_, w, cx| {
+                    let _ = owner.update(cx, |ws, cx| {
+                        ws.revise_block(key, index, (level < 7).then_some(level as u8), w, cx)
+                    });
+                }))
+            }
+            menu
+        });
+        self.open_context(m, pos, w, cx)
+    }
+    pub(in crate::ai) fn revision_view(
+        &self,
+        i: usize,
+        n: usize,
+        state: &Editing,
+        cx: &Context<Self>,
+    ) -> Div {
+        let p = self.p;
+        let mut levels = [0usize; 6];
+        let mut rows = v_flex().w_full().gap(px(12.));
+        for (index, r) in state.draft.rows.iter().enumerate() {
+            let mut row = h_flex()
+                .id(("paragraph", index))
+                .items_start()
+                .min_h(px(28.125))
+                .gap_2()
+                .w_full();
+            if r.level > 0 {
+                let l = r.level as usize;
+                levels[l - 1] += 1;
+                levels[l..].fill(0);
+                let number = levels[..l]
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(".");
+                row = row.child(
+                    div()
+                        .text_color(p.heading)
+                        .child(format!("[{}:{number}]", n + 1)),
+                )
+            }
+            if !r.locked && !state.saving {
+                row =
+                    row.capture_any_mouse_down(cx.listener(move |ws, e: &MouseDownEvent, w, cx| {
+                        if e.button == MouseButton::Right {
+                            ws.block_menu((i, n), index, e.position, w, cx);
+                            cx.stop_propagation();
+                            w.prevent_default()
+                        }
+                    }))
+            }
+            if let Some(field) = state.input(index) {
+                row = row.child(
+                    div().flex_1().min_w_0().ml(px(-10.)).child(
+                        Textarea::new(field)
+                            .appearance(false)
+                            .text_size(px(18.))
+                            .line_height(px(28.125))
+                            .px_0()
+                            .py_0()
+                            .bordered(false)
+                            .disabled(state.saving)
+                            .aria_label("整理段落"),
+                    ),
+                )
+            } else {
+                let range = 0..r.text.len();
+                let projection = state
+                    .math
+                    .as_ref()
+                    .map(|m| m.projected(index, &r.text, range.clone(), cx));
+                let content = marks::Rich::new(
+                    cx.weak_entity(),
+                    Region {
+                        i,
+                        n,
+                        s: (!r.locked && !state.saving).then_some(index),
+                    },
+                    "draft",
+                    &r.text,
+                    range,
+                    projection,
+                )
+                .selectable(false);
+                row = row.child(div().flex_1().min_w_0().min_h(px(28.)).child(content));
+                for link in &r.links {
+                    row = row.child(
+                        div()
+                            .text_color(p.accent)
+                            .child(format!("🗨️ {}", link.label)),
+                    )
+                }
+            }
+            rows = rows.child(row)
+        }
+        if !state.error.is_empty() {
+            rows = rows.child(
+                div()
+                    .text_size(px(14.))
+                    .text_color(p.error)
+                    .child(state.error.clone()),
+            )
+        }
+        rows.child(
+            h_flex()
+                .justify_end()
+                .pr(px(48.))
+                .gap_2()
+                .child(
+                    Button::new("discard-revision")
+                        .ghost()
+                        .small()
+                        .label("放弃整理")
+                        .disabled(state.saving)
+                        .on_click(cx.listener(move |ws, _, w, cx| ws.cancel_revision(i, n, w, cx))),
+                )
+                .child(
+                    Button::new("save-revision")
+                        .primary()
+                        .small()
+                        .label(if state.saving {
+                            "正在校验"
+                        } else {
+                            "完成整理"
+                        })
+                        .tooltip("Ctrl+S")
+                        .disabled(state.saving)
+                        .on_click(cx.listener(move |ws, _, w, cx| ws.commit_revision(i, n, w, cx))),
+                ),
+        )
+    }
+}

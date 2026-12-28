@@ -23,6 +23,7 @@ try {
         cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene notes -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene marks -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene links -WaitMs 5500

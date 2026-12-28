@@ -14,6 +14,7 @@ mod selection;
 pub(super) use selection::{Capture, revision};
 pub(super) use selection::{Region, Rich};
 struct ContextSelection {
+    offset: usize,
     region: Region,
     selection: Option<Capture>,
     paragraph: Option<String>,
@@ -37,7 +38,7 @@ pub(super) struct Shelf {
     pub(super) jump: Option<(Region, usize, u64)>,
     sequence: u64,
 }
-fn utf8(s: &str, offset: usize) -> Option<usize> {
+pub(super) fn utf8(s: &str, offset: usize) -> Option<usize> {
     let mut remaining = offset;
     for (i, c) in s.char_indices() {
         if remaining == 0 {
@@ -109,7 +110,10 @@ fn entries(b: &Book, i: usize, rows: &[Row]) -> Vec<Entry> {
                 return None;
             }
             let n = *indices.get(text(&a["TurnId"]))?;
-            let id = text(&a["SegmentId"]);
+            let location = revision::link_at(&turns[n], &format!("bookmark:{}", text(&m["Id"])));
+            let id = location
+                .as_ref()
+                .map_or_else(|| text(&a["SegmentId"]), |l| l.0.as_str());
             let (s, src) = if matches!(id, "@question:0" | "@question:1") {
                 (None, text(&turns[n]["Question"]))
             } else {
@@ -123,7 +127,7 @@ fn entries(b: &Book, i: usize, rows: &[Row]) -> Vec<Entry> {
                 quote: text(&a["Quote"]).to_owned(),
                 n,
                 s,
-                start: resolve(src, m),
+                start: location.map(|l| l.1).or_else(|| resolve(src, m)),
             })
         })
         .collect::<Vec<_>>();
@@ -325,6 +329,7 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let ContextSelection {
+            offset,
             region,
             selection,
             paragraph,
@@ -353,6 +358,7 @@ impl Workspace {
                 cx,
             )
         });
+        let revision = self.revision_actions(region.i, region.n, region.s.map(|s| (s, offset)), cx);
         let menu = PopupMenu::build(w, cx, move |menu, w, cx| {
             let menu = if let Some(actions) = annotate {
                 actions.add(menu, w, cx).item(
@@ -396,14 +402,16 @@ impl Workspace {
                         .on_click(move |_, _, cx| state.update(cx, |s, cx| s.select_all(cx))),
                 )
             } else {
-                menu.item(
-                    PopupMenuItem::new("复制所在段落")
-                        .disabled(paragraph.is_none())
-                        .on_click(move |_, _, cx| {
-                            if let Some(q) = &paragraph {
-                                cx.write_to_clipboard(ClipboardItem::new_string(q.clone()))
-                            }
-                        }),
+                revision(
+                    menu.item(
+                        PopupMenuItem::new("复制所在段落")
+                            .disabled(paragraph.is_none())
+                            .on_click(move |_, _, cx| {
+                                if let Some(q) = &paragraph {
+                                    cx.write_to_clipboard(ClipboardItem::new_string(q.clone()))
+                                }
+                            }),
+                    ),
                 )
             }
         });

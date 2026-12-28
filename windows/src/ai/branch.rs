@@ -107,6 +107,7 @@ impl Workspace {
     }
     fn go_to_origin(
         &mut self,
+        from: usize,
         entry: &Value,
         w: &mut Window,
         cx: &mut Context<Self>,
@@ -132,23 +133,40 @@ impl Workspace {
             .iter()
             .position(|t| t["Id"] == a["TurnId"])
             .context("来源轮次不存在。")?;
+        let link = if entry[LOCK] == true {
+            Some(book.id(from).to_owned())
+        } else if i == from {
+            book.turns(i).iter().find_map(|t| {
+                array(&t["SentAnnotations"])
+                    .iter()
+                    .position(|e| e["Id"] == entry["Id"])
+                    .map(|index| format!("turn:{}:{index}", text(&t["Id"])))
+            })
+        } else {
+            None
+        };
+        let loc = link.and_then(|id| revision::link_at(&book.turns(i)[n], &id));
         let segs = &self.ai.chats[&i].rows[n].form.segments;
         let s = segs
             .iter()
             .position(|s| {
-                s.id == a["SegmentId"]
+                s.id == loc
+                    .as_ref()
+                    .map_or_else(|| text(&a["SegmentId"]), |l| l.0.as_str())
                     || s.id.is_empty() && a["SegmentId"] == format!("{}-answer", text(&a["TurnId"]))
             })
             .context("来源段落不存在。")?;
-        let loc = json!({"Anchor":a,"ContextBefore":meta["ContextBefore"],"ContextAfter":meta["ContextAfter"]});
-        let at =
-            marks::resolve(&segs[s].text, &loc).context("无法定位引用出处，原回答可能已改变。")?;
+        let mark = json!({"Anchor":a,"ContextBefore":meta["ContextBefore"],"ContextAfter":meta["ContextAfter"]});
+        let at = loc
+            .map(|l| l.1)
+            .or_else(|| marks::resolve(&segs[s].text, &mark))
+            .context("无法定位引用出处，原回答可能已改变。")?;
         self.open_chat(i, w, cx)?;
         self.reveal_excerpt(Region::answer(i, n, s), at, w, cx);
         Ok(())
     }
-    fn return_to_source(&mut self, e: &Value, w: &mut Window, cx: &mut Context<Self>) {
-        if let Err(err) = self.go_to_origin(e, w, cx) {
+    fn return_to_source(&mut self, from: usize, e: &Value, w: &mut Window, cx: &mut Context<Self>) {
+        if let Err(err) = self.go_to_origin(from, e, w, cx) {
             self.message = format!("{err:#}");
             cx.notify()
         }
@@ -210,7 +228,7 @@ impl Workspace {
                     .tooltip("上游会话")
                     .on_click(cx.listener(move |ws, _, w, cx| {
                         let e = origin(ws.ai.book.as_ref().unwrap().header(i));
-                        ws.return_to_source(&e, w, cx)
+                        ws.return_to_source(i, &e, w, cx)
                     })),
             )
             .child(downstream)
@@ -262,7 +280,7 @@ impl Workspace {
                             .ghost()
                             .label("返回原文")
                             .on_click(
-                                cx.listener(move |ws, _, w, cx| ws.return_to_source(&e, w, cx)),
+                                cx.listener(move |ws, _, w, cx| ws.return_to_source(i, &e, w, cx)),
                             ),
                     ),
             )
@@ -317,7 +335,7 @@ impl Workspace {
                         if document::is_note(&e) {
                             ws.locate_document_note(&e, w, cx)
                         } else {
-                            ws.return_to_source(&e, w, cx)
+                            ws.return_to_source(i, &e, w, cx)
                         }
                     })),
             )

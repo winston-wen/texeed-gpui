@@ -1,0 +1,21 @@
+{
+          "type": "json_schema",
+          "name": "texeed_inline_math_repair",
+          "strict": true,
+          "schema": {
+            "type": "object",
+            "properties": {
+              "repairs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {"id": {"type": "string"}, "tex": {"type": "string"}},
+                  "required": ["id", "tex"],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": ["repairs"],
+            "additionalProperties": false
+          }
+        }

@@ -113,6 +113,36 @@ pub fn scan(parts: impl Iterator<Item = impl AsRef<str>>) -> Vec<Token> {
     }
     tokens
 }
+pub(crate) fn unclosed(s: &str) -> bool {
+    if !s.contains(['$', '\\']) {
+        return false;
+    }
+    let mut covered = scan(std::iter::once(s))
+        .into_iter()
+        .map(|t| t.range)
+        .collect::<Vec<_>>();
+    if let Ok(doc) = markdown::to_mdast(s, &ParseOptions::gfm()) {
+        protect(&doc, &mut covered)
+    }
+    let mut skip = 0;
+    for (i, c) in s.char_indices() {
+        if i < skip || !matches!(c, '$' | '\\') || covered.iter().any(|r| r.contains(&i)) {
+            continue;
+        }
+        if c == '\\' {
+            match s[i + 1..].chars().next() {
+                Some('\\' | '$') => skip = i + 2,
+                Some('(' | ')' | '[' | ']') => return true,
+                _ => {}
+            }
+        } else if s[i + 1..].starts_with(|x: char| !x.is_whitespace() && !x.is_ascii_digit())
+            || s[..i].ends_with(|x: char| x.is_ascii_alphabetic())
+        {
+            return true;
+        }
+    }
+    false
+}
 #[cfg(test)]
 mod tests {
     use super::*;

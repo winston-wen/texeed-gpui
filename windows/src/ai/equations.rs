@@ -11,7 +11,7 @@ fn split(label: &str) -> Option<(usize, &str)> {
     }
     Some((turn.parse::<usize>().ok()?.checked_sub(1)?, key))
 }
-fn binding<'a>(
+pub(super) fn binding<'a>(
     turns: &'a [Value],
     n: usize,
     segment: &str,

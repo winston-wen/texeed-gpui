@@ -276,6 +276,22 @@ pub(super) fn run(
     })
 }
 
+pub(super) fn bounded(url: &str, key: &str, payload: Value) -> Result<Value> {
+    let (out, _) = futures_channel::mpsc::unbounded();
+    let body = serde_json::to_vec(&payload)?;
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()?;
+    rt.block_on(async {
+        tokio::time::timeout(
+            Duration::from_secs(120),
+            retry(url, key, &body, &out, false),
+        )
+        .await
+        .context("AI 修正行内公式超时。")?
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

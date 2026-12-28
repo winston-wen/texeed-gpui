@@ -18,9 +18,14 @@ try {
             $env:TEXEED_GPUI_CAPTURE='d3d'
             cargo build --locked --features window-capture
         }else{$env:TEXEED_GPUI_CAPTURE=$null}
-        foreach($scene in 'welcome','light','narrow','keyboard','help','profiles','document','pages','print','editing','markdown','instant','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options','ai','decision','history','reading','fold','sections','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){
+        foreach($scene in 'welcome','light','narrow','keyboard','help','profiles','document','pages','print','editing','markdown','instant','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options','ai','decision','history','reading','fold','sections','marks','branch','notes','revise','math','attachments','models','stream','grade','queue','recovery'){
             $wait=if($scene -in 'document','pages','print','editing','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
+        }
+        & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -Probe invalid | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -Probe repair | Format-List
+        foreach($mode in 'related','allow','deny','readonly','discuss','clarify','manual','annotation','stale'){
+            & "$PSScriptRoot/test-window.ps1" -Scene rewrite -WaitMs 1800 -Probe $mode -LightTheme:($mode -in 'allow','deny','readonly') | Format-List
         }
         & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 -Probe tex -LightTheme | Format-List

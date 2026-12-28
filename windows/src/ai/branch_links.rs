@@ -42,28 +42,39 @@ impl Links {
     pub fn build(book: &Book, i: usize, rows: &[Row]) -> Option<Arc<Self>> {
         let mut links = vec![];
         let turns = book.turns(i);
-        let mut add =
-            |anchor: &Value, before: &Value, after: &Value, label: String, target: Destination| {
-                let Some(n) = turns.iter().position(|t| t["Id"] == anchor["TurnId"]) else {
-                    return;
-                };
-                let Some(s) = rows[n].form.segments.iter().position(|seg| {
-                    seg.id == anchor["SegmentId"]
-                        || seg.id.is_empty()
-                            && anchor["SegmentId"] == format!("{}-answer", text(&anchor["TurnId"]))
-                }) else {
-                    return;
-                };
-                let region = Region::answer(i, n, s);
-                if let Some(end) = span(region, rows, anchor, before, after) {
-                    links.push(Link {
-                        region,
-                        end,
-                        label,
-                        target,
-                    });
-                }
+        let mut add = |anchor: &Value,
+                       before: &Value,
+                       after: &Value,
+                       label: String,
+                       target: Destination,
+                       id: String| {
+            let Some(n) = turns.iter().position(|t| t["Id"] == anchor["TurnId"]) else {
+                return;
             };
+            let loc = revision::link_at(&turns[n], &id);
+            let Some(s) = rows[n].form.segments.iter().position(|seg| {
+                seg.id
+                    == loc
+                        .as_ref()
+                        .map_or_else(|| text(&anchor["SegmentId"]), |l| l.0.as_str())
+                    || seg.id.is_empty()
+                        && anchor["SegmentId"] == format!("{}-answer", text(&anchor["TurnId"]))
+            }) else {
+                return;
+            };
+            let region = Region::answer(i, n, s);
+            if let Some(end) = loc
+                .map(|l| l.1)
+                .or_else(|| span(region, rows, anchor, before, after))
+            {
+                links.push(Link {
+                    region,
+                    end,
+                    label,
+                    target,
+                });
+            }
+        };
         for (j, r) in book.rows().iter().enumerate() {
             let h = &r["Header"];
             if h["ParentConversationId"] == book.id(i) {
@@ -73,11 +84,12 @@ impl Links {
                     &h["BranchContextAfter"],
                     text(&h["Title"]).to_owned(),
                     Destination::Chat(j),
+                    book.id(j).to_owned(),
                 )
             }
         }
         for (n, t) in turns.iter().enumerate() {
-            for e in array(&t["SentAnnotations"]) {
+            for (index, e) in array(&t["SentAnnotations"]).iter().enumerate() {
                 let meta = &e[branch::META];
                 if e["AnswerAnchor"].is_object()
                     && (meta.is_null() || meta["SourceConversationId"] == book.id(i))
@@ -88,6 +100,7 @@ impl Links {
                         &meta["ContextAfter"],
                         format!("[{}]", n + 1),
                         Destination::Turn(n),
+                        format!("turn:{}:{index}", text(&t["Id"])),
                     )
                 }
             }

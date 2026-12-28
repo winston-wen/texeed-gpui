@@ -460,6 +460,15 @@ impl Workspace {
     pub fn source_key(&mut self, event: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
+        if matches!(
+            k,
+            "enter" | "escape" | "backspace" | "delete" | "z" | "y" | "s"
+        ) && self.revision_key(&event.keystroke, w, cx)
+        {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if !m.modified() && self.intercept_mark_key(k, w, cx) {
             return;
         }

@@ -9,6 +9,20 @@ import scenarios from '../prototypes/ai-chat-v02/scenarios.js';
 const [, ,state,action]=process.argv;
 const dir=join(state,'ai');
 const log=join(state,'sent.jsonl');
+if(['seed-manual','seed-annotation','seed-stale'].includes(action)){
+    const dirpath=join(dir,'projects');
+    const path=join(dirpath,readdirSync(dirpath).find(n=>n.endsWith('.json')));
+    const data=JSON.parse(readFileSync(path,'utf8')),chat=data.Conversations[0],t=chat.Turns[0];
+    const hash=s=>createHash('sha256').update(s).digest('hex').toUpperCase();
+    if(action==='seed-manual'){
+        const escaped=JSON.stringify([["t1-answer",t.Answer]]).replace(/[^\x00-\x7f]/g,c=>'\\u'+c.charCodeAt(0).toString(16).toUpperCase().padStart(4,'0'));
+        t.UserRevisionDraft={TurnId:t.Id,Version:hash(escaped)+'/'+hash('[]'),Rows:[{Id:'t1-answer/0',Text:'已修改的手动稿。',Level:0,SegmentId:'t1-answer',Locked:false,Before:'',Links:[]}]};
+    }else{
+        chat.Draft='';
+        chat.Entries=[{Id:'selection',Selected:true,Title:'例子',Question:'请改写这一段',AnswerAnchor:{TurnId:t.Id,SegmentId:'t1-answer',Quote:'匀速的例子',Offset:0,TextOffset:0,Revision:hash(action==='seed-stale'?'旧例子。':t.Answer)},__texeed_session_excerpt_v1:{Version:1,SourceConversationId:'c1'}}];
+    }
+    writeFileSync(path,JSON.stringify(data));process.exit(0)
+}
 if(action==='seed'){
     const legacy=join(dir,'projects');
     mkdirSync(legacy,{recursive:true});
@@ -42,6 +56,33 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        if(request.text?.format.name==='texeed_inline_math_repair'){
+            const issues=JSON.parse(request.input[0].content);
+            const text=JSON.stringify({repairs:issues.map(issue=>({id:issue.id,tex:'a^2'}))});
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',content:[{type:'output_text',text}]}]}})+'\n\n');return;
+        }
+        if(request.input[0].content.startsWith('rewrite-')){
+            const probe=request.input[0].content.slice(8);
+            const step=turn++;
+            const reply=request.input.filter(t=>t.type==='function_call_output').at(-1)?.output;
+            const call=(name,args)=>({type:'function_call',name,arguments:JSON.stringify(args),call_id:'edit-'+step});
+            const say=text=>({type:'message',role:'assistant',content:[{type:'output_text',text}]});
+            const page={start_row:0,max_rows:20};
+            const apply=(v,text)=>call('apply_answer_revision',{target:v.target,version:v.version,changes:[{row:v.rows[0].id,position:'replace',paragraphs:[{level:0,parts:[{kind:'text',value:text},...v.rows[0].parts.filter(p=>p.kind==='keep').map(({kind,value})=>({kind,value}))]}]}]});
+            let item;
+            const index=probe==='clarify'?step-2:step;
+            if(probe==='discuss'||probe==='readonly'||probe==='stale')item=!step?call('apply_answer_revision',{}):say('仅讨论，未改动。');
+            else if(index===-2)item=call('await_revision_reply',{});
+            else if(index===-1)item=say('采用哪一版？ {{text:version}}');
+            else if(index===0)item=call('read_answer_revision',page);
+            else if(index===1&&reply.startsWith('{'))item=apply(JSON.parse(reply),'小车沿直线匀速向东。');
+            else if(probe==='related'&&index===2)item=call('read_related_answer_revision',{target:'t2',...page});
+            else if(probe==='related'&&index===3&&reply.startsWith('{'))item=apply(JSON.parse(reply),'第 1 轮的小车。');
+            else item=say(probe==='deny'?'未改动。':'改稿操作已结束。');
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');return;
+        }
         if(raw.includes("用户圈选的项目资料")||request.input[0].content==='祖先问题'||request.input[0].content==='怎样比较两个物体？'){
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'收到追问。'}]}]}})+'\n\n');return;
@@ -159,6 +200,86 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action.startsWith('rewrite-')){
+        const probe=action.slice(8);
+        const requests=readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l));
+        const unbound=['discuss','readonly','stale'].includes(probe);
+        const writable=!unbound&&probe!=='deny';
+        const result=i=>requests[i].input.filter(t=>t.type==='function_call_output').at(-1)?.output;
+        assert.equal(requests[0].tools.some(t=>t.name==='apply_answer_revision'),!unbound);
+        assert.equal(Turns.length,3);
+        const [t,other,cmd]=Turns;
+        assert(!cmd.Incomplete);assert(!cmd.RevisionHistory);assert(!header.Draft);
+        if(unbound)assert.match(result(1),/未授权/);
+        else{
+            assert.equal(cmd.RevisionRequest.TargetTurnId,t.Id);
+            const offset=probe==='clarify'?2:0;
+            const page=JSON.parse(result(offset+1));
+            assert.equal(page.target,'t1');
+            if(probe==='annotation'){
+                assert.equal(page.task_history[0].annotations[0].instruction,'请改写这一段');
+                assert.equal(page.rows[0].parts[1].kind,'keep');
+            }else assert.match(page.task_history[0].instruction,/改写第1轮/);
+            if(probe==='manual')assert.equal(page.rows[0].parts[0].value,'已修改的手动稿。');
+            if(probe==='clarify'){
+                assert.equal(cmd.InputReplies.length,1);
+                assert.match(JSON.stringify(page.task_history[0].replies),/采用第二版/);
+                assert.equal(cmd.RevisionRequest.AwaitingReply,false);
+            }
+            if(writable){
+                assert.match(result(offset+2),/已保存到第 1 轮/);
+                assert.match(result(offset+2),/"target":"t2"/);
+                assert.deepEqual(t.RevisionHistory.map(h=>h.Author),probe==='manual'?['ai','user','ai']:['ai','ai']);
+                assert(t.RevisionHistory.at(-1).OperationId.startsWith(cmd.RevisionRequest.TaskId+'/'));
+                assert.equal(t.RevisionHistory[0].Sources['t1-answer'],'匀速的例子。');
+            }else assert.match(result(2),/拒绝/);
+        }
+        assert.equal(t.Answer,writable?'小车沿直线匀速向东。':'匀速的例子。');
+        assert.equal(other.Answer,probe==='related'?'第 1 轮的小车。':'第 1 轮的例子。');
+        if(!writable)assert(!t.RevisionHistory);
+        console.log('Verified revision request',probe);
+        process.exit(0)
+    }
+    if(action.startsWith('revision-')){
+        const t=Turns[0];
+        const source='# 匀速运动\n\n导语。先检查前提。\n\n## 速度\n\n两次出现。第二次出现。再次核对。\n\n说明与例子。';
+        const updated=source.replace('第二次','第二正确\n\n再次次');
+        assert.equal(Turns.length,1);
+        assert.equal(header.Draft,action==='revision-review'?'请改写第 1 轮：未发送':'未发送');
+        assert.equal(t.Segments[0].Text,t.Answer);
+        if(action==='revision-repair'){
+            const req=JSON.parse(readFileSync(log,'utf8').trim());
+            assert.equal(req.text.format.name,'texeed_inline_math_repair');
+            assert(!req.tools);assert.equal(req.input.length,1);
+            const issues=JSON.parse(req.input[0].content);
+            assert.equal(issues.length,1);assert.equal(issues[0].tex,'\\bogus{a}');
+            assert(!JSON.stringify(req).includes('匀速运动'));
+            assert(!JSON.stringify(req).includes('未发送'));
+            assert.equal(t.Answer,source.replace('第二次','第二正确 $a^2$ 次'));
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);
+            assert(!t.UserRevisionDraft);
+        }else if(action==='revision-invalid'){
+            assert.equal(t.Answer,source);
+            assert.equal(t.UserRevisionDraft.Rows[3].Text,'两次出现。第二正确 $\\bogus{a}$ 次出现。再次核对。');
+            assert.ok(!t.RevisionHistory);
+        }else if(action==='revision-draft'){
+            assert.equal(t.Answer,source);
+            assert.deepEqual(t.UserRevisionDraft.Rows.map(r=>r.Text),['匀速运动','导语。先检查前提。','速度','两次出现。第二正确','再次次出现。再次核对。','说明与例子。']);
+            assert.ok(!t.RevisionHistory);
+        }else{
+            assert.equal(t.Answer,updated);
+            assert.ok(!t.UserRevisionDraft);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Sources.s1),[source,updated]);
+            assert.equal(t.RevisionHistory[0].Id,'original');
+            assert.equal(t.RevisionHistory[1].Rows.length,6);
+            assert.equal(new Set(t.RevisionHistory[1].Rows.map(r=>r.Id)).size,6);
+        }
+        assert.equal(readdirSync(state).includes('sent.jsonl'),action==='revision-repair');
+        console.log('Verified revision',action);
+        db.close();
+        process.exit(0);
+    }
     if(action.startsWith('doc-')){
         const probe=action.slice(4);
         const [turn]=Turns;

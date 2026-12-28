@@ -182,7 +182,8 @@ impl Rich {
 }
 impl RenderOnce for Rich {
     fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
-        if self.region.s.is_some()
+        if self.kind != "draft"
+            && self.region.s.is_some()
             && let Ok(Some(links)) = self.owner.read_with(cx, |ws, _| {
                 ws.ai
                     .chats
@@ -231,6 +232,30 @@ impl RenderOnce for Rich {
             .selectable(self.selectable);
         if let Some(ext) = self.extensions {
             view = view.markdown_extensions(ext)
+        }
+        if self.kind == "draft"
+            && let Some(row) = self.region.s
+        {
+            let region = self.region;
+            let map = self.map;
+            let host = self.owner;
+            return div()
+                .id(("edit-block", row))
+                .cursor_text()
+                .w_full()
+                .min_h(px(28.))
+                .child(view)
+                .on_click(move |e, w, cx| {
+                    let at = state
+                        .read(cx)
+                        .source_offset_for_point(e.position())
+                        .map_or(self.range.end, |h| map.original(h.offset(), false));
+                    let _ = host.update(cx, |ws, cx| {
+                        ws.focus_revision((region.i, region.n), row, at, w, cx)
+                    });
+                    cx.stop_propagation()
+                })
+                .into_any_element();
         }
         if !self.selectable {
             return view.into_any_element();
@@ -301,6 +326,7 @@ impl RenderOnce for Rich {
                     }
                     ws.mark_context(
                         ContextSelection {
+                            offset: pointer.unwrap_or(track.first),
                             region,
                             selection,
                             paragraph,

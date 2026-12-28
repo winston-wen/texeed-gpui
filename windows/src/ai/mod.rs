@@ -15,6 +15,7 @@ mod models;
 mod profiles;
 mod queue;
 mod reading;
+mod revision;
 mod sections;
 mod send;
 mod store;
@@ -48,6 +49,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    revisions: HashMap<usize, revision::Editing>,
     marks: marks::Shelf,
     links: Option<std::sync::Arc<branch_links::Links>>,
     composer: Entity<EditorState>,
@@ -254,11 +256,12 @@ impl Workspace {
         let Some(chat) = self.ai.chats.get(&i) else {
             return;
         };
-        if chat
-            .rows
-            .get(n)
-            .and_then(|row| row.math.as_ref())
-            .is_some_and(|e| e.owns(identity))
+        if chat.revisions.get(&n).is_some_and(|d| d.owns(identity))
+            || chat
+                .rows
+                .get(n)
+                .and_then(|row| row.math.as_ref())
+                .is_some_and(|e| e.owns(identity))
         {
             let item = folding::visible(&chat.viewport.items, n);
             chat.viewport.list.remeasure_items(item..item + 1);
@@ -350,6 +353,7 @@ impl Workspace {
         self.ai.chats.insert(
             i,
             Chat {
+                revisions: HashMap::new(),
                 marks: marks::Shelf::new(b, i, &rows),
                 links: branch_links::Links::build(b, i, &rows),
                 composer,

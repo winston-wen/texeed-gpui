@@ -1,0 +1,149 @@
+[
+  {
+    "type": "function",
+    "name": "read_answer_revision",
+    "description": "Read the target, current version and rows with their editable Markdown and immutable parts. A kind=table row is an editable Markdown pipe table. Start from start_row=0 (includes earlier task instructions and clarifications); follow next_row if present. max_rows is 1–40. keep indices are local to each row.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "start_row": {
+          "type": "integer"
+        },
+        "max_rows": {
+          "type": "integer"
+        }
+      },
+      "required": [
+        "start_row",
+        "max_rows"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "apply_answer_revision",
+    "description": "For each row, use position=replace to edit, or before/after to insert paragraphs beside it. Locked rows allow only insertion before/after. For replace, an empty paragraphs list deletes a row. Each new paragraph has heading level 0 (body) to 6. For parts use kind=text for Markdown including inline TeX, equation references and display math. To edit a table submit its full Markdown in one level=0 paragraph, including the header, delimiter line, and body rows separated by newlines. Keep unchanged cells, alignments, and keep tokens. Put each display formula in its own level=0 paragraph; newlines within it are allowed. Use kind=text for editable source, or kind=keep with the original decimal token id. Preserve all keep tokens and their order; when deleting all text, conversation links automatically move to the preceding paragraph.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "target": {
+          "type": "string"
+        },
+        "version": {
+          "type": "string"
+        },
+        "changes": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "properties": {
+              "row": {
+                "type": "string"
+              },
+              "position": {
+                "type": "string",
+                "enum": [
+                  "replace",
+                  "before",
+                  "after"
+                ]
+              },
+              "paragraphs": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "level": {
+                      "type": "integer"
+                    },
+                    "parts": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "kind": {
+                            "type": "string",
+                            "enum": [
+                              "text",
+                              "keep"
+                            ]
+                          },
+                          "value": {
+                            "type": "string"
+                          }
+                        },
+                        "required": [
+                          "kind",
+                          "value"
+                        ],
+                        "additionalProperties": false
+                      }
+                    }
+                  },
+                  "required": [
+                    "level",
+                    "parts"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "row",
+              "position",
+              "paragraphs"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "required": [
+        "target",
+        "version",
+        "changes"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "await_revision_reply",
+    "description": "Keep the current revision task open for the user's next clarification. Then write the question with a form in the reply.",
+    "parameters": {
+      "type": "object",
+      "properties": {},
+      "required": [],
+      "additionalProperties": false
+    },
+    "strict": true
+  },
+  {
+    "type": "function",
+    "name": "read_related_answer_revision",
+    "description": "Read a potentially affected turn listed by a successful revision before deciding whether to update it.",
+    "parameters": {
+      "type": "object",
+      "properties": {
+        "start_row": {
+          "type": "integer"
+        },
+        "max_rows": {
+          "type": "integer"
+        },
+        "target": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "start_row",
+        "max_rows",
+        "target"
+      ],
+      "additionalProperties": false
+    },
+    "strict": true
+  }
+]

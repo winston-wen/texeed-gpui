@@ -132,6 +132,24 @@ impl Connection {
         self.window = models.get(&self.model).and_then(|m| m.window);
         Ok(())
     }
+    pub(super) fn repair(&self, issues: &[Value]) -> Result<String> {
+        let format: Value = serde_json::from_str(include_str!("revision/repair.json"))?;
+        let mut payload = json!({"model":self.model,"stream":true,"store":false,
+            "instructions":include_str!("../../../prompts/tasks/InlineMathRepair.md"),
+            "input":[{"role":"user","content":serde_json::to_string(issues)?}],
+            "text":{"format":format}});
+        if !self.effort.is_empty() {
+            payload["reasoning"] = json!({"effort":self.effort})
+        }
+        let v = transport::bounded(&self.url, &self.key, payload)?;
+        Ok(array(&v["output"])
+            .iter()
+            .filter(|i| i["type"] == "message")
+            .flat_map(|i| array(&i["content"]))
+            .filter(|c| c["type"] == "output_text")
+            .map(|c| text(&c["text"]))
+            .collect())
+    }
     fn payload(&self, input: &[Value], waiting: bool, files: bool) -> Value {
         let mut payload = json!({"model":self.model,"stream":true,"store":false,"input":input,
                 "instructions":"使用 Markdown 回答。可使用 {{text:id}}、独占一行的 {{textarea:id}}、{{radio:id:value:标签}}、{{checkbox:id:标签}} 与 {{file:id:用途}}。普通练习随下一条消息提交。答案决定下一步方向时先调用 await_user_input，再在最终答复中给出问题和表单。"});
@@ -162,7 +180,11 @@ impl Connection {
     }
     async fn exchange(
         &self,
-        (mut input, mut catalog): (Vec<Value>, Arc<Catalog>),
+        (mut input, mut catalog, mut editor): (
+            Vec<Value>,
+            Arc<Catalog>,
+            Option<revision::runner::Runner>,
+        ),
         i: usize,
         token: &str,
         owner: &WeakEntity<Workspace>,
@@ -212,8 +234,12 @@ impl Connection {
                 chat.abort = Some(abort);
                 chat.live.clear();
             })?;
+            let revisions = !waiting && editor.as_ref().is_some_and(|r| r.enabled());
             let worker = cx.background_spawn(async move {
-                let payload = connection.payload(&input, waiting, files);
+                let mut payload = connection.payload(&input, waiting, files);
+                if revisions {
+                    revision::runner::extend(&mut payload)
+                }
                 let result = transport::run(
                     &connection.url,
                     &connection.key,
@@ -312,6 +338,22 @@ impl Connection {
                                 result
                             }
                         },
+                        name if revision::runner::is_tool(name) => {
+                            if let Some(r) = editor.as_mut().filter(|r| r.enabled()) {
+                                match r
+                                    .call(name, text(&item["arguments"]), token, owner, cx)
+                                    .await
+                                {
+                                    Ok(reply) => {
+                                        waiting = name == "await_revision_reply";
+                                        reply
+                                    }
+                                    Err(e) => format!("未执行本次改稿操作。{e:#}"),
+                                }
+                            } else {
+                                "未授权改稿。仅讨论本次问题。".to_string()
+                            }
+                        }
                         "list_attachments"
                         | "list_attachment_directory"
                         | "read_attachment"
@@ -351,6 +393,9 @@ impl Connection {
                 }
             }
             if resume {
+                continue;
+            }
+            if !waiting && editor.as_mut().is_some_and(|r| r.remind(&mut input)) {
                 continue;
             }
             ensure!(!answer.trim().is_empty(), "AI 没有返回文本。");
@@ -524,6 +569,10 @@ impl Workspace {
         turn["EndedAt"] = json!(now());
         turn["InputAttemptId"] = Value::Null;
         turn["Incomplete"] = json!(!waiting);
+        if waiting && turn["RevisionRequest"].is_object() {
+            turn["RevisionRequest"]["AwaitingReply"] = json!(false);
+            turn["RevisionRequest"]["Cancelled"] = json!(true)
+        }
         queue::suspend(
             self.ai.book.as_mut().unwrap(),
             i,
@@ -628,7 +677,7 @@ impl Workspace {
                 "请在 AI 设置中重新激活本轮原先的连接后继续。"
             );
             ensure!(
-                source["RevisionRequest"].is_null() && source["UserRevisionDraft"].is_null(),
+                source["UserRevisionDraft"].is_null(),
                 "此轮有待处理的改稿记录，已保留。"
             );
         }
@@ -730,6 +779,14 @@ impl Workspace {
             let stamp = now();
             let next = json!({"Id":uid(),"Question":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ReasoningEffort":conn.effort,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
             let mut next = next;
+            if let Some(k) = retry {
+                let old = &b.turns(i)[k];
+                if old["RevisionRequest"].is_object() {
+                    next["RevisionRequest"] = old["RevisionRequest"].clone()
+                }
+            } else {
+                revision::bind(b.id(i), b.turns(i), &mut next);
+            }
             if let Some(m) = &queued {
                 // One transaction moves the message into the transcript. Failed writes restore both.
                 next["gpuiQueuedMessageId"] = m["Id"].clone();
@@ -772,6 +829,7 @@ impl Workspace {
         }
         let mut input = history_input(b.inherited(i), &Value::Null);
         input.extend(history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]));
+        let editor = revision::runner::Runner::start(b, i, n, &mut input);
         let allowed = grading::manifest(&b.turns(i)[..=n], &mut input);
         let catalog = Arc::new(Catalog::from_history(
             b.inherited(i).iter().chain(&b.turns(i)[..=n]),
@@ -799,7 +857,9 @@ impl Workspace {
         chat.status = "等待 AI 响应…".into();
         chat.viewport.list.set_follow_mode(FollowMode::Tail);
         cx.spawn_in(w, async move |this, cx| {
-            let result = conn.exchange((input, catalog), i, &token, &this, cx).await;
+            let result = conn
+                .exchange((input, catalog, editor), i, &token, &this, cx)
+                .await;
             let _ = this.update_in(cx, |this, w, cx| {
                 let Some(chat) = this.ai.chats.get_mut(&i) else {
                     return;
@@ -817,6 +877,9 @@ impl Workspace {
                 match result {
                     Ok((body, waiting, usage)) => {
                         turn.as_object_mut().unwrap().remove("gpuiInterruptedText");
+                        if turn["RevisionRequest"].is_object() {
+                            turn["RevisionRequest"]["AwaitingReply"] = json!(waiting)
+                        }
                         answer(turn, body, waiting);
                         if let Some(usage) = usage {
                             b.edit_header(i)["ContextUsage"] = usage

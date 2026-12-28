@@ -546,24 +546,33 @@ impl Workspace {
                         }),
                 )
             })
-            .child(bar);
+            .child(bar.on_mouse_up(
+                MouseButton::Right,
+                cx.listener(move |ws, e: &MouseUpEvent, w, cx| {
+                    ws.revision_menu(i, n, e.position, w, cx)
+                }),
+            ));
         if !collapsed {
-            for (s, segment) in row.form.segments.iter().enumerate() {
-                block = block.child(
-                    div().id(("part", s)).child(
-                        Section {
-                            i,
-                            n,
-                            s,
-                            row,
-                            segment,
-                            sections: &turn["CollapsedSections"],
-                            owner: cx.weak_entity(),
-                            p,
-                        }
-                        .render(cx),
-                    ),
-                )
+            if let Some(state) = chat.revisions.get(&n) {
+                block = block.child(self.revision_view(i, n, state, cx));
+            } else {
+                for (s, segment) in row.form.segments.iter().enumerate() {
+                    block = block.child(
+                        div().id(("part", s)).child(
+                            Section {
+                                i,
+                                n,
+                                s,
+                                row,
+                                segment,
+                                sections: &turn["CollapsedSections"],
+                                owner: cx.weak_entity(),
+                                p,
+                            }
+                            .render(cx),
+                        ),
+                    )
+                }
             }
             if chat.unlock == Some(n) {
                 block = block.child(

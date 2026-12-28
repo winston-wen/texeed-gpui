@@ -1,10 +1,11 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
 if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -154,7 +155,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -253,7 +254,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','rewrite','revise','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -367,7 +368,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -eq 'annotate' -or ($Scene -in 'branch','notes' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -eq 'annotate' -or ($Scene -in 'branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -1633,6 +1634,88 @@ try{
         Send-WindowClick 1030 229
         Save-Frame relocated
     }
+    if($Scene -eq 'rewrite' -and $Restore){
+        Save-Frame original
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 2350
+        Save-Frame response
+        if($Probe -in 'allow','deny'){
+            if($Probe -eq 'allow'){Send-WindowClick 807 295}else{Send-WindowClick 737 295}
+            Start-Sleep -Milliseconds 1600
+            Save-Frame approval
+        }
+        if($Probe -eq 'clarify'){
+            Send-WindowClick 488 466
+            Send-ChatText '采用第二版'
+            Save-Frame clarification
+            Send-WindowClick 478 505
+            Start-Sleep -Milliseconds 2550
+            Save-Frame continued
+        }
+    }
+    if($Scene -eq 'revise' -and $Restore){
+        if($Probe -eq 'review'){
+            Save-Frame persisted
+            Send-Pointer 0x204 2 428 299
+            Send-Pointer 0x205 0 428 299
+            Send-WindowClick 480 519
+            Start-Sleep -Milliseconds 630
+            Save-Frame versions
+            Send-WindowKey 27
+            Send-Pointer 0x204 2 428 299
+            Send-Pointer 0x205 0 428 299
+            Send-WindowClick 480 492
+            Start-Sleep -Milliseconds 580
+            Save-Frame request
+        }else{
+            $resume=$Probe -in 'resume','save-keys'
+            if($resume){Save-Frame resuming}else{Save-Frame before}
+            Send-Pointer 0x204 2 428 299
+            Send-Pointer 0x205 0 428 299
+            Save-Frame menu
+            Send-WindowClick 483 470
+            Start-Sleep -Milliseconds 740
+            if($resume){
+                Save-Frame reopened
+                if($Probe -eq 'save-keys'){Send-WindowKey 121}else{Send-WindowClick 1090 444}
+                Start-Sleep -Milliseconds 850
+                Save-Frame committed
+            }else{
+                Save-Frame edit
+                Send-ChatText '正确'
+                if($Probe -in 'invalid','repair'){
+                    Send-ChatText ' $\bogus{a}$ '
+                    Start-Sleep -Milliseconds 630
+                    Send-WindowClick 1090 404
+                    if($Probe -eq 'repair'){Start-Sleep -Milliseconds 3400}
+                    Start-Sleep -Milliseconds 1500
+                    Save-Frame invalid
+                    return
+                }
+                Save-Frame typed
+                Send-WindowKey 13
+                Start-Sleep -Milliseconds 680
+                Save-Frame split
+                if($Probe -eq 'keys'){
+                    Send-WindowKey 8
+                    Start-Sleep -Milliseconds 650
+                    Save-Frame merged
+                    Send-WindowKey 116
+                    Start-Sleep -Milliseconds 650
+                    Save-Frame undone
+                    Send-WindowKey 117
+                    Start-Sleep -Milliseconds 650
+                    Save-Frame redone
+                    Send-WindowKey 116
+                    Start-Sleep -Milliseconds 620
+                }
+                Send-ChatText '再次'
+                Save-Frame more
+                Send-WindowKey 27
+                Save-Frame blur
+            }
+        }
+    }
     if($Scene -eq 'math' -and $Restore){
         function Save-Formula([string]$frame){
             Send-Pointer 0x200 0 155 406
@@ -2498,7 +2581,7 @@ if($Scene -eq 'annotate'){
         }finally{$bitmap.Dispose();$stream.Dispose()}
     }
 }
-if($Scene -in 'fold','sections','marks','branch','notes','math' -and !$Restore){
+if($Scene -in 'fold','sections','rewrite','revise','marks','branch','notes','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -2567,11 +2650,20 @@ f'(x)&=2x
         $more=('请逐项检查公式中的量纲。' + [Environment]::NewLine*2)*14
         $turns+=@{Id='t2';Question='上一轮的结论';Answer=($more+'回顾公式 \eqref{1:speed} 和 \eqref{1:missing}。');SentAt='2026-12-01T12:01:00+08:00';AnsweredAt='2026-12-01T12:01:06+08:00'}
     }
-    if($Scene -in 'marks','branch','notes'){
+    if($Scene -in 'revise','marks','branch','notes'){
         $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Scene -eq 'rewrite'){
+        $chat.Title='改稿验证'
+        $chat.Permission=if($Probe -in 'allow','deny'){1}elseif($Probe -eq 'readonly'){2}else{0}
+        $chat.Draft=if($Probe -eq 'discuss'){'改写第1轮会影响分叉吗？'}else{"请改写第1轮：优化例子。$Probe"}
+        $chat.Turns=@(
+            @{Id='t1';Question="rewrite-$Probe";Answer='匀速的例子。';SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00'}
+            @{Id='t2';Question='哪一个例子？';Answer='第 1 轮的例子。';SentAt='2026-12-01T12:01:00+08:00';AnsweredAt='2026-12-01T12:01:06+08:00'}
+        )
+    }
     if($Scene -eq 'branch'){
         $chat.SelectedModelId='fixture'
         $chat.SelectedReasoningEffort='high'
@@ -2598,6 +2690,47 @@ f'(x)&=2x
         return
     }
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Scene -eq 'rewrite'){
+        if($Probe -in 'manual','annotation','stale'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state "seed-$Probe"
+        }
+        & $PSCommandPath -Scene rewrite -WaitMs 2000 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state "rewrite-$Probe"
+        if($LASTEXITCODE){throw "Revision verification failed for $Probe"}
+        return
+    }
+    if($Scene -eq 'revise'){
+        & $PSCommandPath -Scene revise -WaitMs 2500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -eq 'repair'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-repair
+            if($LASTEXITCODE){throw 'Unexpected formula repair'}
+            return
+        }
+        if($Probe -eq 'invalid'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-invalid
+            if($LASTEXITCODE){throw 'Formula error lost revision draft'}
+            Compare-Region invalid edit 0.28 0.50 0.52 0.10 $false
+            return
+        }
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-draft
+        if($LASTEXITCODE){throw 'Revision draft was not saved'}
+        $resume=if($Probe -eq 'keys'){'save-keys'}else{'resume'}
+        if($Probe -eq 'keys'){
+            Compare-Region merged redone 0.27 0.39 0.18 0.129
+            Compare-Region merged undone 0.27 0.39 0.18 0.129 $false
+        }
+        & $PSCommandPath -Scene revise -WaitMs 2500 -Restore $state -LightTheme:$LightTheme -Probe $resume
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-saved
+        if($LASTEXITCODE){throw 'Unexpected revision history'}
+        & $PSCommandPath -Scene revise -WaitMs 2500 -Restore $state -LightTheme:$LightTheme -Probe review
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-review
+        if($LASTEXITCODE){throw 'AI revision request should only update the composer'}
+        Compare-Region before resuming 0.275 0.365 0.22 0.165
+        Compare-Region committed persisted 0.275 0.365 0.22 0.165
+        Compare-Region committed before 0.275 0.365 0.22 0.165 $false
+        Compare-Region versions persisted 0.33 0.28 0.14 0.25 $false
+        return
+    }
     if($Scene -eq 'notes'){
         & $PSCommandPath -Scene notes -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state notes
