@@ -3,7 +3,7 @@
 use super::*;
 use attachments::Kind;
 use form::{Control, Segment};
-use gpui_component::menu::{DropdownMenu, PopupMenuItem};
+use gpui_component::menu::{PopupMenu, PopupMenuItem};
 use gpui_component::{
     Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -15,6 +15,7 @@ use gpui_component::{
     text::TextView,
     v_flex,
 };
+use models::Choice;
 use std::ops::Range;
 
 fn file_menu(
@@ -24,31 +25,37 @@ fn file_menu(
     cx: &Context<Workspace>,
 ) -> AnyElement {
     let owner = cx.weak_entity();
-    button
-        .dropdown_menu(move |mut menu, _, _| {
-            for (name, kind) in [
-                ("上传文件", Kind::Upload),
-                ("引用文件", Kind::File),
-                ("引用文件夹", Kind::Directory),
-            ] {
-                let target = owner.clone();
-                let field = origin.clone();
-                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
-                    let _ = target.update(cx, |this, cx| this.pick(i, field.clone(), kind, cx));
+    menu_button(button, owner.clone(), move |mut menu, _, _| {
+        for (name, kind) in [
+            ("上传文件", Kind::Upload),
+            ("引用文件", Kind::File),
+            ("引用文件夹", Kind::Directory),
+        ] {
+            let target = owner.clone();
+            let field = origin.clone();
+            menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                let _ = target.update(cx, |this, cx| this.pick(i, field.clone(), kind, cx));
+            }));
+        }
+        if origin.is_none() {
+            let target = owner.clone();
+            let refresh = owner.clone();
+            menu = menu
+                .separator()
+                .item(PopupMenuItem::new("刷新模型").on_click(move |_, _, cx| {
+                    let _ = refresh.update(cx, |this, cx| {
+                        if this.ai.chats.get(&i).is_some_and(|c| c.pending.is_none()) {
+                            this.refresh_models(cx)
+                        }
+                    });
+                }))
+                .item(PopupMenuItem::new("AI 设置").on_click(move |_, w, cx| {
+                    let _ = target.update(cx, |this, cx| this.run(Cmd::AiSettings, w, cx));
                 }));
-            }
-            if origin.is_none() {
-                let target = owner.clone();
-                menu = menu
-                    .separator()
-                    .item(PopupMenuItem::new("刷新模型").disabled(true))
-                    .item(PopupMenuItem::new("AI 设置").on_click(move |_, w, cx| {
-                        let _ = target.update(cx, |this, cx| this.run(Cmd::AiSettings, w, cx));
-                    }));
-            }
-            menu
-        })
-        .into_any_element()
+        }
+        menu
+    })
+    .into_any_element()
 }
 fn short_path(path: &str) -> String {
     let parts = path.graphemes(true).collect::<Vec<_>>();
@@ -454,6 +461,16 @@ impl Workspace {
                     .track_scroll(&chat.scroll)
                     .child(reading),
             );
+        let notice = self.model_notice(header);
+        if !notice.is_empty() && chat.status != notice {
+            panel = panel.child(
+                div()
+                    .text_color(p.muted)
+                    .text_size(px(13.))
+                    .px_3()
+                    .child(notice),
+            )
+        }
         if !chat.status.is_empty() {
             panel = panel.child(
                 div()
@@ -558,13 +575,25 @@ impl Workspace {
                             None,
                             cx,
                         ))
+                        .child(self.picker(i, Choice::Permission, cx))
+                        .child(self.picker(i, Choice::Effort, cx))
                         .child(div().flex_1())
                         .child(
                             div()
+                                .text_size(px(11.))
+                                .text_color(p.muted)
+                                .child(self.ai.models.usage(header)),
+                        )
+                        .child(
+                            div()
+                                .min_w_0()
+                                .max_w(px(118.))
+                                .text_ellipsis()
                                 .text_color(p.muted)
                                 .text_size(px(12.))
-                                .child(self.connection_name(i)),
+                                .child(self.connection_name().to_owned()),
                         )
+                        .child(self.picker(i, Choice::Model, cx))
                         .child(
                             Button::new(("send", i))
                                 .primary()
@@ -589,4 +618,65 @@ impl Workspace {
                 ),
         )
     }
+}
+
+// The menu entity and its item list live only while the menu is open.
+// The component handles keyboard navigation, dismissal, scrolling and checks.
+pub(super) struct Menu {
+    entity: Entity<PopupMenu>,
+    pos: Point<Pixels>,
+    _dismiss: Subscription,
+}
+impl Session {
+    pub fn has_popup(&self) -> bool {
+        self.popup.is_some()
+    }
+    pub fn popup_layer(&self) -> Option<AnyElement> {
+        self.popup.as_ref().map(|m| {
+            deferred(
+                anchored()
+                    .position(m.pos)
+                    .snap_to_window_with_margin(px(14.))
+                    .child(m.entity.clone()),
+            )
+            .into_any_element()
+        })
+    }
+}
+pub(super) fn menu_button(
+    button: Button,
+    owner: WeakEntity<Workspace>,
+    build: impl Fn(PopupMenu, &mut Window, &mut Context<PopupMenu>) -> PopupMenu + 'static,
+) -> Button {
+    button.on_click(move |event, w, cx| {
+        let mut pos = event.position();
+        pos.x -= px(10.);
+        let prev = w.focused(cx);
+        let menu = PopupMenu::build(w, cx, |menu, w, cx| {
+            let menu = if let Some(focus) = prev {
+                menu.action_context(focus)
+            } else {
+                menu
+            };
+            build(menu, w, cx)
+        });
+        if menu.read(cx).is_empty() {
+            return;
+        }
+        menu.focus_handle(cx).focus(w, cx);
+        let _ = owner.update(cx, |this, cx| {
+            let dismiss = cx.subscribe_in(&menu, w, |this, target, _: &DismissEvent, _, cx| {
+                if this.ai.popup.as_ref().is_some_and(|m| &m.entity == target) {
+                    this.ai.popup = None;
+                    cx.notify()
+                }
+            });
+            this.ai.popup = Some(Menu {
+                entity: menu,
+                pos,
+                _dismiss: dismiss,
+            });
+            cx.notify();
+        });
+    })
 }

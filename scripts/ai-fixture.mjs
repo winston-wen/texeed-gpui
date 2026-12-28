@@ -28,8 +28,14 @@ if(action==='seed'){
 }
 if (action==='serve'){
     mkdirSync(dir,{recursive:true});
-    let turn=0;
+    let turn=0,loads=0;
     const server=createServer(async(req,res)=>{
+        if(req.url==='/v1/models'&&req.method==='GET'){
+            const data=[{id:'fixture',display_name:'Fixture',supported_reasoning_levels:['low',{effort:'high'}],default_reasoning_level:'low',context_window:1000}];
+            if(++loads!==2)data.push({id:'second',display_name:'Second',reasoning_levels:['low'],context_window:2000});
+            res.writeHead(200,{'Content-Type':'application/json'});
+            res.end(JSON.stringify({data}));return;
+        }
         if(req.url!=='/v1/responses'||req.method!=='POST'){res.writeHead(404);res.end();return}
         let raw='';
         req.setEncoding('utf8');
@@ -41,7 +47,11 @@ if (action==='serve'){
         let item=decision?
             {type:'function_call',name:'await_user_input',arguments:'{}',call_id:'call-'+turn}:
             {type:'message',role:'assistant',content:[{type:'output_text',text:answer}]};
-        if(request.input[0].content==='files'){
+        if(request.input[0].content==='models'){
+            if(turn===0)item={type:'function_call',name:'await_user_input',arguments:'{}',call_id:'pick'};
+            else item={type:'message',role:'assistant',content:[{type:'output_text',text:turn===1?'下一步 {{text:why}}':'已收到。'}]};
+            turn++;
+        }else if(request.input[0].content==='files'){
             const prev=request.input.filter(x=>x.type==='function_call_output').map(o=>JSON.parse(o.output));
             const call=(name,args)=>({type:'function_call',name,arguments:JSON.stringify(args),call_id:'attachment-'+turn});
             const reply=text=>({type:'message',role:'assistant',content:[{type:'output_text',text}]});
@@ -63,7 +73,7 @@ if (action==='serve'){
             turn++;
         }else if (!decision)turn++;
         res.writeHead(200,{'Content-Type':'text/event-stream'});
-        res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item]}})+'\n\n');
+        res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[item],usage:{input_tokens:60,output_tokens:7}}})+'\n\n');
     });
     server.listen(0,'127.0.0.1',()=>{
         const profile={Id:'fixture',Name:'本机测试',Kind:'magpie',BaseUrl:'http://127.0.0.1:'+server.address().port+'/v1',Model:'fixture'};
@@ -94,6 +104,21 @@ if (action==='serve'){
     }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    if(action==='models'){
+        const original=book.Conversations.find(c=>c.Header.Title==='models').Header;
+        assert.deepEqual(requests.map(r=>[r.model,r.reasoning?.effort]),[['fixture','high'],['fixture','high'],['fixture','high'],['second',undefined]]);
+        assert.equal(original.SelectedModelId,'second');
+        assert.equal(original.SelectedReasoningEffort,'');
+        assert.equal(original.Permission,2);
+        assert.deepEqual(original.ContextUsage,{Model:'second',InputTokens:60,OutputTokens:7,ContextWindow:2000});
+        assert.notEqual(original.Id,header.Id);
+        assert.equal(header.SelectedModelId,'fixture');
+        assert.equal(header.SelectedReasoningEffort,'');
+        assert.equal(header.Draft,'fresh');
+        assert.equal(original.Draft,'retained');
+        console.log('Verified connection defaults, model choice, effort, original turn, usage, unavailable selection and new session.');
+        process.exit(0);
+    }
     if(action==='attachments'){
         assert.equal(requests.length,8);
         assert.equal(Turns.length,2);

@@ -94,6 +94,7 @@ struct Edit {
     url: Entity<InputState>,
     key: Entity<InputState>,
     model: Entity<InputState>,
+    effort: Entity<InputState>,
 }
 impl Edit {
     fn new(v: Value, w: &mut Window, cx: &mut App) -> Self {
@@ -107,6 +108,7 @@ impl Edit {
         let name = input("Name", "连接名称");
         let url = input("BaseUrl", "http://127.0.0.1:3425/v1");
         let model = input("Model", "模型 ID");
+        let effort = input("ReasoningEffort", "留空使用服务端默认");
         let key = cx.new(|cx| {
             InputState::new(w, cx)
                 .masked(true)
@@ -122,6 +124,7 @@ impl Edit {
             url,
             key,
             model,
+            effort,
         }
     }
     fn save(&self, cx: &App) -> Result<Value> {
@@ -138,6 +141,7 @@ impl Edit {
         v["BaseUrl"] = json!(base);
         v["Name"] = json!(value(&self.name));
         v["Model"] = json!(value(&self.model));
+        v["ReasoningEffort"] = json!(value(&self.effort));
         ensure!(
             !text(&v["Name"]).is_empty() && !text(&v["Model"]).is_empty(),
             "请填写名称和默认模型。"
@@ -165,7 +169,7 @@ impl Manager {
         storage::replace(&path, &serde_json::to_vec_pretty(&next)?)?;
         self.data = next;
         self.parent.update(cx, |this, cx| {
-            this.ai.connection = active;
+            this.change_connection(active, cx);
             cx.notify()
         })?;
         Ok(())
@@ -227,7 +231,8 @@ impl Render for Manager {
                             .child(field().label("名称").child(Input::new(&e.name)))
                             .child(field().label("Magpie 网关").child(Input::new(&e.url)))
                             .child(field().label("网关密钥").child(Input::new(&e.key)))
-                            .child(field().label("默认模型").child(Input::new(&e.model))),
+                            .child(field().label("默认模型").child(Input::new(&e.model)))
+                            .child(field().label("默认推理强度").child(Input::new(&e.effort))),
                     )
                     .child(
                         h_flex()

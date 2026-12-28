@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -96,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -119,7 +119,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision','history','attachments'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -in 'ai','decision','history','attachments','models'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
@@ -141,8 +141,11 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -in 'ai','decision','attachments'){
-        if(($Scene -ne 'attachments' -and !$Restore) -or ($Scene -eq 'attachments' -and $Restore -and !$Probe)){
+    if($Scene -in 'ai','decision','attachments','models'){
+        if($Scene -ne 'attachments' -or $Restore){
+            if($Restore -and (Test-Path "$state/ai/profiles.json")){
+                Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
+            }
             $gateway=Start-Process -FilePath (Get-Command node).Source -ArgumentList @("--no-warnings",('"{0}/ai-fixture.mjs"' -f $PSScriptRoot),('"'+$state+'"'),'serve') -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/server-errors.txt"
             for($attempt=0;$attempt -lt 80 -and !(Test-Path "$state/ai/profiles.json");$attempt++){Start-Sleep -Milliseconds 100}
             if(!(Test-Path "$state/ai/profiles.json")){throw "No loopback server"}
@@ -177,19 +180,21 @@ try{
         Send-ChatText 'fixture-key'
         Send-WindowClick 438 381
         Send-ChatText 'fixture-model'
-        Send-WindowClick 820 426
+        Send-WindowClick 450 445
+        Send-ChatText 'high'
+        Send-WindowClick 820 490
         Save-Frame 'saved'
         $profilesFile=Join-Path $state 'ai/profiles.json'
         $raw=Get-Content $profilesFile -Raw
         if($raw.Contains('fixture-key')){throw 'Key stored as plaintext'}
         $list=$raw|ConvertFrom-Json
-        if($list.ActiveProfileId -or !$list.Profiles[0].ProtectedKey){throw 'Unexpected activation or missing protected key'}
+        if($list.ActiveProfileId -or !$list.Profiles[0].ProtectedKey -or $list.Profiles[0].ReasoningEffort -ne 'high'){throw 'Unexpected activation or missing protected key'}
         Send-WindowClick 719 172
         Save-Frame 'activated'
         Send-WindowClick 786 233
         Send-WindowClick 455 382
         Send-ChatText 'other'
-        Send-WindowClick 815 426
+        Send-WindowClick 815 490
         Save-Frame 'pair'
         Send-WindowClick 824 232
         Save-Frame 'confirm'
@@ -199,7 +204,7 @@ try{
         Send-WindowClick 771 232
         Send-WindowClick 489 381
         Send-ChatText '2'
-        Send-WindowClick 817 426
+        Send-WindowClick 817 490
         $pair=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($pair.Profiles[1].Model -ne 'other2' -or $pair.ActiveProfileId -ne $list.Profiles[0].Id){throw "Editing inactive connection changed selection"}
         Send-WindowClick 824 232
@@ -279,6 +284,47 @@ try{
         Send-WindowClick 1152 737
         Start-Sleep -Milliseconds 620
         Save-Frame 'received'
+    }
+    if($Scene -eq 'models' -and !$Restore){
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'models'
+        Save-Frame 'ready'
+        Send-WindowClick 375 735
+        Save-Frame 'permission'
+        Send-WindowClick 390 728
+        Send-WindowClick 420 737
+        Save-Frame 'effort'
+        Send-WindowClick 454 728
+        Save-Frame 'chosen'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 520
+        Save-Frame 'asked'
+        Send-WindowClick 1098 737
+        Save-Frame 'models'
+        Send-WindowClick 1102 726
+        Save-Frame 'second'
+        Send-WindowClick 404 195
+        Send-ChatText 'yes'
+        Send-WindowClick 481 235
+        Start-Sleep -Milliseconds 500
+        Save-Frame 'resumed'
+        Send-WindowClick 423 682
+        Send-ChatText 'next'
+        Send-WindowClick 1160 735
+        Start-Sleep -Milliseconds 500
+        Save-Frame 'new-turn'
+        Send-WindowClick 423 682
+        Send-ChatText 'retained'
+        Send-WindowClick 323 737
+        Send-WindowClick 366 700
+        Start-Sleep -Milliseconds 400
+        Send-WindowClick 1160 735
+        Save-Frame 'unavailable'
+        Send-WindowClick 422 20
+        Send-WindowClick 418 57
+        Send-ChatText 'fresh'
+        Save-Frame 'fresh'
     }
     if($Scene -eq 'decision'){
         Send-WindowClick 422 20
@@ -636,4 +682,11 @@ if($Scene -eq 'attachments' -and !$Restore){
     & $PSCommandPath -Scene attachments -WaitMs 700 -Restore $state -LightTheme:$LightTheme -Probe reopen
     Compare-Region received restored 0.27 0.101 0.44 0.52
     Compare-Region received restored 0.26 0.792 0.33 0.04
+}
+if($Scene -eq 'models' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state models
+    if($LASTEXITCODE){throw 'Model request or stored selection mismatch'}
+    & $PSCommandPath -Scene models -WaitMs 900 -Restore $state -LightTheme:$LightTheme
+    Compare-Region fresh restored 0.26 0.946 0.66 0.04
+    Compare-Region asked second 0.82 0.946 0.12 0.04 $false
 }

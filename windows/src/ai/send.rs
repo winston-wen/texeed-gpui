@@ -4,13 +4,15 @@ use attachments::Catalog;
 use reqwest::{Url, blocking::Client};
 use std::{io::BufRead, time::Duration};
 
-#[derive(Clone)]
+#[derive(Clone, PartialEq)]
 pub(super) struct Connection {
     url: String,
     key: String,
     id: String,
     name: String,
-    model: String,
+    pub(super) model: String,
+    pub(super) effort: String,
+    window: Option<u64>,
 }
 impl Connection {
     pub fn read() -> Result<Option<Self>> {
@@ -60,6 +62,8 @@ impl Connection {
             id: id.into(),
             name: text(&profile["Name"]).into(),
             model: text(&profile["Model"]).into(),
+            effort: text(&profile["ReasoningEffort"]).into(),
+            window: None,
         })
     }
     pub(super) fn address(raw: &str) -> Result<(String, bool)> {
@@ -86,6 +90,46 @@ impl Connection {
         ensure!(base.ends_with("/v1"), "网关地址应以 /v1 结尾。");
         Ok((base, local))
     }
+    pub(super) fn list_models(&self) -> Result<Value> {
+        let url = Url::parse(&self.url)?.join("models")?;
+        Ok(Client::builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .timeout(Duration::from_secs(30))
+            .build()?
+            .get(url)
+            .bearer_auth(&self.key)
+            .send()?
+            .error_for_status()?
+            .json()?)
+    }
+    pub(super) fn choose(
+        &mut self,
+        header: &Value,
+        turn: Option<&Value>,
+        models: &models::Models,
+    ) -> Result<()> {
+        if let Some(t) = turn {
+            ensure!(
+                t["ConnectionProfileId"].is_null() || t["ConnectionProfileId"] == self.id,
+                "请在 AI 设置中重新激活本轮原先的连接后继续。"
+            );
+        }
+        self.model = turn
+            .and_then(|v| v["Model"].as_str())
+            .filter(|m| !m.is_empty())
+            .or(header["SelectedModelId"].as_str())
+            .unwrap_or(&self.model)
+            .to_owned();
+        self.effort = turn
+            .and_then(|v| v["ReasoningEffort"].as_str())
+            .or(header["SelectedReasoningEffort"].as_str())
+            .unwrap_or(&self.effort)
+            .to_owned();
+        ensure!(!self.model.is_empty(), "请选择模型。");
+        models.validate(&self.model, &self.effort)?;
+        self.window = models.get(&self.model).and_then(|m| m.window);
+        Ok(())
+    }
     fn request(&self, input: &[Value], waiting: bool, files: bool) -> Result<Value> {
         let client = Client::builder()
             .redirect(reqwest::redirect::Policy::none())
@@ -96,6 +140,9 @@ impl Connection {
         if !waiting {
             payload["tools"] = json!([{"type":"function","name":"await_user_input","description":"Pause this turn for a user decision. Then present the question with answer controls in the final response.","parameters":{"type":"object","properties":{},"required":[],"additionalProperties":false},"strict":true},
                 {"type":"function","name":"ask_user","description":"Ask for a meaningful user decision. Offer 2-4 alternatives with tradeoffs, recommended choice first. The user can give custom multiline feedback.","parameters":{"type":"object","properties":{"question":{"type":"string"},"options":{"type":"array","minItems":2,"maxItems":4,"items":{"type":"object","properties":{"label":{"type":"string"},"description":{"type":"string"}},"required":["label","description"],"additionalProperties":false}}},"required":["question","options"],"additionalProperties":false},"strict":true}]);
+        }
+        if !self.effort.is_empty() {
+            payload["reasoning"] = json!({"effort":self.effort})
         }
         if files && !waiting {
             payload["tools"]
@@ -148,7 +195,7 @@ impl Connection {
         token: &str,
         owner: &WeakEntity<Workspace>,
         cx: &mut AsyncWindowContext,
-    ) -> Result<(String, bool)> {
+    ) -> Result<(String, bool, Option<Value>)> {
         let mut waiting = false;
         loop {
             let active = |workspace: &Workspace| {
@@ -251,7 +298,8 @@ impl Connection {
                 continue;
             }
             ensure!(!answer.trim().is_empty(), "AI 没有返回文本。");
-            return Ok((answer, waiting));
+            let usage=output["usage"]["input_tokens"].as_u64().map(|input|json!({"Model":self.model,"InputTokens":input,"OutputTokens":output["usage"]["output_tokens"].as_u64().unwrap_or(0),"ContextWindow":self.window}));
+            return Ok((answer, waiting, usage));
         }
     }
 }
@@ -340,17 +388,11 @@ fn answer(turn: &mut Value, body: String, waiting: bool) {
     turn[form::PROTOCOL] = json!(1);
 }
 impl Workspace {
-    pub(super) fn connection_name(&self, i: usize) -> String {
-        match &self.ai.connection {
-            Some(c) => format!(
-                "{}   {}",
-                c.name,
-                self.ai.book.as_ref().unwrap().header(i)["SelectedModelId"]
-                    .as_str()
-                    .unwrap_or(&c.model)
-            ),
-            None => "未连接".into(),
-        }
+    pub(super) fn connection_name(&self) -> &str {
+        self.ai
+            .connection
+            .as_ref()
+            .map_or("未连接", |c| c.name.as_str())
     }
     pub(super) fn end_turn(&mut self, i: usize, n: usize, w: &mut Window, cx: &mut Context<Self>) {
         let chat = self.ai.chats.get_mut(&i).unwrap();
@@ -380,7 +422,13 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         if let Err(e) = self.start_request(i, confirm, w, cx) {
-            self.ai.chats.get_mut(&i).unwrap().status = format!("{e:#}");
+            let notice = self.model_notice(self.ai.book.as_ref().unwrap().header(i));
+            let message = format!("{e:#}");
+            self.ai.chats.get_mut(&i).unwrap().status = if notice == message {
+                String::new()
+            } else {
+                message
+            };
             cx.notify()
         }
     }
@@ -401,10 +449,7 @@ impl Workspace {
         let chat = &self.ai.chats[&i];
         ensure!(chat.pending.is_none(), "正在处理上一条消息。");
         let header = b.header(i);
-        if let Some(model) = header["SelectedModelId"].as_str().filter(|s| !s.is_empty()) {
-            conn.model = model.into()
-        }
-        ensure!(!conn.model.is_empty(), "请选择模型。");
+        conn.choose(header, confirm.map(|n| &b.turns(i)[n]), &self.ai.models)?;
         ensure!(chat.reading == 0, "正在读取附件，请等待读取完成后再发送。");
         let (sent, kept) = attachments::take_selected(header, b.turns(i), confirm)?;
         let has_files = !sent.is_empty();
@@ -469,7 +514,7 @@ impl Workspace {
             }
             n = b.turns(i).len();
             let stamp = now();
-            let next = json!({"Id":uid(),"Question":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
+            let next = json!({"Id":uid(),"Question":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ReasoningEffort":conn.effort,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
             b.edit_turns(i).push(next);
             let h = b.edit_header(i);
             if n == 0 && !question.trim().is_empty() {
@@ -530,7 +575,12 @@ impl Workspace {
                 let b = this.ai.book.as_mut().unwrap();
                 let turn = &mut b.edit_turns(i)[n];
                 match result {
-                    Ok((body, waiting)) => answer(turn, body, waiting),
+                    Ok((body, waiting, usage)) => {
+                        answer(turn, body, waiting);
+                        if let Some(usage) = usage {
+                            b.edit_header(i)["ContextUsage"] = usage
+                        }
+                    }
                     Err(e) => {
                         turn["EndReason"] = json!("program");
                         turn["EndedAt"] = json!(now());

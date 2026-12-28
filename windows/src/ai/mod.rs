@@ -2,6 +2,7 @@ mod attachments;
 mod decision;
 mod form;
 mod library;
+mod models;
 mod profiles;
 mod send;
 mod store;
@@ -20,8 +21,10 @@ const ORIGIN: &str = "__texeed_form_attachment_origin_v1";
 pub struct Session {
     book: Option<Book>,
     library: Option<library::Library>,
+    popup: Option<view::Menu>,
     manager: Option<Entity<profiles::Manager>>,
     connection: Option<send::Connection>,
+    models: models::Models,
     chats: HashMap<usize, Chat>,
     timer: Option<Task<()>>,
 }
@@ -229,6 +232,7 @@ impl Workspace {
         }
         let b = self.ai.book.as_mut().unwrap();
         b.load(i)?;
+        models::Models::initialize(b, i, self.ai.connection.as_ref());
         let interrupted = b
             .turns(i)
             .iter()
@@ -285,6 +289,7 @@ impl Workspace {
                 reading: 0,
             },
         );
+        self.load_models(cx);
         Ok(())
     }
     fn save_chat_later(&mut self, cx: &mut Context<Self>) {

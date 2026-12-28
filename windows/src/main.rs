@@ -639,6 +639,7 @@ impl Render for Workspace {
                         })),
                 )
             })
+            .children(self.ai.popup_layer())
             .when_some(self.nav.panel, |d, panel| d.child(self.popup(panel, w, cx)))
             .when_some(self.tab_menu, |d, popup| {
                 d.child(self.tab_popup(popup, w, cx))

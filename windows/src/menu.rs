@@ -366,6 +366,9 @@ impl Workspace {
     }
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.nav.alt = false;
+        if self.ai.has_popup() {
+            return;
+        }
         let m = event.keystroke.modifiers;
         let k = event.keystroke.key.as_str();
         #[cfg(debug_assertions)]
