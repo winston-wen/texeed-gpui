@@ -1,3 +1,4 @@
+mod attachments;
 mod decision;
 mod form;
 mod library;
@@ -32,6 +33,7 @@ struct Chat {
     unlock: Option<usize>,
     pending: Option<(usize, String)>,
     status: String,
+    reading: usize,
 }
 struct Row {
     form: Schema,
@@ -135,11 +137,8 @@ fn refresh_files(form: &mut Schema, header: &Value, turn: &Value) {
         for entry in array(&header["Entries"]) {
             let origin = &entry[ORIGIN];
             if selected(entry)
-                && origin["TurnId"] == turn["Id"]
+                && attachments::matches_form(entry, header, turn)
                 && origin["FieldId"] == id.as_str()
-                && (!form.waiting
-                    || origin["InputSegmentId"].is_null()
-                    || array(&turn["PendingInputSegmentIds"]).contains(&origin["InputSegmentId"]))
             {
                 files.extend(paths(entry).map(String::from));
             }
@@ -283,6 +282,7 @@ impl Workspace {
                 unlock: None,
                 pending: None,
                 status: String::new(),
+                reading: 0,
             },
         );
         Ok(())
@@ -369,6 +369,10 @@ impl Workspace {
     fn toggle_attachment(&mut self, i: usize, idx: usize, on: bool, cx: &mut Context<Self>) {
         let b = self.ai.book.as_mut().unwrap();
         b.edit_header(i)["Entries"][idx]["AttachmentSelection"] = json!(on);
+        self.update_files(i, cx)
+    }
+    fn update_files(&mut self, i: usize, cx: &mut Context<Self>) {
+        let b = self.ai.book.as_ref().unwrap();
         for (n, row) in self
             .ai
             .chats
@@ -381,50 +385,5 @@ impl Workspace {
             refresh_files(&mut row.form, b.header(i), &b.turns(i)[n])
         }
         self.save_chat_later(cx)
-    }
-    fn add_path(
-        &mut self,
-        i: usize,
-        origin: Option<(usize, String, String, String)>,
-        folder: bool,
-        cx: &mut Context<Self>,
-    ) {
-        let dialog = FileDialog::new().set_directory(&self.project.root);
-        let Some(chosen) = (if folder {
-            dialog.pick_folders()
-        } else {
-            dialog.pick_files()
-        }) else {
-            return;
-        };
-        let b = self.ai.book.as_mut().unwrap();
-        let mut entry = json!({"Id":uid(),"EntryKind":"attachment","Title":"附件","Question":"","Selected":true,"Files":[]});
-        if let Some((n, id, label, seg)) = origin {
-            entry[ORIGIN] = json!({"Version":1,"ConversationId":b.id(i),"ConversationTitle":b.header(i)["Title"],"TurnId":b.turns(i)[n]["Id"],"TurnNumber":n+1,"FieldId":id,"Purpose":label,"InputSegmentId":seg})
-        }
-        for path in chosen {
-            let mut name = path.to_string_lossy().into_owned();
-            let kind = if folder { "directory" } else { "file" };
-            if folder && !name.ends_with('\\') {
-                name.push('\\')
-            }
-            let mut f = json!({"Name":name,"ReferencePath":name,"MimeType":format!("application/vnd.texeed.{kind}-reference"),"Base64":"","ReferenceKind":kind});
-            if folder {
-                f["FolderPath"] = json!(name)
-            }
-            entry["Files"].as_array_mut().unwrap().push(f)
-        }
-        let h = b.edit_header(i);
-        if h["Entries"].is_null() {
-            h["Entries"] = json!([])
-        }
-        let Some(list) = h["Entries"].as_array_mut() else {
-            self.message = "附件列表损坏".into();
-            cx.notify();
-            return;
-        };
-        list.push(entry);
-        let idx = list.len() - 1;
-        self.toggle_attachment(i, idx, true, cx)
     }
 }

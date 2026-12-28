@@ -158,6 +158,7 @@ pub struct Schema {
     pub values: BTreeMap<String, String>,
     pub ambiguous: BTreeMap<String, String>,
     pub files: BTreeMap<String, Vec<String>>,
+    pub previous: BTreeMap<String, Vec<String>>,
 }
 impl Schema {
     pub fn read(turn: &Value, turns: &[Value]) -> Self {
@@ -202,6 +203,12 @@ impl Schema {
             values: BTreeMap::new(),
             ambiguous: BTreeMap::new(),
             files: BTreeMap::new(),
+            previous: if reopened {
+                last.and_then(|(_, v)| serde_json::from_value(v["Attachments"].clone()).ok())
+                    .unwrap_or_default()
+            } else {
+                BTreeMap::new()
+            },
         };
         let draft = locked.map_or(&turn[DRAFT], |s| &s["Values"]);
         let mut types: BTreeMap<&str, HashSet<&str>> = BTreeMap::new();

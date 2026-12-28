@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TeXeed · 附件作答</title>
+<style>
+:root{--bg:#2c2525;--panel:#211c1c;--line:#4b4242;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#332c2c;color-scheme:dark}
+@media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
+*{box-sizing:border-box}body{margin:auto;max-width:900px;color:var(--ink);background:var(--bg);font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif;display:flex;flex-direction:column;height:100dvh}
+header,footer{background:var(--panel);padding:8px 14px;font-size:14px}a{float:right;color:var(--accent)}main{flex:1;overflow:auto;padding:8px 16px}p{margin:8px 0}
+section,label{display:flex;align-items:center;gap:8px}aside{font-size:13px;color:var(--muted)}input{accent-color:var(--accent)}
+button,textarea{background:var(--code);color:var(--ink);border:1px solid var(--line);border-radius:5px;font:14px/22px "Microsoft YaHei UI",sans-serif;padding:4px 9px}
+button{cursor:pointer}button:disabled{opacity:.5;cursor:default}textarea{font:15px/22px monospace;width:100%;border:0;resize:none;background:transparent}
+button.primary{background:var(--accent);color:var(--bg)}#pending{border-top:1px solid var(--muted);font-size:14px;padding:6px 12px;max-height:145px;overflow:auto}
+#pending button{border:0;background:transparent;margin-left:auto}footer{border-top:1px solid var(--line)}footer section{justify-content:space-between}
+#picker{background:var(--panel);color:inherit;border:1px solid var(--line);border-radius:6px;padding:4px;inset:auto;margin:0}
+#picker button{display:block;background:transparent;border:0;width:100%;text-align:left}#picker button:hover{background:var(--line)}
+#message{background:var(--code);border-radius:5px;padding:6px 10px}#bar{color:var(--accent);display:flex;align-items:center;gap:10px}#bar:after{content:'';flex:1;height:1px;background:var(--line)}
+</style>
+<header>TeXeed　/　附件作答<a href="index.html">返回会话表单</a></header>
+<main>
+<p id="message">核对这两份材料。</p><div id="bar">[1]</div>
+<p>请提供要核对的资料。</p>
+<button id="field"></button>
+<section id="actions"><aside>● 等待你确认答案</aside><button id="confirm" class="primary">确认并继续</button><button id="stop">结束本轮</button></section>
+<p id="outcome"></p><div id="messages"></div>
+</main>
+<div id="pending"></div>
+<footer><textarea rows="3" aria-label="AI 对话输入"></textarea>
+<section><button id="add">＋</button><aside>本地交互演示，仅保存文件名和草稿</aside><button id="submit" class="primary">发送</button></section></footer>
+<div id="picker" popover><button>上传文件</button><button>引用文件</button><button>引用文件夹</button></div>
+<input type="file" hidden multiple>
+<script type="module">
+const $=s=>document.querySelector(s), key='texeed-demo-attachment-v1';
+const state=JSON.parse(localStorage.getItem(key)||'null')??{draft:'',items:[{name:'proof.md',form:true,on:true},{name:'参考材料\\',form:true,on:true},{name:'ordinary.txt',form:false,on:false}],sent:[]};
+const save=()=>localStorage.setItem(key,JSON.stringify(state));
+function selected(form){return state.items.filter(e=>e.form===form&&e.on)}
+function render(){
+  const count=(state.answer||selected(true)).length;
+  $('#field').textContent='背景材料 · 添加附件'+(count?' · '+(state.answer?'已提交':'已选择')+' '+count+' 项':'');
+  $('#field').disabled=Boolean(state.answer||state.ended);
+  $('#actions').style.display=state.answer||state.ended?'none':'flex';
+  $('#confirm').disabled=!count;
+  $('#outcome').textContent=state.ended?'用户中止':state.answer?'已提交 '+state.answer.map(x=>x.name).join('、'):'';
+  $('#pending').replaceChildren();
+  for(const item of state.items){
+    const line=document.createElement('label'),box=document.createElement('input'),remove=document.createElement('button');
+    box.type='checkbox';box.checked=item.on;box.onchange=()=>{item.on=box.checked;save();render()};
+    remove.textContent='×';remove.onclick=e=>{e.preventDefault();state.items=state.items.filter(x=>x!==item);save();render()};
+    const name=item.name.length>40?item.name.slice(0,15)+'…'+item.name.slice(-24):item.name;
+    line.title=item.name;line.append(box,name,remove);$('#pending').append(line);
+  }
+  $('#messages').replaceChildren();
+  for(const sent of state.sent){
+    const p=document.createElement('p');p.textContent=[sent.draft,...sent.items.map(x=>x.name)].filter(Boolean).join('　');$('#messages').append(p)
+  }
+  status();
+}
+let form;
+function show(button,origin){
+  form=origin;
+  const p=$('#picker'),r=button.getBoundingClientRect();p.showPopover();
+  p.style.left=Math.min(r.left,innerWidth-p.offsetWidth)+'px';p.style.top=(r.bottom+p.offsetHeight>innerHeight?r.top-p.offsetHeight:r.bottom)+'px';
+}
+$('#field').onclick=e=>show(e.target,true);$('#add').onclick=e=>show(e.target,false);
+const file=$('input');
+[...$('#picker').children].forEach((b,i)=>b.onclick=()=>{
+  $('#picker').hidePopover();file.value='';file.webkitdirectory=i===2;file.click();
+});
+file.onchange=()=>{
+  const names=[...file.files].map(f=>file.webkitdirectory?f.webkitRelativePath.split('/')[0]+'\\':f.name);
+  for(const name of new Set(names))state.items.push({name,form,on:true});save();render();
+};
+function consume(form){const items=selected(form);state.items=state.items.filter(x=>!items.includes(x));return items}
+function status(){
+  const sendable=state.draft.trim()||selected(false).length;
+  $('#submit').textContent=sendable||state.answer||state.ended?'发送':'停止';
+  $('#submit').disabled=!sendable&&Boolean(state.answer||state.ended);
+}
+$('textarea').value=state.draft;
+$('textarea').oninput=e=>{state.draft=e.target.value;save();status()};
+$('textarea').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter'&&!e.repeat){e.preventDefault();if($('#submit').textContent==='发送')$('#submit').click()}};
+$('#confirm').onclick=()=>{state.answer=consume(true);save();render()};
+$('#stop').onclick=()=>{state.ended=true;save();render()};
+$('#submit').onclick=()=>{
+  if($('#submit').textContent==='停止')return $('#stop').click();
+  state.sent.push({draft:state.draft,items:consume(false)});$('textarea').value=state.draft='';save();render();
+};
+render();
+</script></html>

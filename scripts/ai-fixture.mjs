@@ -9,6 +9,23 @@ import scenarios from '../prototypes/ai-chat-v02/scenarios.js';
 const [, ,state,action]=process.argv;
 const dir=join(state,'ai');
 const log=join(state,'sent.jsonl');
+if(action==='seed'){
+    const legacy=join(dir,'projects');
+    mkdirSync(legacy,{recursive:true});
+    const id=readdirSync(join(state,'layouts')).find(s=>s.endsWith('.json'));
+    const live=join(state,'long-sample-folder-for-testing-current-files');
+    mkdirSync(live);
+    writeFileSync(join(live,'current.txt'),'实时版本');
+    const meta=(name,field)=>({Id:name,EntryKind:'attachment',Selected:true,Files:[{Name:name,MimeType:'text/plain',Base64:Buffer.from('快照 '+name).toString('base64')}],
+      ...(field?{__texeed_form_attachment_origin_v1:{ConversationId:'conversation',ConversationTitle:'带附件的提问',TurnId:'turn',Version:1,InputSegmentId:'input',FieldId:'docs',TurnNumber:1,Purpose:'背景材料'}}:{})});
+    const folder=meta('folder',true);
+    folder.Files=[{Name:live+'\\',ReferenceKind:'directory',ReferencePath:live+'\\',FolderPath:live+'\\',MimeType:'application/vnd.texeed.directory-reference',Base64:''}];
+    const entries=[meta('remove.md',false),meta('proof.md',true),folder,{...meta('private.md',true),AttachmentSelection:false},meta('ordinary.txt',false)];
+    const answer='请提供要核对的资料。\n\n{{file:docs:背景材料}}';
+    const turn={Id:'turn',Question:'files',SentAt:'2026-12-27T00:00:00Z',Answer:answer,Segments:[{Id:'input',Kind:'final',Text:answer}],EndReason:'input',PendingInputSegmentIds:['input'],texeedFormProtocolVersion:1};
+    writeFileSync(join(legacy,id),JSON.stringify({ActiveConversationId:'conversation',Conversations:[{Id:'conversation',Title:'带附件的提问',Draft:'',Entries:entries,Turns:[turn]}]}));
+    process.exit(0);
+}
 if (action==='serve'){
     mkdirSync(dir,{recursive:true});
     let turn=0;
@@ -24,7 +41,22 @@ if (action==='serve'){
         let item=decision?
             {type:'function_call',name:'await_user_input',arguments:'{}',call_id:'call-'+turn}:
             {type:'message',role:'assistant',content:[{type:'output_text',text:answer}]};
-        if(request.input[0].content==='decide'){
+        if(request.input[0].content==='files'){
+            const prev=request.input.filter(x=>x.type==='function_call_output').map(o=>JSON.parse(o.output));
+            const call=(name,args)=>({type:'function_call',name,arguments:JSON.stringify(args),call_id:'attachment-'+turn});
+            const reply=text=>({type:'message',role:'assistant',content:[{type:'output_text',text}]});
+            const page={offset:0,limit:10};
+            const read=handle=>call('read_attachment',{handle,offset:0,max_chars:1000});
+            switch(turn++){
+                case 0:case 5:item=call('list_attachments',page);break;
+                case 1:item=read(prev[0].items[0].handle);break;
+                case 2:item=call('list_attachment_directory',{...page,handle:prev[0].items[1].handle});break;
+                case 3:item=read(prev[2].entries[0].handle);break;
+                case 4:item=reply('已核对快照和文件夹。');break;
+                case 6:item=read(prev[0].items[2].handle);break;
+                default:item=reply('已收到单独的附件。');
+            }
+        }else if(request.input[0].content==='decide'){
             assert(request.tools.some(t=>t.name==='ask_user'));
             if(turn<3)item={type:'function_call',name:'ask_user',arguments:JSON.stringify(scenarios.decision),call_id:'ask-'+turn};
             else item={type:'message',role:'assistant',content:[{type:'output_text',text:'好的，按你的决定继续。'}]};
@@ -62,6 +94,34 @@ if (action==='serve'){
     }
     db.close();
     const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    if(action==='attachments'){
+        assert.equal(requests.length,8);
+        assert.equal(Turns.length,2);
+        const [first,second]=Turns;
+        const values=i=>requests[i].input.filter(x=>x.type==='function_call_output').map(o=>JSON.parse(o.output));
+        const [list,snapshot,directory,live]=values(4);
+        assert.equal(list.total,2);
+        assert.equal(list.items[0].source_form.purpose,'背景材料');
+        assert.equal(list.items[0].source_form.field_id,'docs');
+        assert.equal(list.items[1].reference_kind,'directory');
+        assert.equal(snapshot.content,'快照 proof.md');
+        assert.equal(directory.entries[0].name,'current.txt');
+        assert.equal(live.content,'实时版本');
+        assert.equal(first.InputReplies[0].Files.length,2);
+        assert.equal(first.InputReplies[0].Attachments.docs.length,2);
+        assert.equal(first.EndReason,null);
+        assert.equal(second.Question,'');
+        assert.equal(second.SentAnnotations[0].Files[0].Name,'ordinary.txt');
+        assert.equal(second.Answer,'已收到单独的附件。');
+        assert.equal(values(7)[1].content,'快照 ordinary.txt');
+        assert.deepEqual(header.Entries.map(e=>e.Id),['private.md']);
+        assert(!JSON.stringify(requests).includes('private.md'));
+        assert(!JSON.stringify(requests).includes('remove.md'));
+        assert(!JSON.stringify(requests.slice(0,5)).includes('ordinary.txt'));
+        assert(requests.every(r=>r.tools.some(t=>t.name==='read_attachment')));
+        console.log('Verified selected snapshots, scoped live folder, skipped entries, form identity and file-only message.');
+        process.exit(0);
+    }
     if(action==='decision'){
         assert.equal(requests.length,4);
         assert.equal(Turns.length,1);

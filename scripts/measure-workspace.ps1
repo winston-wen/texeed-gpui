@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8')
+param([string]$Base='3a21bc8',[string]$Current)
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
 $root=Split-Path $PSScriptRoot
@@ -10,9 +10,10 @@ try{
     foreach($variant in 'base','current'){
         $folder=Join-Path $work $variant
         New-Item $folder -ItemType Directory | Out-Null
-        if($variant -eq 'base'){
-            git archive --format=tar --output="$work/base.tar" $Base Cargo.toml Cargo.lock windows
-            tar -xf "$work/base.tar" -C $folder
+        $ref=if($variant -eq 'base'){$Base}else{$Current}
+        if($ref){
+            git archive --format=tar --output="$work/$variant.tar" $ref Cargo.toml Cargo.lock windows
+            tar -xf "$work/$variant.tar" -C $folder
         }else{
             Copy-Item Cargo.toml,Cargo.lock,windows $folder -Recurse
         }

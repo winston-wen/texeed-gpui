@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -96,7 +96,7 @@ $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -119,7 +119,7 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if($Scene -in 'ai','decision','history'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if($Scene -in 'ai','decision','history','attachments'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'markdown'){$file=Join-Path $project 'note.md';Set-Content $file @('# 文件标题','','今天开始写作。') -Encoding utf8NoBOM}
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -ne 'welcome'){
@@ -141,8 +141,8 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if($Scene -in 'ai','decision'){
-        if(!$Restore){
+    if($Scene -in 'ai','decision','attachments'){
+        if(($Scene -ne 'attachments' -and !$Restore) -or ($Scene -eq 'attachments' -and $Restore -and !$Probe)){
             $gateway=Start-Process -FilePath (Get-Command node).Source -ArgumentList @("--no-warnings",('"{0}/ai-fixture.mjs"' -f $PSScriptRoot),('"'+$state+'"'),'serve') -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/server-errors.txt"
             for($attempt=0;$attempt -lt 80 -and !(Test-Path "$state/ai/profiles.json");$attempt++){Start-Sleep -Milliseconds 100}
             if(!(Test-Path "$state/ai/profiles.json")){throw "No loopback server"}
@@ -251,6 +251,34 @@ try{
         Send-WindowClick 422 20
         Send-WindowClick 419 84
         Save-Frame 'project-settings'
+    }
+    if($Scene -eq 'attachments' -and $Restore -and !$Probe){
+        Send-WindowClick 422 20
+        Save-Frame 'menu'
+        Send-WindowClick 421 117
+        Save-Frame 'question'
+        Send-WindowClick 400 226
+        Save-Frame 'controls'
+        Send-WindowKey 27
+        Send-WindowClick 320 731
+        Save-Frame 'add'
+        Send-WindowKey 27
+        Send-WindowClick 1171 549
+        Save-Frame 'removed'
+        Send-WindowClick 316 550
+        Send-WindowClick 316 577
+        Send-WindowClick 316 631
+        Save-Frame 'empty'
+        Send-WindowClick 316 550
+        Send-WindowClick 316 577
+        Save-Frame 'waiting'
+        Send-WindowClick 316 631
+        Send-WindowClick 484 262
+        Start-Sleep -Milliseconds 620
+        Save-Frame 'confirmed'
+        Send-WindowClick 1152 737
+        Start-Sleep -Milliseconds 620
+        Save-Frame 'received'
     }
     if($Scene -eq 'decision'){
         Send-WindowClick 422 20
@@ -594,4 +622,18 @@ if($Scene -eq 'history' -and !$Restore){
     & $PSCommandPath -Scene history -WaitMs 1200 -Restore $state -LightTheme:$LightTheme -Probe reopen
     Compare-Region project-settings restored 0.26 0.06 0.715 0.26
     Compare-Region project-settings restored 0.275 0.86 0.1 0.07
+}
+if($Scene -eq 'attachments' -and !$Restore){
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state seed
+    if($LASTEXITCODE){throw 'No test attachment data'}
+    & $PSCommandPath -Scene attachments -WaitMs 700 -Restore $state -LightTheme:$LightTheme
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state attachments
+    if($LASTEXITCODE){throw 'Attachment request mismatch'}
+    Compare-Region question controls 0.27 0.36 0.08 0.065 $false
+    Compare-Region empty waiting 0.37 0.33 0.054 0.021 $false
+    Compare-Region empty waiting 0.96 0.96 0.024 0.016
+    Compare-Region waiting confirmed 0.96 0.96 0.024 0.016 $false
+    & $PSCommandPath -Scene attachments -WaitMs 700 -Restore $state -LightTheme:$LightTheme -Probe reopen
+    Compare-Region received restored 0.27 0.101 0.44 0.52
+    Compare-Region received restored 0.26 0.792 0.33 0.04
 }

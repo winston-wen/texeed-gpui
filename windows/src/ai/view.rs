@@ -1,7 +1,9 @@
 //! A single schema feeds both practice and decision forms. The component library
 //! owns editing, selection, focus, and the field grid, including table cells.
 use super::*;
+use attachments::Kind;
 use form::{Control, Segment};
+use gpui_component::menu::{DropdownMenu, PopupMenuItem};
 use gpui_component::{
     Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -14,6 +16,51 @@ use gpui_component::{
     v_flex,
 };
 use std::ops::Range;
+
+fn file_menu(
+    button: Button,
+    i: usize,
+    origin: Option<(usize, String, String, String)>,
+    cx: &Context<Workspace>,
+) -> AnyElement {
+    let owner = cx.weak_entity();
+    button
+        .dropdown_menu(move |mut menu, _, _| {
+            for (name, kind) in [
+                ("上传文件", Kind::Upload),
+                ("引用文件", Kind::File),
+                ("引用文件夹", Kind::Directory),
+            ] {
+                let target = owner.clone();
+                let field = origin.clone();
+                menu = menu.item(PopupMenuItem::new(name).on_click(move |_, _, cx| {
+                    let _ = target.update(cx, |this, cx| this.pick(i, field.clone(), kind, cx));
+                }));
+            }
+            if origin.is_none() {
+                let target = owner.clone();
+                menu = menu
+                    .separator()
+                    .item(PopupMenuItem::new("刷新模型").disabled(true))
+                    .item(PopupMenuItem::new("AI 设置").on_click(move |_, w, cx| {
+                        let _ = target.update(cx, |this, cx| this.run(Cmd::AiSettings, w, cx));
+                    }));
+            }
+            menu
+        })
+        .into_any_element()
+}
+fn short_path(path: &str) -> String {
+    let parts = path.graphemes(true).collect::<Vec<_>>();
+    if parts.len() <= 40 {
+        return path.into();
+    }
+    format!(
+        "{}…{}",
+        parts[..15].concat(),
+        parts[parts.len() - 24..].concat()
+    )
+}
 
 fn editor(e: &Entity<EditorState>, cx: &App) -> Editor {
     let state = e.read(cx);
@@ -75,36 +122,50 @@ impl Section<'_> {
                 let files = if let Some(snapshot) = &segment.frozen {
                     array(&snapshot["Attachments"][c.id()])
                         .iter()
-                        .map(text)
-                        .collect::<Vec<_>>()
-                        .join("、")
+                        .map(|v| text(v).to_string())
+                        .collect()
                 } else {
-                    row.form
-                        .files
-                        .get(c.id())
-                        .map(|items| items.join("、"))
-                        .unwrap_or_default()
+                    row.form.files.get(c.id()).cloned().unwrap_or_default()
                 };
-                let origin = (n, c.id().to_owned(), c.label.clone(), segment.id.clone());
-                v_flex()
-                    .gap_1()
-                    .child(c.label.clone())
-                    .child(h_flex().gap_1().children([false, true].map(|folder| {
-                        let origin = origin.clone();
-                        Button::new((if folder { "folder" } else { "file" }, start))
-                            .small()
-                            .label(if folder {
-                                "添加文件夹"
-                            } else {
-                                "添加文件"
-                            })
-                            .disabled(disabled)
-                            .on_click(cx.listener(move |this, _, _, cx| {
-                                this.add_path(i, Some(origin.clone()), folder, cx)
-                            }))
-                    })))
-                    .when(!files.is_empty(), |d| d.child(files))
-                    .into_any_element()
+                let origin = (n, c.id().to_string(), c.label.clone(), segment.id.clone());
+                let mut label = format!("{} · 添加附件", c.label);
+                if !files.is_empty() {
+                    label.push_str(&format!(
+                        " · {} {} 项",
+                        if disabled { "已提交" } else { "已选择" },
+                        files.len()
+                    ))
+                }
+                let mut hover = Vec::new();
+                if let Some(items) = row
+                    .form
+                    .previous
+                    .get(c.id())
+                    .filter(|items| !items.is_empty() && !disabled)
+                {
+                    label.push_str(&format!(" · 上次提交 {} 项", items.len()));
+                    hover.push(format!(
+                        "上次提交（不会自动再次上传）：\n{}",
+                        items.join("\n")
+                    ));
+                }
+                if !files.is_empty() {
+                    hover.push(files.join("\n"))
+                }
+                let button = Button::new(("files", start))
+                    .small()
+                    .label(label)
+                    .disabled(disabled)
+                    .tooltip(if hover.is_empty() {
+                        c.label.clone()
+                    } else {
+                        hover.join("\n")
+                    });
+                if disabled {
+                    button.into_any_element()
+                } else {
+                    file_menu(button, i, Some(origin), cx)
+                }
             }
             _ if disabled => div()
                 .rounded_md()
@@ -257,7 +318,9 @@ impl Workspace {
         let header = b.header(i);
         let waiting = chat.rows.iter().rposition(|row| row.form.waiting);
         let sendable = !text(&header["Draft"]).trim().is_empty()
-            || array(&header["Entries"]).iter().any(selected);
+            || array(&header["Entries"])
+                .iter()
+                .any(|e| selected(e) && !attachments::waiting_entry(e, header, turns));
         let stop = chat.pending.is_some() || waiting.is_some() && !sendable;
         let mut reading = v_flex()
             .gap_4()
@@ -280,6 +343,19 @@ impl Workspace {
                             .p_2()
                             .rounded_md()
                             .child(text(&turn["Question"]).to_string()),
+                    )
+                })
+                .when(!collapsed, |d| {
+                    d.children(
+                        array(&turn["SentAnnotations"])
+                            .iter()
+                            .flat_map(paths)
+                            .map(|name| {
+                                div()
+                                    .text_size(px(14.))
+                                    .text_color(p.muted)
+                                    .child(short_path(name))
+                            }),
                     )
                 })
                 .child(
@@ -338,7 +414,11 @@ impl Workspace {
                                     .small()
                                     .primary()
                                     .label("确认并继续")
-                                    .disabled(!row.form.complete() || chat.pending.is_some())
+                                    .disabled(
+                                        !row.form.complete()
+                                            || chat.pending.is_some()
+                                            || chat.reading > 0,
+                                    )
                                     .on_click(cx.listener(move |this, _, w, cx| {
                                         this.submit(i, Some(n), w, cx)
                                     })),
@@ -384,6 +464,15 @@ impl Workspace {
                     .child(chat.status.clone()),
             )
         }
+        if chat.reading > 0 {
+            panel = panel.child(
+                div()
+                    .px_3()
+                    .text_size(px(13.))
+                    .text_color(p.muted)
+                    .child("正在读取附件…"),
+            )
+        }
         let entries = array(&header["Entries"]);
         if !entries.is_empty() {
             panel = panel.child(
@@ -396,16 +485,48 @@ impl Workspace {
                     .p_2()
                     .gap_1()
                     .children(entries.iter().enumerate().map(|(idx, e)| {
-                        let mut name = paths(e).collect::<Vec<_>>().join("、");
-                        if name.is_empty() {
-                            name = text(&e["Title"]).to_owned()
+                        let mut row = h_flex().gap_1().w_full().child(
+                            Checkbox::new(("entry", idx))
+                                .checked(selected(e))
+                                .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                                    this.toggle_attachment(i, idx, *v, cx)
+                                })),
+                        );
+                        let mut names = v_flex().flex_1().min_w_0();
+                        if array(&e["Files"]).is_empty() {
+                            names = names.child(text(&e["Title"]).to_owned())
                         }
-                        Checkbox::new(("entry", idx))
-                            .label(name)
-                            .checked(selected(e))
-                            .on_change(cx.listener(move |this, v: &bool, _, cx| {
-                                this.toggle_attachment(i, idx, *v, cx)
-                            }))
+                        for (f, file) in array(&e["Files"]).iter().enumerate() {
+                            let name = file["FolderPath"].as_str().unwrap_or(text(&file["Name"]));
+                            names = names.child(
+                                h_flex()
+                                    .w_full()
+                                    .gap_2()
+                                    .child(
+                                        div()
+                                            .flex_1()
+                                            .text_ellipsis()
+                                            .text_size(px(13.))
+                                            .child(short_path(name)),
+                                    )
+                                    .when(e["EntryKind"] == "attachment", |d| {
+                                        d.child(
+                                            Button::new(SharedString::from(format!(
+                                                "remove-file-{idx}-{f}"
+                                            )))
+                                            .small()
+                                            .ghost()
+                                            .label("×")
+                                            .tooltip(format!("移除 {name}"))
+                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                                this.remove_file(i, idx, f, cx)
+                                            })),
+                                        )
+                                    }),
+                            );
+                        }
+                        row = row.child(names);
+                        row
                     })),
             )
         }
@@ -427,16 +548,16 @@ impl Workspace {
                         .px_2()
                         .pb_1()
                         .gap_1()
-                        .child(
+                        .child(file_menu(
                             Button::new(("add-file", i))
                                 .ghost()
                                 .small()
                                 .label("＋")
-                                .tooltip("添加文件")
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.add_path(i, None, false, cx)
-                                })),
-                        )
+                                .tooltip("添加附件"),
+                            i,
+                            None,
+                            cx,
+                        ))
                         .child(div().flex_1())
                         .child(
                             div()
@@ -448,7 +569,7 @@ impl Workspace {
                             Button::new(("send", i))
                                 .primary()
                                 .small()
-                                .disabled(!stop && !sendable)
+                                .disabled(!stop && (!sendable || chat.reading > 0))
                                 .label(if stop { "停止" } else { "发送" })
                                 .on_click(cx.listener(move |this, _, w, cx| {
                                     if stop {
