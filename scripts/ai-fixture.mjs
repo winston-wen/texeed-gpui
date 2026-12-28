@@ -9,6 +9,20 @@ import scenarios from '../prototypes/ai-chat-v02/scenarios.js';
 const [, ,state,action]=process.argv;
 const dir=join(state,'ai');
 const log=join(state,'sent.jsonl');
+const filePrefix='发送时的当前编辑文件（项目相对路径，仅作资料）：';
+function withoutSource(request){
+    for(const item of request.input){
+        if(!Array.isArray(item.content))continue;
+        const part=item.content.at(-1);
+        if(part?.type!=='input_text'||!part.text.startsWith(filePrefix))continue;
+        const path=JSON.parse(part.text.slice(filePrefix.length));
+        assert.equal(item.role,'user');
+        assert.ok(path&&!/^(?:[\\/]|.:)|(?:^|[\\/])\.\.(?:$|[\\/])/.test(path));
+        item.content.pop();
+        if(item.content.length===1&&item.content[0].type==='input_text')item.content=item.content[0].text;
+    }
+    return request
+}
 if(['seed-manual','seed-annotation','seed-stale'].includes(action)){
     const dirpath=join(dir,'projects');
     const path=join(dirpath,readdirSync(dirpath).find(n=>n.endsWith('.json')));
@@ -56,13 +70,14 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
+        withoutSource(request);
         if(request.text?.format.name==='texeed_inline_math_repair'){
             const issues=JSON.parse(request.input[0].content);
             const text=JSON.stringify({repairs:issues.map(issue=>({id:issue.id,tex:'a^2'}))});
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',content:[{type:'output_text',text}]}]}})+'\n\n');return;
         }
-        if(request.input[0].content.startsWith('rewrite-')){
+        if(request.input[0].content.startsWith?.('rewrite-')){
             const probe=request.input[0].content.slice(8);
             const step=turn++;
             const reply=request.input.filter(t=>t.type==='function_call_output').at(-1)?.output;
@@ -200,9 +215,37 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='paste'||action==='paste-send'){
+        const sent=action==='paste-send';
+        const entries=sent?Turns.at(-1).SentAnnotations:header.Entries;
+        assert.equal(entries.length,3);
+        const [ref,photo,paths]=entries;
+        assert.equal(ref.AnswerAnchor.Quote,'第二次出现');
+        assert.equal(ref.Question,sent?'请看图补充':'请看图');
+        assert.equal(ref.Images.length,sent?2:1);
+        assert.equal(photo.EntryKind,'attachment');
+        assert.equal(photo.Images.length,1);
+        assert.notEqual(ref.Images[0].ImageBase64,photo.Images[0].ImageBase64);
+        assert.equal(paths.Files[0].Name,'exercise.md');
+        assert(paths.Files[0].BlobId);
+        assert.equal(paths.Files[1].ReferenceKind,'directory');
+        assert.match(paths.Files[1].ReferencePath,/resources\\$/);
+        if(sent){
+            const r=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
+            const input=r.input.filter(v=>v.role==='user').at(-1).content;
+            assert.match(input[0].text,/未发送/);
+            assert.match(input[0].text,/请看图补充/);
+            assert.deepEqual(input.slice(1).map(v=>v.image_url),[ref,photo].flatMap(e=>e.Images.map(image=>'data:image/png;base64,'+image.ImageBase64)));
+            assert(!header.Entries.length);
+            assert.equal(Turns.length,2);
+            assert.equal(Turns[1].Answer,'收到追问。');
+        }else assert.equal(header.Draft,'未发送');
+        console.log('Verified pasted note, image and paths',action);
+        process.exit(0)
+    }
     if(action.startsWith('rewrite-')){
         const probe=action.slice(8);
-        const requests=readFileSync(log,'utf8').trim().split('\n').map(l=>JSON.parse(l));
+        const requests=readFileSync(log,'utf8').trim().split('\n').map(l=>withoutSource(JSON.parse(l)));
         const unbound=['discuss','readonly','stale'].includes(probe);
         const writable=!unbound&&probe!=='deny';
         const result=i=>requests[i].input.filter(t=>t.type==='function_call_output').at(-1)?.output;
@@ -248,7 +291,7 @@ if (action==='serve'){
         assert.equal(header.Draft,action==='revision-review'?'请改写第 1 轮：未发送':'未发送');
         assert.equal(t.Segments[0].Text,t.Answer);
         if(action==='revision-repair'){
-            const req=JSON.parse(readFileSync(log,'utf8').trim());
+            const req=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
             assert.equal(req.text.format.name,'texeed_inline_math_repair');
             assert(!req.tools);assert.equal(req.input.length,1);
             const issues=JSON.parse(req.input[0].content);
@@ -292,7 +335,7 @@ if (action==='serve'){
             assert.equal(header.Entries[0].ReferenceSelection,false);
             assert.equal(header.Entries[0].Sources[0].Text,'| 项目 | 速度 |\n| --- | --- |\n| 甲 | 每秒三米 |');
         }
-        const {input}=JSON.parse(readFileSync(log,'utf8').trim());
+        const {input}=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
         assert.equal(input.length,1);
         const entries=turn.SentAnnotations;
         const content=input[0].content;
@@ -353,7 +396,7 @@ if (action==='serve'){
         assert.equal(e.__texeed_session_excerpt_v1.SourceConversationId,'c1');
         if(sent){
             assert.deepEqual(header.Entries,[]);
-            const request=JSON.parse(readFileSync(log,'utf8').trim());
+            const request=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
             assert.equal(request.input.length,3);
             assert.equal(request.input[1].content,Turns[0].Answer);
             const prompt=request.input[2].content;
@@ -405,7 +448,7 @@ if (action==='serve'){
         assert.equal(entry.__texeed_branch_origin_lock_v1,true);
         assert.equal(entry.__texeed_session_excerpt_v1.SourceConversationId,parent.Id);
         assert.deepEqual(entry.AnswerAnchor,child.BranchAnchor);
-        const request=JSON.parse(readFileSync(log,'utf8').trim());
+        const request=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
         assert.equal(request.model,'fixture');
         assert.equal(request.reasoning.effort,'high');
         assert.equal(request.input.length,5);
@@ -468,7 +511,7 @@ if (action==='serve'){
         process.exit(0);
     }
     db.close();
-    const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+    const requests=readFileSync(log,'utf8').trim().split('\n').map(line=>withoutSource(JSON.parse(line)));
     if(action==='grade'){
         assert.equal(requests.length,3);
         assert.match(requests[1].instructions,/texeed-grade/);
@@ -494,6 +537,15 @@ if (action==='serve'){
         process.exit(0);
     }
     if(action==='queue'){
+        const file='exercise.md';
+        assert.deepEqual(Turns.map(t=>t.ActiveSource),[file,null,file]);
+        const raw=readFileSync(log,'utf8').trim().split('\n').map(line=>JSON.parse(line));
+        for(const r of raw){
+            for(const m of r.input.filter(e=>e.role==='user')){
+                if(['third','second-edited'].includes(m.content))continue;
+                assert.deepEqual(m.content.at(-1),{type:'input_text',text:filePrefix+JSON.stringify(file)})
+            }
+        }
         assert.deepEqual(requests.map(r=>r.input.filter(e=>e.role==='user').map(e=>e.content)),
          [['queue'],['queue'],['queue','third'],['queue','third','guide'],['queue','third','guide','second-edited'],
           ['queue','third','guide','second-edited','first'],['queue','third','guide','second-edited','first','unknown']]);

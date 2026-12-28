@@ -1,4 +1,9 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f3") && std::path::Path::new("paste-test").is_file(){
+    std::fs::write("paste-test",k).unwrap();
+    w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-v").unwrap(),cx);});
+    cx.stop_propagation();return
+}
 if k=="f3" && self.project.root.join("media.md").is_file(){
     let bytes=std::fs::read(self.project.root.join("logo.png")).unwrap();
     let item=ClipboardItem::new_image(&Image::from_bytes(ImageFormat::Png,bytes));

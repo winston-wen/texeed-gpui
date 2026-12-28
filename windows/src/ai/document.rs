@@ -28,9 +28,7 @@ pub(super) fn description(e: &Value) -> String {
 }
 pub(super) fn validate(e: &Value) -> Result<()> {
     ensure!(
-        array(&e["Files"]).is_empty()
-            && array(&e["Images"]).is_empty()
-            && e["AnswerAnchor"].is_null(),
+        array(&e["Files"]).is_empty() && e["AnswerAnchor"].is_null(),
         "这条批注还有其他附件，已保留草稿。"
     );
     pdf::validate(e)?;

@@ -433,7 +433,10 @@ fn guidance_input(m: &Value) -> Value {
     for name in array(&m["Entries"]).iter().flat_map(paths) {
         question.push_str(&format!("\n[所选附件，文件名仅供定位] {}", json!(name)))
     }
-    document::pdf::message(question, array(&m["Entries"]))
+    context::with_source(
+        document::pdf::message(question, array(&m["Entries"])),
+        &m["ActiveSource"],
+    )
 }
 fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
     let mut input = vec![];
@@ -449,9 +452,9 @@ fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
             question.push_str(&format!("\n用户填写的回答控件\n{s}"));
         }
         if !question.is_empty() {
-            input.push(document::pdf::message(
-                question,
-                array(&t["SentAnnotations"]),
+            input.push(context::with_source(
+                document::pdf::message(question, array(&t["SentAnnotations"])),
+                &t["ActiveSource"],
             ))
         }
         input.extend(
@@ -664,6 +667,7 @@ impl Workspace {
             .clone()
             .context("请先在 AI 设置中激活连接。草稿已保留。")?;
         self.ai.flush()?;
+        let active_source = self.composer_source(i);
         let b = self.ai.book.as_mut().unwrap();
         let chat = &self.ai.chats[&i];
         ensure!(chat.pending.is_none(), "正在处理上一条消息。");
@@ -779,6 +783,11 @@ impl Workspace {
             let stamp = now();
             let next = json!({"Id":uid(),"Question":question,"SentAnnotations":sent,"Answer":"","CreatedAt":stamp,"SentAt":stamp,"Model":conn.model,"ReasoningEffort":conn.effort,"ConnectionProfileId":conn.id,"Segments":[],"Incomplete":true,form::PROTOCOL:1,form::SUBMISSIONS:submissions});
             let mut next = next;
+            next["ActiveSource"] = if let Some(k) = retry {
+                b.turns(i)[k]["ActiveSource"].clone()
+            } else {
+                json!(active_source)
+            };
             if let Some(k) = retry {
                 let old = &b.turns(i)[k];
                 if old["RevisionRequest"].is_object() {
@@ -827,6 +836,7 @@ impl Workspace {
             }
             return Err(e);
         }
+        self.ai.tray = None;
         let mut input = history_input(b.inherited(i), &Value::Null);
         input.extend(history_input(&b.turns(i)[..=n], &b.header(i)[queue::KEY]));
         let editor = revision::runner::Runner::start(b, i, n, &mut input);

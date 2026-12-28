@@ -22,7 +22,7 @@ pub(super) fn validate(e: &Value) -> Result<()> {
         !quote.trim().is_empty()
             && quote.encode_utf16().count() <= 40000
             && !text(&anchor["TurnId"]).is_empty()
-            && ["Files", "Images", "PdfBlocks", "Sources"]
+            && ["Files", "PdfBlocks", "Sources"]
                 .iter()
                 .all(|k| array(&e[*k]).is_empty()),
         "无法发送这条引用。已保留原文和草稿。"
@@ -32,7 +32,11 @@ pub(super) fn validate(e: &Value) -> Result<()> {
 pub(super) fn append_quote(question: &mut String, e: &Value) {
     let anchor = &e["AnswerAnchor"];
     if !anchor.is_object() {
-        document::append_note(question, e);
+        if !document::is_note(e) && context::reference(e) {
+            question.push_str(&format!("\n[用户批注]\n{}", json!(text(&e["Question"]))));
+        } else {
+            document::append_note(question, e);
+        }
         return;
     }
     let reference = json!({"来源会话":e[META]["SourceConversationId"],"来源轮次":anchor["TurnId"],"引文":anchor["Quote"],"批注":text(&e["Question"])});
@@ -302,15 +306,25 @@ impl Workspace {
         let title = text(&entry["Title"]);
         let quote = document::description(entry);
         let short = quote.chars().take(150).collect::<String>();
-        let note = text(&entry["Question"]);
+        let note = if n.is_some() {
+            text(&entry["Question"])
+        } else {
+            ""
+        };
         // Capture only navigation metadata, never the attached image payload.
         let e = if document::is_note(entry) {
             document::destination(entry)
         } else {
-            entry.clone()
+            json!({"Id":entry["Id"],"AnswerAnchor":entry["AnswerAnchor"],META:entry[META],LOCK:entry[LOCK]})
+        };
+        let count = array(&entry["Images"]).len();
+        let suffix = if count > 0 {
+            format!(" · {count} 张图片")
+        } else {
+            String::new()
         };
         let label = format!(
-            "{title}　{short}{}{}",
+            "{title}{suffix}　{short}{}{}",
             if quote.len() > short.len() { "…" } else { "" },
             if note.is_empty() {
                 String::new()
@@ -332,6 +346,7 @@ impl Workspace {
                     .hover(|d| d.underline())
                     .child(label)
                     .on_click(cx.listener(move |ws, _, w, cx| {
+                        ws.ai.tray = None;
                         if document::is_note(&e) {
                             ws.locate_document_note(&e, w, cx)
                         } else {

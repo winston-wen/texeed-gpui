@@ -34,6 +34,14 @@ struct Popup {
     delete: Option<Task<()>>,
 }
 impl Notes {
+    pub(super) fn paste_target(&self, w: &Window, cx: &App) -> Option<(usize, String)> {
+        let p = self.popup.as_ref()?;
+        p.editor
+            .read(cx)
+            .focus_handle(cx)
+            .is_focused(w)
+            .then(|| (p.target, p.id.clone()))
+    }
     pub(super) fn close(&mut self, i: usize) {
         if self
             .marking
@@ -369,7 +377,7 @@ impl Workspace {
         self.save_chat_later(cx);
         self.edit_note(Key::Chat(i), j, &id, pos, w, cx)
     }
-    fn remeasure_notes(&self, i: usize, cx: &mut Context<Self>) {
+    pub(super) fn remeasure_notes(&self, i: usize, cx: &mut Context<Self>) {
         if let Some(c) = self.ai.chats.get(&i)
             && let Some(b) = &self.ai.book
         {
@@ -569,7 +577,8 @@ impl Workspace {
         let k = entry_for(b, note.target, &note.id)?;
         let p = self.p;
         let title = format!("批注到会话“{}”", self.ai.title(note.target));
-        let quote = document::description(&b.header(note.target)["Entries"][k]);
+        let entry = &b.header(note.target)["Entries"][k];
+        let quote = document::description(entry);
         let panel = v_flex()
             .id("annotation-popup")
             .occlude()
@@ -591,6 +600,9 @@ impl Workspace {
             .child(div().text_ellipsis().child(title))
             .child(div().text_ellipsis().text_color(p.muted).child(quote))
             .child(Textarea::new(&note.editor).aria_label("批注说明"))
+            .when(!array(&entry["Images"]).is_empty(), |d| {
+                d.child(self.pasted_images(note.target, entry, paste::Place::Popup, cx))
+            })
             .child(
                 h_flex()
                     .justify_between()

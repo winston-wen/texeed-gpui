@@ -2,6 +2,7 @@ mod annotation;
 mod attachments;
 mod branch;
 mod branch_links;
+mod context;
 mod decision;
 mod document;
 mod equations;
@@ -12,6 +13,7 @@ mod graph;
 mod library;
 mod marks;
 mod models;
+mod paste;
 mod profiles;
 mod queue;
 mod reading;
@@ -39,6 +41,9 @@ pub struct Session {
     fold_press: Option<folding::Press>,
     graph: graph::Selection,
     notes: annotation::Notes,
+    pasted: paste::Thumbnails,
+    source: Option<usize>,
+    pub(crate) tray: Option<context::Tray>,
     book: Option<Book>,
     library: Option<library::Library>,
     popup: Option<view::Menu>,
@@ -49,6 +54,7 @@ pub struct Session {
     timer: Option<Task<()>>,
 }
 struct Chat {
+    exclude_source: bool,
     revisions: HashMap<usize, revision::Editing>,
     marks: marks::Shelf,
     links: Option<std::sync::Arc<branch_links::Links>>,
@@ -147,13 +153,16 @@ impl Session {
     }
     pub fn close(&mut self, i: usize) {
         self.notes.close(i);
+        if self.tray.as_ref().is_some_and(|v| v.chat == i) {
+            self.tray = None
+        }
         if self.chats[&i].pending.is_none() {
             self.chats.remove(&i);
         }
     }
 }
 fn selected(entry: &Value) -> bool {
-    let key = if entry["AnswerAnchor"].is_object() || document::is_note(entry) {
+    let key = if context::reference(entry) {
         "ReferenceSelection"
     } else {
         "AttachmentSelection"
@@ -350,9 +359,11 @@ impl Workspace {
         let rows: Vec<_> = (0..b.turns(i).len())
             .map(|n| Row::new(i, n, b, w, cx))
             .collect();
+
         self.ai.chats.insert(
             i,
             Chat {
+                exclude_source: false,
                 revisions: HashMap::new(),
                 marks: marks::Shelf::new(b, i, &rows),
                 links: branch_links::Links::build(b, i, &rows),
@@ -461,7 +472,7 @@ impl Workspace {
     fn toggle_attachment(&mut self, i: usize, idx: usize, on: bool, cx: &mut Context<Self>) {
         let b = self.ai.book.as_mut().unwrap();
         let e = &mut b.edit_header(i)["Entries"][idx];
-        let key = if e["AnswerAnchor"].is_object() || document::is_note(e) {
+        let key = if context::reference(e) {
             "ReferenceSelection"
         } else {
             "AttachmentSelection"

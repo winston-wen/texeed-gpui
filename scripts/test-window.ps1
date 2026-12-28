@@ -1,9 +1,9 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
-if($Scene -in 'zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
@@ -155,7 +155,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -254,7 +254,7 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','rewrite','revise','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -368,7 +368,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -eq 'annotate' -or ($Scene -in 'branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if(($Scene -eq 'revise' -and $Probe -eq 'repair' -and $Restore) -or $Scene -eq 'annotate' -or ($Scene -in 'paste','branch','notes','rewrite' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -1373,7 +1373,9 @@ try{
     }
     if($Scene -eq 'annotate' -and $Restore){
         Save-Frame restored
-        Send-WindowClick 504 624
+        Send-WindowClick 340 632
+        Save-Frame leftover
+        Send-WindowClick 470 511
         Save-Frame returned
     }elseif($Scene -eq 'annotate' -and $Probe -eq 'pdf'){
         Send-Drag 804 125 1022 209 cancel -Cancel
@@ -1454,8 +1456,11 @@ try{
         }
         Save-Frame conversation
         if($Probe -eq 'tex'){Send-WindowClick 714 737}else{
-            Send-WindowClick 310 608
+            Send-WindowClick 340 632
+            Save-Frame references
+            Send-WindowClick 326 594
             Save-Frame unchecked-table
+            Send-WindowKey 27
             Send-WindowClick 1162 737
         }
         Start-Sleep -Milliseconds 1800
@@ -1634,6 +1639,56 @@ try{
         Send-WindowClick 1030 229
         Save-Frame relocated
     }
+    if($Scene -eq 'paste' -and $Restore){
+        Set-Content "$fixture/paste-test" 'paste'
+        New-Item "$project/resources" -ItemType Directory -Force|Out-Null
+        if($Probe -eq 'send'){
+            Save-Frame restoredPaste
+            Send-WindowClick 342 631
+            Start-Sleep -Milliseconds 1200
+            Save-Frame quoted
+            Send-WindowClick 430 428
+            Send-WindowKey 35
+            Send-ChatText '补充'
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 1200
+            Save-Frame trayEdited
+            Set-Content "$fixture/notes-test" 'keyboard'
+            Send-WindowKey 119
+            Save-Frame traySaved
+            Send-WindowClick 410 632
+            Start-Sleep -Milliseconds 1200
+            Save-Frame attached
+            Send-WindowClick 410 632
+            Save-Frame dismissed
+            Send-WindowClick 1160 735
+            Start-Sleep -Milliseconds 1800
+            Save-Frame sentPaste
+        }else{
+            Send-Drag 405 299 497 299 quote
+            Send-Pointer 0x204 2 471 299
+            Send-Pointer 0x205 0 471 299
+            Send-WindowClick 530 318
+            Start-Sleep -Milliseconds 480
+            Send-ChatText '请看图'
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 1000
+            Save-Frame first
+            Send-WindowKey 113
+            Start-Sleep -Milliseconds 900
+            Save-Frame second
+            Send-WindowClick 820 479
+            Save-Frame removed
+            Send-WindowKey 27
+            Send-WindowClick 562 665
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 900
+            Save-Frame composer
+            Send-WindowKey 114
+            Start-Sleep -Milliseconds 900
+            Save-Frame files
+        }
+    }
     if($Scene -eq 'rewrite' -and $Restore){
         Save-Frame original
         Send-WindowClick 1160 735
@@ -1736,13 +1791,13 @@ try{
         Send-WindowClick 1060 192
         Send-WindowKey 35
         Save-Formula bottom
-        Send-WindowClick 493 620
+        Send-WindowClick 493 591
         Save-Formula missing
         Send-WindowKey 27
-        Send-WindowClick 411 620
+        Send-WindowClick 411 591
         Save-Formula cross
         Send-WindowKey 27
-        $xy=([int](411*$scale))+([int](620*$scale) -shl 16)
+        $xy=([int](411*$scale))+([int](591*$scale) -shl 16)
         [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
         foreach($click in 1..2){
             [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
@@ -1912,16 +1967,19 @@ try{
         Send-WindowClick 320 731
         Save-Frame 'add'
         Send-WindowKey 27
-        Send-WindowClick 1171 549
+        Send-WindowClick 411 632
+        Save-Frame tray
+        Send-WindowClick 779 375
         Save-Frame 'removed'
-        Send-WindowClick 316 550
-        Send-WindowClick 316 577
-        Send-WindowClick 316 631
+        Send-WindowClick 395 419
+        Send-WindowClick 395 481
+        Send-WindowClick 395 588
         Save-Frame 'empty'
-        Send-WindowClick 316 550
-        Send-WindowClick 316 577
+        Send-WindowClick 395 419
+        Send-WindowClick 395 481
         Save-Frame 'waiting'
-        Send-WindowClick 316 631
+        Send-WindowClick 395 588
+        Send-WindowKey 27
         Send-WindowClick 484 262
         Start-Sleep -Milliseconds 620
         Save-Frame 'confirmed'
@@ -1989,21 +2047,24 @@ try{
         Start-Sleep -Milliseconds 400
         Save-Frame 'running'
         foreach($name in 'first','second','third'){
+            if($name -eq 'second'){Send-WindowClick 564 632;Save-Frame excluded}
             Send-WindowClick 427 676
             Send-ChatText $name
             Send-WindowClick 1169 698
         }
         Save-Frame 'enqueued'
-        Send-Drag 369 569 395 633 'moved'
-        Send-WindowClick 1084 569
+        Send-Drag 369 540 395 604 'moved'
+        Send-WindowClick 1084 540
         Send-WindowKey 35
         Send-ChatText '-edited'
         Save-Frame 'edit-queue'
-        Send-WindowClick 1158 568
+        Send-WindowClick 1158 539
         Save-Frame 'saved-queue'
-        Send-WindowClick 1134 598
+        Send-WindowClick 1134 569
         Start-Sleep -Milliseconds 550
         Save-Frame 'converted'
+        Send-WindowClick 564 632
+        Save-Frame included
         Send-WindowClick 421 676
         Send-ChatText 'guide'
         Send-WindowClick 1168 675
@@ -2159,11 +2220,11 @@ try{
         Send-WindowClick 1152 733
         Start-Sleep -Milliseconds 440
         Save-Frame 'submitted'
-        Send-WindowClick 772 424
+        Send-WindowClick 772 395
         Save-Frame 'unlock'
-        Send-WindowClick 756 515
+        Send-WindowClick 756 486
         Save-Frame 'unlocked'
-        Send-WindowClick 812 423
+        Send-WindowClick 812 394
         Send-ChatText '1'
         Send-WindowClick 434 669
         Send-ChatText 'draft'
@@ -2559,7 +2620,7 @@ if($Scene -eq 'annotate'){
     if($LASTEXITCODE){throw 'Document request differed from saved selection'}
     if(!$Probe -and $Restore){
         Compare-Region restored returned 0.29 0.12 0.18 0.26 $false
-        Compare-Region conversation restored 0.28 0.75 0.25 0.062 $false
+        Compare-Region conversation restored 0.26 0.819 0.05 0.022 $false
     }
     if($Probe -eq 'pdf'){
         Compare-Region sent source-again 0.69 0.17 0.12 0.11 $false
@@ -2581,7 +2642,7 @@ if($Scene -eq 'annotate'){
         }finally{$bitmap.Dispose();$stream.Dispose()}
     }
 }
-if($Scene -in 'fold','sections','rewrite','revise','marks','branch','notes','math' -and !$Restore){
+if($Scene -in 'fold','sections','paste','rewrite','revise','marks','branch','notes','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -2650,7 +2711,7 @@ f'(x)&=2x
         $more=('请逐项检查公式中的量纲。' + [Environment]::NewLine*2)*14
         $turns+=@{Id='t2';Question='上一轮的结论';Answer=($more+'回顾公式 \eqref{1:speed} 和 \eqref{1:missing}。');SentAt='2026-12-01T12:01:00+08:00';AnsweredAt='2026-12-01T12:01:06+08:00'}
     }
-    if($Scene -in 'revise','marks','branch','notes'){
+    if($Scene -in 'paste','revise','marks','branch','notes'){
         $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
     }
@@ -2690,6 +2751,19 @@ f'(x)&=2x
         return
     }
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Scene -eq 'paste'){
+        & $PSCommandPath -Scene paste -WaitMs 1800 -Restore $state -LightTheme:$LightTheme
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state paste
+        if($LASTEXITCODE){throw 'Pasted images or paths missing from draft'}
+        & $PSCommandPath -Scene paste -WaitMs 1800 -Restore $state -Probe send -LightTheme:$LightTheme
+        node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state paste-send
+        if($LASTEXITCODE){throw 'Pasted images or paths differ from sent snapshot'}
+        Compare-Region second removed 0.425 0.62 0.19 0.07 $false
+        Compare-Region files restoredPaste 0.28 0.76 0.10 0.06
+        Compare-Region attached dismissed 0.38 0.61 0.18 0.13 $false
+        Compare-Region trayEdited traySaved 0.29 0.49 0.18 0.18 $false
+        return
+    }
     if($Scene -eq 'rewrite'){
         if($Probe -in 'manual','annotation','stale'){
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state "seed-$Probe"
@@ -2788,8 +2862,8 @@ f'(x)&=2x
         Compare-Region typeset cjk 0.465 0.51 0.118 0.037 $false
         Compare-Region typeset hidden 0.302 0.56 0.23 0.132 $false
         Compare-Region typeset shown 0.302 0.56 0.23 0.132
-        Compare-Region bottom missing 0.4 0.84 0.124 0.04 $false
-        Compare-Region bottom cross 0.334 0.84 0.08 0.052 $false
+        Compare-Region bottom missing 0.4 0.802 0.124 0.04 $false
+        Compare-Region bottom cross 0.334 0.802 0.08 0.052 $false
         Compare-Region typeset jumped 0.264 0.18 0.70 0.46
         if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
             $lines=Get-Content "$fixture/stdout.txt"

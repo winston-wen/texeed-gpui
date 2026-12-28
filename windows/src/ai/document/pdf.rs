@@ -31,7 +31,7 @@ pub(super) fn validate(e: &Value) -> Result<()> {
 pub(in crate::ai) fn message(question: String, entries: &[Value]) -> Value {
     let mut images = entries
         .iter()
-        .flat_map(|e| array(&e["PdfBlocks"]))
+        .flat_map(|e| array(&e["PdfBlocks"]).iter().chain(array(&e["Images"])))
         .filter_map(|b| b["ImageBase64"].as_str())
         .peekable();
     if images.peek().is_none() {

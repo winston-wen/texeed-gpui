@@ -19,10 +19,18 @@ try {
         if($code.Split($key).Length -ne 2){throw 'Could not locate keyboard dispatch'}
         $bridge=Get-Content "$PSScriptRoot/source-probe.rs" -Raw
         $code.Replace($key,($key+[Environment]::NewLine+$bridge))|Set-Content $path -NoNewline
+        $path=Join-Path $folder 'windows/src/ai/paste.rs'
+        $code=Get-Content $path -Raw
+        $key='cx.read_from_clipboard()'
+        if($code.Split($key).Length -ne 2){throw 'Could not locate paste dispatch'}
+        $bridge=Get-Content "$PSScriptRoot/paste-probe.rs" -Raw
+        $code.Replace($key,('({'+$bridge+'})'))|Set-Content $path -NoNewline
         $features=if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){@('--features','window-capture')}
         cargo build --locked @features --manifest-path "$folder/Cargo.toml" --target-dir "$root/target"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene paste -WaitMs 1800
+    & "$PSScriptRoot/test-window.ps1" -Scene paste -WaitMs 1800 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene notes -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene marks -WaitMs 1800 -LightTheme -Probe keys

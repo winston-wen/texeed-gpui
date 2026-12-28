@@ -56,7 +56,7 @@ fn file_menu(
     })
     .into_any_element()
 }
-fn short_path(path: &str) -> String {
+pub(super) fn short_path(path: &str) -> String {
     let parts = path.graphemes(true).collect::<Vec<_>>();
     if parts.len() <= 40 {
         return path.into();
@@ -537,6 +537,12 @@ impl Workspace {
                 .children(
                     array(&turn["SentAnnotations"])
                         .iter()
+                        .filter(|e| !array(&e["Images"]).is_empty())
+                        .map(|e| self.pasted_images(i, e, paste::Place::Sent, cx)),
+                )
+                .children(
+                    array(&turn["SentAnnotations"])
+                        .iter()
                         .flat_map(paths)
                         .map(|name| {
                             div()
@@ -700,6 +706,79 @@ impl Workspace {
             .child(block)
             .into_any_element()
     }
+    pub(super) fn attachment_row(
+        &self,
+        i: usize,
+        idx: usize,
+        e: &Value,
+        cx: &Context<Self>,
+    ) -> Div {
+        let row =
+            h_flex().gap_1().w_full().child(
+                Checkbox::new(("entry", idx))
+                    .checked(selected(e))
+                    .on_change(cx.listener(move |this, v: &bool, _, cx| {
+                        this.toggle_attachment(i, idx, *v, cx)
+                    })),
+            );
+        let mut names = v_flex().flex_1().min_w_0();
+        if !array(&e["Images"]).is_empty() {
+            names = names.child(self.pasted_images(i, e, paste::Place::Attachment, cx))
+        } else if array(&e["Files"]).is_empty() {
+            names = names.child(text(&e["Title"]).to_owned())
+        }
+        let o = &e[ORIGIN];
+        if o["Version"] == 1 && o["FieldId"].is_string() {
+            names = names.child(
+                div()
+                    .text_size(px(12.))
+                    .line_height(px(17.))
+                    .text_color(self.p.muted)
+                    .child(format!(
+                        "来自 AI 表单 · {} · 第 {} 轮 · {}\n用途：{}",
+                        text(&o["ConversationTitle"]),
+                        o["TurnNumber"],
+                        text(&o["FieldId"]),
+                        text(&o["Purpose"])
+                    )),
+            );
+        }
+        for (f, file) in context::file_items(e) {
+            let folder = text(&file["FolderPath"]);
+            let name = if folder.is_empty() {
+                text(&file["Name"]).to_string()
+            } else if folder.ends_with(['/', '\\']) {
+                folder.to_string()
+            } else {
+                format!("{folder}\\")
+            };
+            names = names.child(
+                h_flex()
+                    .w_full()
+                    .gap_2()
+                    .child(
+                        div()
+                            .flex_1()
+                            .text_ellipsis()
+                            .text_size(px(13.))
+                            .child(short_path(&name)),
+                    )
+                    .when(e["EntryKind"] == "attachment", |d| {
+                        d.child(
+                            Button::new(SharedString::from(format!("remove-file-{idx}-{f}")))
+                                .small()
+                                .ghost()
+                                .label("×")
+                                .tooltip(format!("移除 {name}"))
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    this.remove_file(i, idx, f, cx)
+                                })),
+                        )
+                    }),
+            );
+        }
+        row.child(names)
+    }
     pub fn chat_view(&self, i: usize, cx: &Context<Self>) -> Div {
         let p = self.p;
         let chat = &self.ai.chats[&i];
@@ -806,88 +885,9 @@ impl Workspace {
         if let Some(dock) = self.pending_view(i, cx) {
             panel = panel.child(dock)
         }
-        let entries = array(&header["Entries"]);
-        if !entries.is_empty() {
-            panel = panel.child(
-                v_flex()
-                    .id(("attachments", i))
-                    .overflow_y_scroll()
-                    .max_h(px(116.))
-                    .border_t_1()
-                    .border_color(p.muted)
-                    .p_2()
-                    .gap_1()
-                    .children(entries.iter().enumerate().map(|(idx, e)| {
-                        let mut row = h_flex().gap_1().w_full().child(
-                            Checkbox::new(("entry", idx))
-                                .checked(selected(e))
-                                .on_change(cx.listener(move |this, v: &bool, _, cx| {
-                                    this.toggle_attachment(i, idx, *v, cx)
-                                })),
-                        );
-                        let mut names = v_flex().flex_1().min_w_0();
-                        if e["AnswerAnchor"].is_object() || document::is_note(e) {
-                            let id = text(&e["Id"]).to_owned();
-                            return row.child(self.excerpt_row(i, None, idx, e, cx)).when(
-                                e[branch::LOCK] != true,
-                                |d| {
-                                    d.child(
-                                        Button::new(("edit-note", idx))
-                                            .small()
-                                            .ghost()
-                                            .label("编辑")
-                                            .tooltip("编辑批注")
-                                            .on_click(cx.listener(move |ws, _, w, cx| {
-                                                ws.edit_note(
-                                                    Key::Chat(i),
-                                                    i,
-                                                    &id,
-                                                    w.mouse_position(),
-                                                    w,
-                                                    cx,
-                                                )
-                                            })),
-                                    )
-                                },
-                            );
-                        }
-                        if array(&e["Files"]).is_empty() {
-                            names = names.child(text(&e["Title"]).to_owned())
-                        }
-                        for (f, file) in array(&e["Files"]).iter().enumerate() {
-                            let name = file["FolderPath"].as_str().unwrap_or(text(&file["Name"]));
-                            names = names.child(
-                                h_flex()
-                                    .w_full()
-                                    .gap_2()
-                                    .child(
-                                        div()
-                                            .flex_1()
-                                            .text_ellipsis()
-                                            .text_size(px(13.))
-                                            .child(short_path(name)),
-                                    )
-                                    .when(e["EntryKind"] == "attachment", |d| {
-                                        d.child(
-                                            Button::new(SharedString::from(format!(
-                                                "remove-file-{idx}-{f}"
-                                            )))
-                                            .small()
-                                            .ghost()
-                                            .label("×")
-                                            .tooltip(format!("移除 {name}"))
-                                            .on_click(cx.listener(move |this, _, _, cx| {
-                                                this.remove_file(i, idx, f, cx)
-                                            })),
-                                        )
-                                    }),
-                            );
-                        }
-                        row = row.child(names);
-                        row
-                    })),
-            )
-        }
+        panel = panel
+            .child(self.entry_bar(i, cx))
+            .children(self.tray_view(i, cx));
         panel
             .relative()
             .child(

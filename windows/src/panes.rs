@@ -371,6 +371,8 @@ impl Workspace {
         self.focus_view(w, cx)
     }
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        self.ai.tray = None;
+        self.update_composer_source();
         if let Some(key) = self.layout.focused {
             self.restore_follow(key, w, cx)
         }

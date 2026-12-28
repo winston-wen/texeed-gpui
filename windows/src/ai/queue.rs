@@ -298,9 +298,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
-        let source = self
-            .current()
-            .map(|t| t.doc.path.to_string_lossy().to_string());
+        let source = self.composer_source(i);
         let b = self.ai.book.as_mut().unwrap();
         let chat = self.ai.chats.get_mut(&i).unwrap();
         let mut header = b.header(i).clone();

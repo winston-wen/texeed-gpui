@@ -67,7 +67,9 @@ impl Workspace {
             return Ok(());
         }
         if !reload {
-            self.ai = ai::Session::open(dir)?;
+            let session = ai::Session::open(dir)?;
+            self.ai.release_pictures(w, cx);
+            self.ai = session;
         }
         self.cancel_pointer();
         self.navigation = None;

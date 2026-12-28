@@ -74,16 +74,25 @@ pub(super) fn take_selected(
 }
 
 pub(super) fn validate_entry(e: &Value) -> Result<()> {
+    paste::validate(e)?;
     if document::is_note(e) {
         return document::validate(e);
     }
     if e["AnswerAnchor"].is_object() {
         return branch::validate(e);
     }
+    if context::reference(e) {
+        ensure!(
+            array(&e["Files"]).is_empty()
+                && (!text(&e["Question"]).trim().is_empty() || !array(&e["Images"]).is_empty()),
+            "请填写批注或粘贴图片。"
+        );
+        return Ok(());
+    }
     ensure!(
-        e["EntryKind"] == "attachment"
-            && !array(&e["Files"]).is_empty()
-            && ["Images", "Sources", "PdfBlocks"]
+        (e["EntryKind"] == "attachment" || e["EntryKind"].is_null() && e["Title"] == "粘贴的图片")
+            && (!array(&e["Files"]).is_empty() || !array(&e["Images"]).is_empty())
+            && ["Sources", "PdfBlocks"]
                 .iter()
                 .all(|k| array(&e[*k]).is_empty())
             && e["AnswerAnchor"].is_null()
@@ -92,7 +101,7 @@ pub(super) fn validate_entry(e: &Value) -> Result<()> {
     );
     Ok(())
 }
-fn root() -> PathBuf {
+pub(super) fn root() -> PathBuf {
     storage::home().join("ai/attachments")
 }
 
@@ -239,7 +248,7 @@ fn blob(dir: &Path, id: &str) -> Result<Checked> {
     Ok(opened)
 }
 
-fn prepare(dir: &Path, path: &Path, kind: Kind) -> Result<Value> {
+pub(super) fn prepare(dir: &Path, path: &Path, kind: Kind) -> Result<Value> {
     let folder = kind == Kind::Directory;
     let mut source = checked(path, folder)?;
     if kind == Kind::Upload {
@@ -774,7 +783,12 @@ impl Workspace {
         if file >= files.len() {
             return;
         }
-        files.remove(file);
+        let folder = text(&files[file]["FolderPath"]).to_lowercase();
+        if folder.is_empty() {
+            files.remove(file);
+        } else {
+            files.retain(|f| text(&f["FolderPath"]).to_lowercase() != folder);
+        }
         if files.is_empty()
             && text(&e["Question"]).trim().is_empty()
             && e["AnswerAnchor"].is_null()

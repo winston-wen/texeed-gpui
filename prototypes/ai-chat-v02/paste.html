@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXeed · 粘贴图片</title>
+<style>
+:root{color-scheme:dark;--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--raise:#423739}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--raise:#eff1f3}}
+*{box-sizing:border-box}
+body{margin:auto;max-width:920px;color:var(--ink);background:var(--bg);font:14px/1.6 "Microsoft YaHei UI",sans-serif;height:100dvh;display:flex;flex-direction:column}
+main{padding:20px 26px;flex:1;overflow:auto;font:18px/28px "IBM Plex Sans","Microsoft YaHei UI",sans-serif}
+header,footer,.row{display:flex;align-items:center;gap:10px;padding:7px 14px}
+header,footer,dialog{background:var(--panel);border:1px solid var(--line);color:var(--ink)}
+a,b{color:var(--accent);font-weight:400;text-decoration:none}
+span{margin-right:auto;color:var(--muted);font-size:14px}
+button{white-space:nowrap;border:0;border-radius:5px;font:inherit;background:transparent;color:inherit;padding:3px 10px;cursor:pointer}
+button:hover{background:var(--raise)}button.primary{background:var(--accent);color:var(--panel)}
+textarea{width:100%;padding:8px;border:none;background:var(--raise);resize:vertical;caret-color:#19bfa1;color:inherit;font:16px/24px monospace}
+textarea:focus{outline:1px solid var(--accent)}
+dialog{padding:12px;width:min(420px,94vw);border-radius:7px;box-shadow:0 6px 20px #0003}
+dialog::backdrop{background:#0003}
+section{margin:14px 0 28px;white-space:pre-wrap;overflow-wrap:anywhere}
+#notePictures{max-height:27vh;overflow:auto}
+#anchor{position:relative}
+#list{position:absolute;bottom:100%;left:14px;max-height:min(360px,50vh);width:min(430px,94vw);overflow:auto;background:var(--panel);border:1px solid var(--line);padding:9px;border-radius:9px;box-shadow:0 4px 20px #0002}
+#list:empty{display:none}
+summary{cursor:pointer}details{margin:0 10px 8px}
+#bar{height:29px;padding-left:10px;gap:4px;font-size:13px}#source{max-width:245px;text-overflow:ellipsis;overflow:hidden}
+img{display:block;max-height:140px;max-width:min(300px,65vw);object-fit:contain}
+.row img{margin-right:auto}
+#status{color:var(--accent);margin:0 14px}
+#bar{border-top:1px solid var(--muted);color:var(--muted)}
+mark{color:inherit;background:var(--raise);border-bottom:1px solid var(--accent);cursor:pointer}
+</style>
+<header><a href="attachments.html">‹ 附件作答</a><span>图片与批注</span>本地演示</header>
+<main><div class="row"><b>[1]</b><span>答复</span></div>
+<section>用同一条直线上的<mark>位移和时间</mark>计算平均速度。正方向由你选定。</section>
+<button id="edit">批注所选文字</button><div id="answers"></div></main>
+<div id="status" role="status"></div>
+<div id="anchor"><div class="row" id="bar"></div>
+<div id="list"></div></div>
+<footer><textarea rows="3" id="message" placeholder="在这里粘贴图片，或为上方选区添加批注"></textarea><button class="primary" id="send">发送</button></footer>
+<dialog><div class="row"><span>批注到当前会话</span><button id="trash">移除</button></div>
+<p>位移和时间</p><textarea rows="3" id="comment" placeholder="输入批注或粘贴图片"></textarea>
+<div id="notePictures"></div>
+<div class="row"><span>Ctrl+Enter</span><button class="primary" id="done">✓ 完成</button></div></dialog>
+<script>
+const $=s=>document.querySelector(s),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e};
+let db,state={message:'',entries:[],turns:[]},pending=0,open='',exclude=false;
+const file='exercise.md';
+function closeList(){open='';draw();$('#message').focus()}
+document.addEventListener('pointerdown',e=>{if(open&&!e.target.closest('#anchor,dialog')){open='';draw()}});
+document.addEventListener('keydown',e=>{
+ if(!$('dialog').open&&open&&(e.key==='Escape'||e.ctrlKey&&e.key==='Enter')){e.preventDefault();closeList()}
+});
+function save(){
+ if(!db){$('#status').textContent='本地存储尚未就绪，暂时保留在本页。';return}
+ const tx=db.transaction('data','readwrite');
+ tx.objectStore('data').put(state,'state');
+ tx.onabort=()=>$('#status').textContent='本地保存失败。请保留此页。'
+}
+const request=indexedDB.open('texeed-paste-demo',1);
+request.onupgradeneeded=()=>request.result.createObjectStore('data');
+request.onsuccess=()=>{db=request.result;const get=db.transaction('data').objectStore('data').get('state');get.onsuccess=()=>{state=get.result||state;$('#message').value=state.message;draw()}};
+const note=()=>state.entries.find(e=>e.reference);
+const button=(s,fn)=>{const b=el('button',s);b.onclick=fn;return b};
+function show(){
+ if(!note())state.entries.unshift({reference:true,selected:true,images:[],comment:''});
+ $('#comment').value=note().comment;$('#trash').textContent='移除';save();draw();$('dialog').showModal();$('#comment').focus()
+}
+$('#edit').onclick=$('mark').onclick=show;
+$('#done').onclick=()=>$('dialog').close();
+$('#comment').onkeydown=e=>{if(e.ctrlKey&&e.key==='Enter')$('dialog').close()};
+$('#comment').oninput=e=>{note().comment=e.target.value;save();draw()};
+$('#message').oninput=e=>{state.message=e.target.value;save();draw()};
+function remove(entry){state.entries=state.entries.filter(e=>e!==entry);save();draw()}
+$('#trash').onclick=e=>{
+ if(e.target.textContent==='再点一下删除'){remove(note());$('dialog').close();return}
+ e.target.textContent='再点一下删除';setTimeout(()=>e.target.textContent='移除',4000)
+};
+async function paste(e){
+ const files=Array.from(e.clipboardData.files).filter(f=>f.type.startsWith('image/'));if(!files.length)return;
+ e.preventDefault();const ref=e.target!==$('#message')?note():null;pending++;draw();
+ try{
+  for(const file of files){
+   const bitmap=await createImageBitmap(file),c=document.createElement('canvas');
+   c.width=bitmap.width;c.height=bitmap.height;c.getContext('2d').drawImage(bitmap,0,0);bitmap.close();
+   const data=c.toDataURL('image/png');
+   if(data.length>11200000||(ref&&ref.images.join('').length+data.length>16777216))throw Error('图片超过大小限制');
+   if(ref){if(ref===note())ref.images.push(data)}else state.entries.push({images:[data],selected:true});
+   save()
+  }
+ }catch(error){$('#status').textContent=error.message}finally{pending--;draw()}
+}
+$('#message').onpaste=$('#comment').onpaste=paste;
+function pic(data){const im=document.createElement('img');im.src=data;im.alt='粘贴的图片';return im}
+function pictures(box,e){
+ e.images.forEach((data,k)=>{
+  const row=el('div','');row.className='row';
+  row.append(pic(data),button('×',()=>{e.images.splice(k,1);if(!e.reference&&!e.images.length)remove(e);else{save();draw()}}));box.append(row)
+ })
+}
+function draw(){
+ const bar=$('#bar'),list=$('#list'),notes=$('#notePictures'),answers=$('#answers');
+ for(const e of [bar,list,notes,answers])e.replaceChildren();
+ const all=state.entries;
+ for(const [key,name]of [['reference','引用'],['attachment','附件']]){
+  const entries=all.filter(e=>!!e.reference===(key==='reference'));
+  bar.append(button(name+' · '+entries.length,()=>{open=open===key?'':key;draw()}));
+  if(open!==key)continue;
+  list.style.left=key==='reference'?'14px':'min(85px,3vw)';
+  const title=el('div','');title.className='row';
+  title.append(el('span',name),button('完成',closeList));list.append(title);
+  for(const e of entries){
+   const row=el('div','');row.className='row';
+   const check=document.createElement('input');check.type='checkbox';check.checked=e.selected;
+   check.onchange=()=>{e.selected=check.checked;save();draw()};row.append(check);
+   if(e.reference){
+    row.append(el('span','位移和时间 · '+e.images.length+' 张图片'),button('×',()=>remove(e)));list.append(row);
+    const details=document.createElement('details');details.append(el('summary','查看上下文'),el('p','用同一条直线上的位移和时间计算平均速度。正方向由你选定。'));
+    const edit=el('textarea','');edit.rows=2;edit.value=e.comment;edit.placeholder='对此处的单独说明，可粘贴图片';
+    edit.oninput=()=>{e.comment=edit.value;save()};edit.onpaste=paste;
+    list.append(details,edit);pictures(list,e);
+   }else{pictures(row,e);list.append(row)}
+  }
+ }
+ const source=button(exclude?'当前文件  +':file+'  ×',()=>{exclude=!exclude;closeList()});
+ source.id='source';source.title=exclude?'恢复当前文件上下文':'当前文件 · 点击移出上下文';bar.append(source);
+ if(note())pictures(notes,note());
+ for(const t of state.turns){
+  const s=el('section',t.message);if(t.source)s.append(el('p','当前文件 · '+t.source));
+  for(const e of t.entries){if(e.reference)s.append(el('p','位移和时间　'+e.comment));for(const data of e.images)s.append(pic(data))}
+  answers.append(s)
+ }
+ $('#send').disabled=pending>0||(!state.message.trim()&&!all.some(e=>e.selected))
+}
+$('#send').onclick=()=>{
+ open='';
+ state.turns.push({source:exclude?null:file,message:state.message,entries:state.entries.filter(e=>e.selected)});
+ state.entries=state.entries.filter(e=>!e.selected);state.message=$('#message').value='';save();draw();$('#answers').lastChild.scrollIntoView()
+}
+request.onerror=()=>$('#status').textContent='此页无法打开本地存储。';
+draw();
+</script></html>

@@ -131,6 +131,7 @@ impl Workspace {
         }));
     }
     pub fn start_source(&mut self, i: usize) {
+        self.ai.source_changed(Some(i));
         let key = Key::Source(i);
         if self.follow.owner != Some(key) {
             self.follow.cancel();

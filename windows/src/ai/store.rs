@@ -95,6 +95,9 @@ impl Book {
                 }),
             "会话索引缺失或重复"
         );
+        for row in b.catalog["Conversations"].as_array_mut().unwrap() {
+            super::context::separate_pending(&mut row["Header"]);
+        }
         Ok(b)
     }
     pub fn active(&self, i: usize) -> bool {
