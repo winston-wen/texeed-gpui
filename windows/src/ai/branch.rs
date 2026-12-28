@@ -32,6 +32,7 @@ pub(super) fn validate(e: &Value) -> Result<()> {
 pub(super) fn append_quote(question: &mut String, e: &Value) {
     let anchor = &e["AnswerAnchor"];
     if !anchor.is_object() {
+        document::append_note(question, e);
         return;
     }
     let reference = json!({"来源会话":e[META]["SourceConversationId"],"来源轮次":anchor["TurnId"],"引文":anchor["Quote"],"批注":text(&e["Question"])});
@@ -280,11 +281,16 @@ impl Workspace {
         entry: &Value,
         cx: &Context<Self>,
     ) -> Div {
-        let e = entry.clone();
-        let title = text(&e["Title"]);
-        let quote = text(&e["AnswerAnchor"]["Quote"]);
+        let title = text(&entry["Title"]);
+        let quote = document::description(entry);
         let short = quote.chars().take(150).collect::<String>();
-        let note = text(&e["Question"]);
+        let note = text(&entry["Question"]);
+        // Capture only navigation metadata, never the attached image payload.
+        let e = if document::is_note(entry) {
+            document::destination(entry)
+        } else {
+            entry.clone()
+        };
         let label = format!(
             "{title}　{short}{}{}",
             if quote.len() > short.len() { "…" } else { "" },
@@ -307,7 +313,13 @@ impl Workspace {
                     .text_ellipsis()
                     .hover(|d| d.underline())
                     .child(label)
-                    .on_click(cx.listener(move |ws, _, w, cx| ws.return_to_source(&e, w, cx))),
+                    .on_click(cx.listener(move |ws, _, w, cx| {
+                        if document::is_note(&e) {
+                            ws.locate_document_note(&e, w, cx)
+                        } else {
+                            ws.return_to_source(&e, w, cx)
+                        }
+                    })),
             )
     }
 }

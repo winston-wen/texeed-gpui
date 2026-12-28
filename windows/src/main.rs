@@ -718,6 +718,9 @@ impl Render for Workspace {
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
                 this.move_fold(e, w, cx);
+                if e.dragging() {
+                    this.move_pdf_drag(e.position, cx);
+                }
                 if this.pan.grabbing() {
                     this.pan_move(e.position, w, cx);
                     return;

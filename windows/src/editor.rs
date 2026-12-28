@@ -362,7 +362,33 @@ impl Workspace {
                 .min_h_0()
                 .overflow_hidden()
                 .text_color(p.editor)
-                .capture_any_mouse_down(cx.listener(move |this, _, _, _| this.start_source(i)))
+                .when(self.marking_document(Key::Source(i)), |d| {
+                    d.cursor_crosshair()
+                })
+                .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                    this.start_source(i);
+                    if e.button == MouseButton::Right {
+                        this.pan_press(Key::Source(i), e, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation()
+                    }
+                }))
+                .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, w, cx| {
+                    if e.button == MouseButton::Right {
+                        this.source_popup(i, e.position, w, cx);
+                        w.prevent_default();
+                        cx.stop_propagation();
+                    } else if e.button == MouseButton::Left
+                        && !e.modifiers.modified()
+                        && this.marking_document(Key::Source(i))
+                    {
+                        let pos = e.position;
+                        let weak = cx.weak_entity();
+                        w.defer(cx, move |w, cx| {
+                            let _ = weak.update(cx, |ws, cx| ws.finish_source_mark(i, pos, w, cx));
+                        })
+                    }
+                }))
                 .relative()
                 .child({
                     let weak = cx.weak_entity();
@@ -395,7 +421,8 @@ impl Workspace {
                 .child(typing::input_layer(
                     tab,
                     self.settings.replace_currency_symbols,
-                )),
+                ))
+                .children(self.document_badges(Key::Source(i), cx)),
         );
         if owner.show_log && !md {
             source = source.child(
@@ -557,6 +584,9 @@ impl Workspace {
                 .min_h_0()
                 .overflow_scroll()
                 .track_scroll(&tab.pages.scroll)
+                .when(self.marking_document(Key::Preview(i)), |d| {
+                    d.cursor_crosshair()
+                })
                 .capture_any_mouse_down(
                     cx.listener(move |this, e, w, cx| this.pan_press(Key::Preview(i), e, w, cx)),
                 )
@@ -565,6 +595,7 @@ impl Workspace {
                     MouseButton::Left,
                     cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         this.begin_paper(i, e.position);
+                        this.begin_pdf_drag(i, e, cx);
                         if let Some(tab) = this.tabs.get(i) {
                             tab.pages.focus.focus(w, cx);
                             if e.modifiers.control
@@ -578,8 +609,8 @@ impl Workspace {
                 )
                 .on_mouse_up(
                     MouseButton::Right,
-                    cx.listener(move |this, e: &MouseUpEvent, _, cx| {
-                        this.paper_popup(i, e.position, cx)
+                    cx.listener(move |this, e: &MouseUpEvent, w, cx| {
+                        this.paper_popup(i, e.position, w, cx)
                     }),
                 )
                 .on_mouse_up(
@@ -621,17 +652,20 @@ impl Workspace {
                     )
                 })),
         );
-        preview.child(
-            div()
-                .h(px(28.))
-                .flex()
-                .items_center()
-                .px_3()
-                .bg(p.panel)
-                .text_color(p.muted)
-                .text_size(px(12.))
-                .child(tab.pages.footer(pages.len(), p, cx)),
-        )
+        preview
+            .children(self.pdf_outline(i))
+            .children(self.document_badges(Key::Preview(i), cx))
+            .child(
+                div()
+                    .h(px(28.))
+                    .flex()
+                    .items_center()
+                    .px_3()
+                    .bg(p.panel)
+                    .text_color(p.muted)
+                    .text_size(px(12.))
+                    .child(tab.pages.footer(pages.len(), p, cx)),
+            )
     }
     pub fn workspace(&self, width: f32, cx: &mut Context<Self>) -> Div {
         div()

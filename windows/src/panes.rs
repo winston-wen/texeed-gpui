@@ -19,7 +19,7 @@ pub enum Gesture {
 #[derive(Clone, Copy)]
 pub enum Subject {
     Tab(Key),
-    Paper(usize, Option<synctex::Hit>),
+
     File(Option<usize>),
 }
 #[derive(Clone, Copy)]
@@ -223,6 +223,10 @@ impl Workspace {
             cx.stop_propagation();
             w.prevent_default();
             cx.notify();
+            return;
+        }
+        if e.button == MouseButton::Left && self.finish_pdf_drag(e.position, w, cx) {
+            cx.stop_propagation();
             return;
         }
         let Some(gesture) = self.gesture else { return };
@@ -676,15 +680,6 @@ impl Workspace {
             }
         }
     }
-    pub fn paper_popup(&mut self, i: usize, pos: Pos, cx: &mut Context<Self>) {
-        self.nav.close();
-        self.tab_menu = Some(Popup {
-            key: Subject::Paper(i, self.tabs[i].hit(pos)),
-            pos,
-            selected: None,
-        });
-        cx.notify()
-    }
     pub fn file_popup(&mut self, index: Option<usize>, pos: Pos, cx: &mut Context<Self>) {
         self.nav.close();
         self.tab_menu = Some(Popup {
@@ -698,16 +693,8 @@ impl Workspace {
         let key = match subject {
             Subject::Tab(k) => k,
             Subject::File(i) => return self.file_commands(i),
-            Subject::Paper(i, _) => Key::Preview(i),
         };
         let mut rows = vec![];
-        if let Subject::Paper(i, hit) = subject {
-            rows.push((
-                "跳转到源码",
-                hit.map_or(Cmd::Sync, |p| Cmd::Inverse(i, p)),
-                hit.is_some(),
-            ))
-        }
         if key.preview() {
             let t = &self.tabs[key.index()];
             rows.push((
@@ -722,9 +709,7 @@ impl Workspace {
                 t.pdf.is_some(),
             ))
         }
-        if matches!(subject, Subject::Paper(..)) {
-            return rows;
-        }
+
         if let Some((_, g)) = self.layout.owner(key) {
             for (name, scope) in [
                 ("全部关闭", Scope::All),

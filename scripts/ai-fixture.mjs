@@ -42,7 +42,7 @@ if (action==='serve'){
         for await(const piece of req)raw+=piece;
         const request=JSON.parse(raw);
         appendFileSync(log,JSON.stringify(request)+'\n');
-        if(request.input[0].content==='祖先问题'||request.input[0].content==='怎样比较两个物体？'){
+        if(raw.includes("用户圈选的项目资料")||request.input[0].content==='祖先问题'||request.input[0].content==='怎样比较两个物体？'){
             res.writeHead(200,{'Content-Type':'text/event-stream'});
             res.end('data: '+JSON.stringify({type:'response.completed',response:{output:[{type:'message',role:'assistant',content:[{type:'output_text',text:'收到追问。'}]}]}})+'\n\n');return;
         }
@@ -159,6 +159,64 @@ if (action==='serve'){
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action.startsWith('doc-')){
+        const probe=action.slice(4);
+        const [turn]=Turns;
+        assert.equal(Turns.length,1);
+        assert.equal(turn.Segments.at(-1).Text,'收到追问。');
+        assert.equal(header.Draft,'');
+        if(probe)assert.deepEqual(header.Entries,[]);
+        else{
+            assert.equal(header.Entries.length,1);
+            assert.equal(header.Entries[0].ReferenceSelection,false);
+            assert.equal(header.Entries[0].Sources[0].Text,'| 项目 | 速度 |\n| --- | --- |\n| 甲 | 每秒三米 |');
+        }
+        const {input}=JSON.parse(readFileSync(log,'utf8').trim());
+        assert.equal(input.length,1);
+        const entries=turn.SentAnnotations;
+        const content=input[0].content;
+        if(probe==='pdf'){
+            assert.equal(entries.length,2);
+            assert.deepEqual(entries.map(e=>e.Question),['红字复核','']);
+            assert.equal(entries[0].PdfRevision,entries[1].PdfRevision);
+            assert.match(entries[0].PdfRevision,/^[0-9A-F]{64}$/);
+            assert.equal(entries[0].gpuiMainFile,'main.tex');
+            assert.deepEqual(entries.map(e=>e.PdfBlocks.map(b=>b.Page)),[[1],[1,2]]);
+            assert.equal(content.length,4);
+            assert.equal(content[0].type,'input_text');
+            assert.match(content[0].text,/红字.*页码.*页码.*页码/s);
+            assert.doesNotMatch(content[0].text,/ImageBase64|data:image/);
+            entries.flatMap(e=>e.PdfBlocks).forEach((b,k)=>{
+                assert.equal(content[k+1].type,'input_image');
+                assert.equal(content[k+1].image_url,'data:image/png;base64,'+b.ImageBase64);
+                const png=Buffer.from(b.ImageBase64,'base64');
+                assert.equal(png.subarray(1,4).toString(),'PNG');
+                assert.ok(Math.abs(png.readUInt32BE(16)-b.Width*2)<2.1);
+                assert.ok(Math.abs(png.readUInt32BE(20)-b.Height*2)<2.1);
+                assert.ok(Math.abs(b.X-b.gpuiView[0])<.01);
+                assert.ok(Math.abs(b.Y+b.gpuiView[3]-792)<.01);
+            });
+        }else{
+            const file=probe==='tex'?'main.tex':'圈选.md';
+            const src=readFileSync(join(state,'..','project',file),'utf8').replaceAll('\r\n','\n');
+            const blocks=entries.flatMap(e=>e.Sources);
+            assert.deepEqual(blocks.map(b=>b.Text),probe==='tex'?['乙丙丁，原文']:['甲乙丙丁','每秒三米','\\alpha+\\beta']);
+            assert.equal(entries[0].Question,probe?'请查错':'请查错原文');
+            const sent=content.split('\n').filter(s=>s.startsWith('{')).map(s=>JSON.parse(s));
+            assert.deepEqual(sent.map(s=>s.批注),entries.map(e=>e.Question));
+            assert.deepEqual(sent.flatMap(s=>s.选区),blocks);
+            for(const b of blocks){
+                assert.equal(b.File,file);
+                assert.equal(src.slice(b.Offset,b.Offset+b.Text.length),b.Text);
+                assert.equal(b.Revision,createHash('sha256').update(src).digest('hex').toUpperCase());
+                assert.equal(b.StartLine,src.slice(0,b.Offset).split('\n').length);
+                assert.equal(b.EndLine,b.StartLine+b.Text.split('\n').length-1);
+            }
+        }
+        console.log('Verified selected document blocks in SQLite and actual request.',probe);
+        db.close();
+        process.exit(0);
+    }
     if(['notes','edited-note','posted-note'].includes(action)){
         const sent=action==='posted-note',initial=action==='notes';
         assert.equal(header.Draft,sent?'':'未发送');

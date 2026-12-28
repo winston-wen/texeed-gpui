@@ -22,6 +22,9 @@ try {
             $wait=if($scene -in 'document','pages','print','editing','mdmath','media','dock','draft','project','priority','index','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 -Probe tex -LightTheme | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 5500 -Probe pdf | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene notes -Probe targets -WaitMs 1800 | Format-List
         foreach($probe in 'wide','pdf','chat'){
             $wait=if($probe -eq 'pdf'){5500}else{1500}

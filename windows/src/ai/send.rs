@@ -388,7 +388,7 @@ fn guidance_input(m: &Value) -> Value {
     for name in array(&m["Entries"]).iter().flat_map(paths) {
         question.push_str(&format!("\n[所选附件，文件名仅供定位] {}", json!(name)))
     }
-    json!({"role":"user","content":question})
+    document::pdf::message(question, array(&m["Entries"]))
 }
 fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
     let mut input = vec![];
@@ -404,7 +404,10 @@ fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
             question.push_str(&format!("\n用户填写的回答控件\n{s}"));
         }
         if !question.is_empty() {
-            input.push(json!({"role":"user","content":question}))
+            input.push(document::pdf::message(
+                question,
+                array(&t["SentAnnotations"]),
+            ))
         }
         input.extend(
             array(&q["Items"])

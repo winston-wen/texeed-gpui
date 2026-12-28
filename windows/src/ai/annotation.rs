@@ -15,36 +15,42 @@ const ACTIVE: &str = "回答批注模式：选择文字或内容区域；Esc 退
 const EXIT: &str = "已退出回答批注模式。";
 #[derive(Default)]
 pub(super) struct Notes {
-    marking: Option<(usize, usize)>,
+    pub(super) locations: document::Locations,
+    pub(super) pdf: document::pdf::Selection,
+    pub(super) marking: Option<(Key, usize)>,
     popup: Option<Popup>,
     collapsed: HashSet<String>,
     expanded: HashSet<String>,
     hint: Option<Task<()>>,
 }
 struct Popup {
-    source: usize,
+    source: Key,
     target: usize,
     id: String,
     pos: Point<Pixels>,
     editor: Entity<TextareaState>,
     _sub: Subscription,
+    document: bool,
     delete: Option<Task<()>>,
 }
 impl Notes {
     pub(super) fn close(&mut self, i: usize) {
-        if self.marking.is_some_and(|(a, b)| a == i || b == i) {
+        if self
+            .marking
+            .is_some_and(|(a, b)| a == Key::Chat(i) || b == i)
+        {
             self.marking = None
         }
         if self
             .popup
             .as_ref()
-            .is_some_and(|p| p.source == i || p.target == i)
+            .is_some_and(|p| p.source == Key::Chat(i) || p.target == i)
         {
             self.popup = None
         }
     }
 }
-fn targets(layout: &dock::Layout, preferred: usize) -> Vec<usize> {
+pub(super) fn targets(layout: &dock::Layout, preferred: usize) -> Vec<usize> {
     fn collect(node: &dock::Node, out: &mut Vec<usize>) {
         match &node.kind {
             dock::Kind::Leaf(g) => out.extend(
@@ -68,7 +74,7 @@ fn targets(layout: &dock::Layout, preferred: usize) -> Vec<usize> {
     }
     out
 }
-fn titles(names: &[String]) -> Vec<String> {
+pub(super) fn titles(names: &[String]) -> Vec<String> {
     let names = names
         .iter()
         .map(|s| {
@@ -249,19 +255,33 @@ impl Workspace {
             .collect()
     }
     pub(super) fn marking(&self, i: usize) -> bool {
-        self.ai.notes.marking.is_some_and(|(s, _)| s == i)
+        self.ai
+            .notes
+            .marking
+            .is_some_and(|(s, _)| s == Key::Chat(i))
     }
     fn begin_marking(&mut self, i: usize, target: usize, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(c) = self.ai.chats.get_mut(&i) {
             c.viewport.focus.focus(w, cx);
             c.status = ACTIVE.into();
-            self.ai.notes.marking = Some((i, target));
+            self.ai.notes.marking = Some((Key::Chat(i), target));
             cx.notify()
         }
     }
     pub(crate) fn stop_marking(&mut self, cx: &mut Context<Self>) -> bool {
-        let Some((i, _)) = self.ai.notes.marking.take() else {
-            return false;
+        let cleared = self.clear_pdf_drag(cx);
+        let Some((key, _)) = self.ai.notes.marking.take() else {
+            return cleared;
+        };
+        let Key::Chat(i) = key else {
+            self.message = if key.preview() {
+                "已退出 PDF AI 圈点"
+            } else {
+                "已退出源码 AI 批注"
+            }
+            .into();
+            cx.notify();
+            return true;
         };
         if let Some(c) = self.ai.chats.get_mut(&i)
             && c.status == ACTIVE
@@ -292,7 +312,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        if let Some((i, j)) = self.ai.notes.marking
+        if let Some((Key::Chat(i), j)) = self.ai.notes.marking
             && i == sel.region.i
         {
             self.add_answer_note(sel, j, pos, w, cx)
@@ -347,7 +367,7 @@ impl Workspace {
         items.push(e);
         self.remeasure_notes(i, cx);
         self.save_chat_later(cx);
-        self.edit_note(i, j, &id, pos, w, cx)
+        self.edit_note(Key::Chat(i), j, &id, pos, w, cx)
     }
     fn remeasure_notes(&self, i: usize, cx: &mut Context<Self>) {
         if let Some(c) = self.ai.chats.get(&i)
@@ -386,9 +406,9 @@ fn owns(b: &Book, i: usize, j: usize, e: &Value) -> bool {
 }
 
 impl Workspace {
-    fn edit_note(
+    pub(super) fn edit_note(
         &mut self,
-        i: usize,
+        i: Key,
         j: usize,
         id: &str,
         pos: Point<Pixels>,
@@ -418,7 +438,9 @@ impl Workspace {
                 return;
             };
             b.edit_header(j)["Entries"][k]["Question"] = json!(e.read(cx).value().to_string());
-            ws.remeasure_notes(i, cx);
+            if let Key::Chat(source) = i {
+                ws.remeasure_notes(source, cx)
+            }
             ws.save_chat_later(cx)
         });
         self.ai.notes.popup = Some(Popup {
@@ -428,6 +450,7 @@ impl Workspace {
             pos,
             editor: editor.clone(),
             _sub: sub,
+            document: document::is_note(&book.header(j)["Entries"][k]),
             delete: None,
         });
         w.on_next_frame(move |w, cx| {
@@ -444,10 +467,15 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if let Some(note) = self.ai.notes.popup.take()
-            && let Some(c) = self.ai.chats.get(&note.source)
-        {
-            c.viewport.focus.focus(w, cx)
+        if let Some(note) = self.ai.notes.popup.take() {
+            match note.source {
+                Key::Chat(i) => {
+                    if let Some(c) = self.ai.chats.get(&i) {
+                        c.viewport.focus.focus(w, cx)
+                    }
+                }
+                _ => self.focus_view(w, cx),
+            }
         }
         cx.notify()
     }
@@ -456,9 +484,16 @@ impl Workspace {
             return;
         };
         if p.delete.is_none() {
-            let timer = cx
-                .background_executor()
-                .timer(std::time::Duration::from_secs(4));
+            let wait = if p.document {
+                // SAFETY: the Windows setting is read-only and takes no pointers.
+                let ms = unsafe {
+                    windows_sys::Win32::UI::Input::KeyboardAndMouse::GetDoubleClickTime()
+                };
+                std::time::Duration::from_millis(u64::from(ms))
+            } else {
+                std::time::Duration::from_secs(4)
+            };
+            let timer = cx.background_executor().timer(wait);
             p.delete = Some(cx.spawn(async move |this, cx| {
                 timer.await;
                 let _ = this.update(cx, |ws, cx| {
@@ -492,7 +527,8 @@ impl Workspace {
             cx.notify();
             return;
         }
-        if let Some(c) = self.ai.chats.get(&i)
+        if let Key::Chat(i) = i
+            && let Some(c) = self.ai.chats.get(&i)
             && let Some(n) = b
                 .turns(i)
                 .iter()
@@ -503,7 +539,9 @@ impl Workspace {
         }
         self.ai.notes.expanded.remove(&id);
         self.ai.notes.collapsed.remove(&id);
-        self.remeasure_notes(i, cx);
+        if let Key::Chat(i) = i {
+            self.remeasure_notes(i, cx)
+        }
         self.finish_note(w, cx)
     }
     pub(crate) fn annotation_key(
@@ -531,7 +569,7 @@ impl Workspace {
         let k = entry_for(b, note.target, &note.id)?;
         let p = self.p;
         let title = format!("批注到会话“{}”", self.ai.title(note.target));
-        let quote = text(&b.header(note.target)["Entries"][k]["AnswerAnchor"]["Quote"]).to_owned();
+        let quote = document::description(&b.header(note.target)["Entries"][k]);
         let panel = v_flex()
             .id("annotation-popup")
             .occlude()
@@ -560,12 +598,16 @@ impl Workspace {
                         Button::new("delete-note")
                             .small()
                             .ghost()
-                            .label(if note.delete.is_some() {
+                            .label(if !note.document && note.delete.is_some() {
                                 "再点一下删除"
                             } else {
                                 "🗑"
                             })
-                            .tooltip("删除批注")
+                            .tooltip(if note.document {
+                                "双击删除批注"
+                            } else {
+                                "删除批注"
+                            })
                             .on_click(cx.listener(|ws, _, w, cx| ws.trash_note(w, cx))),
                     )
                     .child(
@@ -685,7 +727,7 @@ pub(super) fn beside(
                 let _ = host.update(cx, |ws, cx| {
                     if note.hidden {
                         ws.ai.notes.collapsed.remove(&key);
-                        ws.edit_note(i, j, &key, e.position(), w, cx)
+                        ws.edit_note(Key::Chat(i), j, &key, e.position(), w, cx)
                     } else {
                         ws.ai.notes.collapsed.insert(key.clone());
                     }
@@ -735,8 +777,9 @@ pub(super) fn beside(
                     .cursor_text()
                     .child(note.body)
                     .on_click(move |e, w, cx| {
-                        let _ =
-                            host.update(cx, |ws, cx| ws.edit_note(i, j, &id, e.position(), w, cx));
+                        let _ = host.update(cx, |ws, cx| {
+                            ws.edit_note(Key::Chat(i), j, &id, e.position(), w, cx)
+                        });
                     }),
             )
         } else {

@@ -265,6 +265,45 @@ pub(crate) fn current_match(e: &EditorState) -> Option<Range<usize>> {
         .cloned()
 }
 impl Tab {
+    pub(crate) fn annotation_point(&self, at: usize, cx: &App) -> Option<Point<Pixels>> {
+        if let Some(page) = self.markdown.as_ref().filter(|p| p.instant) {
+            let lines = page.geometry.runs.borrow();
+            let line = lines
+                .iter()
+                .find(|l| l.range.start <= at && at <= l.range.end)
+                .or_else(|| lines.iter().find(|l| l.range.start == at + 2))?;
+            return line
+                .layout
+                .position_for_index(line.index(at))
+                .or_else(|| Some(line.layout.bounds().origin));
+        }
+        self.editor
+            .read(cx)
+            .range_to_bounds(&(at..at))
+            .map(|r| r.origin)
+    }
+    pub(crate) fn annotation_cells(
+        &self,
+        pos: Point<Pixels>,
+    ) -> Option<(std::ops::Range<usize>, std::ops::Range<usize>)> {
+        let page = self.markdown.as_ref().filter(|p| p.instant)?;
+        let (at, cell) = page.geometry.nearest(pos)?;
+        if !cell {
+            return None;
+        }
+        let rows = page.doc.table(at)?;
+        let cell = rows
+            .iter()
+            .flatten()
+            .find(|r| r.start <= at && at <= r.end)?;
+        let first = rows.first()?.first()?.start;
+        let last = rows.last()?.last()?.end;
+        let lines = &page.doc.lines;
+        Some((
+            cell.clone(),
+            lines[page.doc.line_at(first)].start..lines[page.doc.line_at(last)].end,
+        ))
+    }
     pub fn editing_cell(&self) -> bool {
         self.markdown
             .as_ref()

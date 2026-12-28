@@ -531,7 +531,7 @@ impl Workspace {
                     array(&turn["SentAnnotations"])
                         .iter()
                         .enumerate()
-                        .filter(|(_, e)| e["AnswerAnchor"].is_object())
+                        .filter(|(_, e)| e["AnswerAnchor"].is_object() || document::is_note(e))
                         .map(|(idx, e)| self.excerpt_row(i, Some(n), idx, e, cx)),
                 )
                 .children(
@@ -817,8 +817,30 @@ impl Workspace {
                                 })),
                         );
                         let mut names = v_flex().flex_1().min_w_0();
-                        if e["AnswerAnchor"].is_object() {
-                            return row.child(self.excerpt_row(i, None, idx, e, cx));
+                        if e["AnswerAnchor"].is_object() || document::is_note(e) {
+                            let id = text(&e["Id"]).to_owned();
+                            return row.child(self.excerpt_row(i, None, idx, e, cx)).when(
+                                e[branch::LOCK] != true,
+                                |d| {
+                                    d.child(
+                                        Button::new(("edit-note", idx))
+                                            .small()
+                                            .ghost()
+                                            .label("编辑")
+                                            .tooltip("编辑批注")
+                                            .on_click(cx.listener(move |ws, _, w, cx| {
+                                                ws.edit_note(
+                                                    Key::Chat(i),
+                                                    i,
+                                                    &id,
+                                                    w.mouse_position(),
+                                                    w,
+                                                    cx,
+                                                )
+                                            })),
+                                    )
+                                },
+                            );
                         }
                         if array(&e["Files"]).is_empty() {
                             names = names.child(text(&e["Title"]).to_owned())

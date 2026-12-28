@@ -3,6 +3,7 @@ mod attachments;
 mod branch;
 mod branch_links;
 mod decision;
+mod document;
 mod equations;
 mod folding;
 mod form;
@@ -150,7 +151,7 @@ impl Session {
     }
 }
 fn selected(entry: &Value) -> bool {
-    let key = if entry["AnswerAnchor"].is_object() {
+    let key = if entry["AnswerAnchor"].is_object() || document::is_note(entry) {
         "ReferenceSelection"
     } else {
         "AttachmentSelection"
@@ -456,7 +457,7 @@ impl Workspace {
     fn toggle_attachment(&mut self, i: usize, idx: usize, on: bool, cx: &mut Context<Self>) {
         let b = self.ai.book.as_mut().unwrap();
         let e = &mut b.edit_header(i)["Entries"][idx];
-        let key = if e["AnswerAnchor"].is_object() {
+        let key = if e["AnswerAnchor"].is_object() || document::is_note(e) {
             "ReferenceSelection"
         } else {
             "AttachmentSelection"

@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,6 +10,7 @@ if($Scene -eq 'source'){
     $fixture+="-$Probe"
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
+if($Scene -eq 'annotate' -and $Probe){$fixture+="-$Probe"}
 if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
@@ -153,7 +154,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','marks','branch','notes','annotate','math','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -263,6 +264,20 @@ if($Scene -in @('document','editing','pages','print','markdown','instant','mdmat
         Set-Content $file $rows -Encoding utf8NoBOM
         Set-Content "$fixture/code-test" 'code'
     }
+    if($Scene -eq 'annotate'){
+        $config.LivePreview=$Probe -eq 'pdf'
+        if($Probe -eq 'pdf'){
+            $config.AutoCropPdf=$false
+            $file=Join-Path $project 'main.tex'
+            Set-Content $file @('\documentclass{article}','\usepackage{xcolor}','\begin{document}','\noindent\textcolor{red}{FIRST SAMPLE}\newpage','\noindent SECOND SAMPLE\newpage','\noindent THIRD SAMPLE','\end{document}') -Encoding utf8NoBOM
+        }elseif($Probe -eq 'tex'){
+            $file=Join-Path $project 'main.tex'
+            [IO.File]::WriteAllText($file,("\documentclass{article}`n% 🍎甲乙丙丁，原文第二段。`n\begin{document}`nHello`n\end{document}"))
+        }else{
+            $file=Join-Path $project '圈选.md'
+            [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
+        }
+    }
     if($Scene -eq 'table'){
         $file=Join-Path $project 'table.md'
         [IO.File]::WriteAllText($file,'')
@@ -352,7 +367,7 @@ function Send-ChatText([string]$Text){
 $gateway=$null
 
 try{
-    if(($Scene -in 'branch','notes' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
+    if($Scene -eq 'annotate' -or ($Scene -in 'branch','notes' -and $Restore) -or ($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','attachments','models','stream','grade','queue','recovery'){
         if($Scene -ne 'attachments' -or $Restore){
             if($Restore -and (Test-Path "$state/ai/profiles.json")){
                 Move-Item -LiteralPath "$state/ai/profiles.json" -Destination "$state/ai/previous-$([guid]::NewGuid()).json"
@@ -1354,6 +1369,96 @@ try{
         Save-Frame 'returned'
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
+    }
+    if($Scene -eq 'annotate' -and $Restore){
+        Save-Frame restored
+        Send-WindowClick 504 624
+        Save-Frame returned
+    }elseif($Scene -eq 'annotate' -and $Probe -eq 'pdf'){
+        Send-Drag 804 125 1022 209 cancel -Cancel
+        Send-Drag 804 125 1022 209 box
+        Send-Pointer 0x204 2 862 177
+        Send-Pointer 0x205 0 862 177
+        Save-Frame menu
+        Send-WindowClick 902 223
+        Start-Sleep -Milliseconds 1000
+        Save-Frame editing
+        Send-ChatText '红字'
+        Send-WindowKey 27
+        Save-Frame done
+        Send-WindowClick 822 136
+        Start-Sleep -Milliseconds 500
+        Save-Frame reopen-pin
+        Send-ChatText '复核'
+        Send-WindowKey 27
+        Send-Pointer 0x204 2 955 310
+        Send-Pointer 0x205 0 955 310
+        Send-WindowClick 1002 355
+        Save-Frame marking
+        Send-WindowClick 901 453
+        Save-Frame click
+        Send-Drag 809 530 1035 681 multi
+        Start-Sleep -Milliseconds 800
+        Save-Frame another
+        Send-WindowKey 27
+        Send-WindowKey 27
+        Send-WindowClick 875 56
+        Save-Frame conversation
+        Send-WindowClick 1167 737
+        Start-Sleep -Milliseconds 1800
+        Save-Frame sent
+        Send-WindowClick 864 96
+        Start-Sleep -Milliseconds 490
+        Save-Frame source-again
+    }elseif($Scene -eq 'annotate'){
+        if($Probe -eq 'tex'){$x=402;$y=110}else{$x=330;$y=160}
+        Send-Drag $x $y ($x+80) $y quote
+        Send-Pointer 0x204 2 ($x+55) $y
+        Send-Pointer 0x205 0 ($x+55) $y
+        Save-Frame menu
+        Send-WindowClick ($x+110) ($y+17)
+        Start-Sleep -Milliseconds 600
+        Save-Frame editing
+        Send-ChatText '请查错'
+        Send-WindowKey 27
+        Save-Frame saved
+        if($Probe -eq 'tex'){Send-WindowClick 452 56}else{
+            Send-WindowClick 1171 173
+            Start-Sleep -Milliseconds 500
+            Save-Frame reopen-pin
+            Send-ChatText '原文'
+            Send-WindowKey 27
+            Send-WindowClick 565 170
+            Send-Pointer 0x204 2 790 265
+            Send-Pointer 0x205 0 790 265
+            Save-Frame cell
+            Send-WindowClick 855 282
+            Save-Frame selected-cell
+            Send-WindowKey 27
+            Send-Pointer 0x204 2 790 265
+            Send-Pointer 0x205 0 790 265
+            Send-WindowClick 855 310
+            Save-Frame whole
+            Send-WindowKey 27
+            Send-Pointer 0x204 2 446 352
+            Send-Pointer 0x205 0 446 352
+            Save-Frame code
+            Send-WindowClick 490 370
+            Save-Frame pen
+            Send-Drag 385 349 491 349 code-block
+            Save-Frame code-note
+            Send-WindowKey 27
+            Send-WindowKey 27
+            Send-WindowClick 415 56
+        }
+        Save-Frame conversation
+        if($Probe -eq 'tex'){Send-WindowClick 714 737}else{
+            Send-WindowClick 310 608
+            Save-Frame unchecked-table
+            Send-WindowClick 1162 737
+        }
+        Start-Sleep -Milliseconds 1800
+        Save-Frame sent
     }
     if($Scene -eq 'notes' -and $Restore -and $Probe -eq 'targets'){
         Save-Frame original
@@ -2362,6 +2467,36 @@ if($Scene -eq 'ai' -and !$Restore){
 if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
+}
+if($Scene -eq 'annotate'){
+    if(!$Probe -and !$Restore){
+        & $PSCommandPath -Scene annotate -Restore $state -WaitMs 2300 -LightTheme:$LightTheme
+    }
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state "doc-$Probe"
+    if($LASTEXITCODE){throw 'Document request differed from saved selection'}
+    if(!$Probe -and $Restore){
+        Compare-Region restored returned 0.29 0.12 0.18 0.26 $false
+        Compare-Region conversation restored 0.28 0.75 0.25 0.062 $false
+    }
+    if($Probe -eq 'pdf'){
+        Compare-Region sent source-again 0.69 0.17 0.12 0.11 $false
+        Compare-Region initial cancel 0.701 0.18 0.11 0.08
+        Compare-Region initial box 0.701 0.18 0.11 0.08 $false
+        $png=(Get-Content "$state/sent.jsonl" -Raw | ConvertFrom-Json).input[0].content[1].image_url.Split(',')[1]
+        $stream=[IO.MemoryStream]::new([Convert]::FromBase64String($png))
+        $bitmap=[Drawing.Bitmap]::new($stream)
+        try {
+            $red=0
+            for($y=0;$y -lt $bitmap.Height;$y+=2){
+                for($x=0;$x -lt $bitmap.Width;$x+=2){
+                    $p=$bitmap.GetPixel($x,$y)
+                    if($p.R -gt 200 -and $p.G -lt 100 -and $p.B -lt 100){$red++}
+                }
+            }
+            if($red -lt 10 -or $bitmap.GetPixel(0,0).G -lt 240){throw 'Expected red ink on white paper'}
+            $bitmap.Save("$fixture/snapshot.png",[Drawing.Imaging.ImageFormat]::Png)
+        }finally{$bitmap.Dispose();$stream.Dispose()}
+    }
 }
 if($Scene -in 'fold','sections','marks','branch','notes','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1

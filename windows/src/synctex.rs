@@ -16,8 +16,8 @@ pub struct Hit {
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct Marker {
-    page: usize,
-    rect: Bounds<f32>,
+    pub(crate) page: usize,
+    pub(crate) rect: Bounds<f32>,
 }
 impl Marker {
     fn mapped(self, sheet: &typeset::Page) -> Self {
@@ -201,7 +201,7 @@ impl Tab {
         }
         None
     }
-    fn place_marker(
+    pub(crate) fn place_marker(
         &mut self,
         m: Marker,
         fraction: f32,

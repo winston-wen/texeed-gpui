@@ -61,6 +61,7 @@ api! {
     FPDFPageObj_GetIsActive(Handle,*mut i32)->i32;
     FPDFPageObj_SetIsActive(Handle,i32)->i32;
     FPDFPageObj_GetBounds(Handle,*mut f32,*mut f32,*mut f32,*mut f32)->i32;
+    FPDF_DeviceToPage(Handle,i32,i32,i32,i32,i32,i32,i32,*mut f64,*mut f64)->i32;
     FPDF_PageToDevice(Handle,i32,i32,i32,i32,i32,f64,f64,*mut i32,*mut i32)->i32;
     FPDFBitmap_CreateEx(i32,i32,i32,Handle,i32)->Handle;
     FPDFBitmap_Destroy(Handle)->();
@@ -68,7 +69,8 @@ api! {
 }
 
 pub struct Document {
-    _bytes: Vec<u8>,
+    bytes: Vec<u8>,
+    fingerprint: std::sync::OnceLock<String>,
     pdf: Handle,
     api: &'static Api,
 }
@@ -121,7 +123,8 @@ impl Document {
             }
         };
         let doc = Arc::new(Self {
-            _bytes: bytes,
+            bytes,
+            fingerprint: Default::default(),
             pdf,
             api,
         });
@@ -183,6 +186,54 @@ impl Document {
                 edge: compressed.edges(),
                 compressed,
             })
+        })
+    }
+    pub fn fingerprint(&self) -> &str {
+        self.fingerprint.get_or_init(|| {
+            Sha256::digest(&self.bytes)
+                .iter()
+                .map(|b| format!("{b:02X}"))
+                .collect()
+        })
+    }
+    pub fn matches_revision(&self, id: &str) -> bool {
+        self.fingerprint.get().is_some_and(|s| s == id)
+    }
+    // A large virtual device retains sub-point precision for rotated and cropped pages.
+    pub fn page_rect(&self, n: usize, rect: [f32; 4]) -> Result<[f64; 4]> {
+        self.page(n, |page| {
+            let point = |x: f32, y: f32| -> Result<(f64, f64)> {
+                let (mut a, mut b) = (0., 0.);
+                let units = |p: f32| (p * 1024.).round() as i32;
+                // SAFETY: The page is live under GATE and the outputs are writable doubles.
+                let ok = unsafe {
+                    (page.api.FPDF_DeviceToPage)(
+                        page.native,
+                        0,
+                        0,
+                        units(page.paper[0]),
+                        units(page.paper[1]),
+                        0,
+                        units(x),
+                        units(y),
+                        &mut a,
+                        &mut b,
+                    )
+                };
+                ensure!(
+                    ok != 0 && a.is_finite() && b.is_finite(),
+                    "无法定位 PDF 选区。"
+                );
+                Ok((a, b))
+            };
+            let (x, y) = point(rect[0], rect[1])?;
+            let (right, bottom) = point(rect[2], rect[3])?;
+            Ok([
+                x.min(right),
+                y.min(bottom),
+                (x - right).abs(),
+                (y - bottom).abs(),
+            ])
         })
     }
     pub fn render(&self, n: usize, crop: &Crop, tile: Tile) -> Result<Vec<u8>> {

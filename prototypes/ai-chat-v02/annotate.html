@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TeXeed · 文稿批注</title>
+<style>
+:root{color-scheme:dark;--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--raise:#423739}
+@media(prefers-color-scheme:light){:root{color-scheme:light;--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--raise:#eff1f3}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/22px "Microsoft YaHei UI",sans-serif}
+header,nav,footer,.row{display:flex;align-items:center;gap:5px;padding:5px 10px}
+header,nav,footer{background:var(--panel);border-bottom:1px solid var(--line)}
+header{justify-content:space-between} header span,small{color:var(--muted)}
+a,button,textarea{font:inherit;color:inherit}
+button,a{background:none;text-decoration:none;border:0;border-radius:4px;padding:3px 8px;cursor:pointer;white-space:nowrap}
+button:hover,a:hover,button[aria-current=true]{background:var(--raise)}
+.primary,.badge{background:var(--accent);color:var(--panel)}.primary:hover,.badge:hover{background:var(--accent);filter:brightness(1.1)}
+main{height:calc(100dvh - 39px);display:grid;grid-template-columns:55% 1fr}
+section{min-width:0;display:flex;flex-direction:column;position:relative}
+section+section{border-left:1px solid var(--line)}
+#sheet,#chat{position:relative;overflow:auto;flex:1}
+article{padding:30px 40px 24px 28px;font:18px/27px "Microsoft YaHei",sans-serif}
+h1{font-size:27px;margin:2px 0 24px}
+table{border-collapse:collapse;width:100%;font-size:16px}td,th{border:1px solid var(--line);padding:6px 10px;text-align:left}th{background:var(--panel)}
+pre{padding:14px;background:var(--raise);font:16px/26px Consolas,monospace;border-radius:5px}
+canvas{display:block;width:94%;margin:3% auto;touch-action:none}
+#frame{position:absolute;pointer-events:none;border:2px solid goldenrod;background:#ffd26428}
+#chat{padding:14px;font-size:16px;line-height:26px}
+#chat p{white-space:pre-wrap}
+#entries{border-top:1px solid var(--muted);max-height:29vh;overflow:auto}
+.row button:first-of-type{flex:1;text-align:left;overflow:hidden;text-overflow:ellipsis}
+textarea{display:block;resize:vertical;width:100%;border:1px solid var(--line);padding:10px;background:var(--bg)}
+textarea:focus{outline:1px solid var(--accent);outline-offset:-2px}
+footer{justify-content:space-between;border:0} .badge{position:absolute;border-radius:10px;width:28px;height:24px;padding:0;font-size:12px}
+dialog,#context{background:var(--raise);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:12px;box-shadow:0 6px 18px #0003}
+dialog{width:min(360px,95vw)}#context{position:fixed;padding:4px;z-index:2}
+#context button{display:block;width:100%;text-align:left}#context button:hover{background:var(--panel)}
+#quote{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+dialog .row{justify-content:space-between;padding:10px 0 0}.row img,#chat img{max-width:100%;max-height:150px}
+[hidden]{display:none!important}
+@media(max-width:650px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}section{min-height:0}header span{display:none}article{padding:16px 32px 16px 18px}}
+</style>
+<header><a href="branch.html">‹ 追问与回源</a><span>在文稿里选择文字或框选 PDF 区域，右击添加批注</span></header>
+<main>
+<section>
+<nav><button id="md">运动.md</button><button id="pdf">运动.pdf</button><button id="pen" style="margin-left:auto">AI 圈点</button></nav>
+<div id="sheet">
+<article id="doc">
+<h1>平均速度</h1>
+<p>小车匀速前进，记录它在不同时刻的位置。</p>
+<table><tr><th>时间（秒）</th><th>位置（米）</th></tr><tr><td>0</td><td>0</td></tr><tr><td>2</td><td>6</td></tr></table>
+<p>小车在两秒内前进了六米，平均速度是每秒三米。</p>
+<pre>v = (6 − 0) / (2 − 0)</pre>
+</article>
+<canvas id="paper" width="880" height="1136" hidden></canvas>
+<div id="frame" hidden></div><div id="pins"></div>
+</div>
+</section>
+<section>
+<nav><button aria-current="true">速度的单位</button></nav>
+<div id="chat"><small>本地原型 · 仅保存到此浏览器</small><p>选择你想讨论的文字或图形，可以在同一条消息里附上多处批注。</p></div>
+<div id="entries"></div>
+<textarea id="draft" rows="3" placeholder="输入问题"></textarea>
+<footer><small id="status"></small><button id="send" class="primary">发送</button></footer>
+</section></main>
+<div id="context" hidden><button id="collect">AI 圈点</button><button id="whole">批注整张表格</button></div>
+<dialog id="edit"><div>批注到会话“速度的单位”</div><p id="quote"></p><textarea id="note" rows="3" placeholder="可留空，直接引用"></textarea><div class="row"><button id="remove" title="双击删除">🗑</button><button id="done" class="primary" title="保存并关闭浮窗&#10;Ctrl+Enter">✓ 完成</button></div></dialog>
+<script>
+const $=id=>document.getElementById(id),doc=$('doc'),sheet=$('sheet'),paper=$('paper'),frame=$('frame')
+const key='texeed:annotation-demo:1'
+let data=JSON.parse(localStorage.getItem(key)||'{"entries":[],"turns":[],"draft":""}')
+let pdf=false,pen=false,drag=null,selection=null,editing=null,table=null
+const ctx=paper.getContext('2d')
+ctx.fillStyle='white';ctx.fillRect(0,0,880,1136)
+ctx.fillStyle='#1f2328';ctx.font='bold 42px "Microsoft YaHei"';ctx.fillText('位置与时间',95,160)
+ctx.font='30px "Microsoft YaHei"';ctx.fillText('位置（米）',95,270);ctx.fillText('时间（秒）',563,842)
+ctx.strokeStyle=ctx.fillStyle;ctx.lineWidth=3;ctx.beginPath();ctx.moveTo(142,300);ctx.lineTo(142,745);ctx.lineTo(715,745);ctx.stroke()
+ctx.strokeStyle='#226cc7';ctx.lineWidth=6;ctx.beginPath();ctx.moveTo(142,745);ctx.lineTo(650,364);ctx.stroke()
+ctx.fillText('0',108,782);ctx.fillText('2',642,782);ctx.fillText('6',104,376)
+function save(){try{localStorage.setItem(key,JSON.stringify(data));return true}catch{$('status').textContent='存储空间不足，请缩小选区';return false}}
+function add(parent,tag,text){const el=document.createElement(tag);el.textContent=text;parent.append(el);return el}
+function render(){
+  $('entries').replaceChildren();$('pins').replaceChildren()
+  const positions=[]
+  data.entries.forEach((e,i)=>{
+    const row=add($('entries'),'div','');row.className='row'
+    const cb=add(row,'input','');cb.type='checkbox';cb.checked=e.on;cb.onchange=()=>{e.on=cb.checked;save()}
+    const quote=add(row,'button',e.title+'　'+e.text+'　'+e.note)
+    quote.onclick=()=>{view(e.pdf);sheet.scrollTop=e.y*sheet.scrollHeight-sheet.clientHeight/3}
+    add(row,'button','编辑').onclick=()=>open(e)
+    if(e.pdf!==pdf)return
+    const pin=add($('pins'),'button',i+1);pin.className='badge'
+    let x=pdf?Math.min(sheet.clientWidth-30,e.x*sheet.clientWidth+4):sheet.clientWidth-30,y=e.y*sheet.scrollHeight
+    while(positions.some(p=>Math.abs(p.x-x)<30&&Math.abs(p.y-y)<25)){if(x>32)x-=30;else y+=26}
+    positions.push({x,y});pin.style.left=x+'px';pin.style.top=y+'px';pin.onclick=()=>open(e)
+  })
+  $('status').textContent=pen?'圈选中 · Esc 退出':'已勾选 '+data.entries.filter(e=>e.on).length+' 条'
+}
+function view(isPdf){pdf=isPdf;paper.hidden=!pdf;doc.hidden=pdf;$('md').ariaCurrent=String(!pdf);$('pdf').ariaCurrent=String(pdf);reset();render()}
+function reset(){pen=false;selection=drag=null;frame.hidden=true;$('context').hidden=true;sheet.style.cursor='';$('pen').textContent='AI 圈点';render()}
+function arm(){if(pen)return reset();pen=true;sheet.style.cursor='crosshair';$('pen').textContent='结束 AI 圈点';render()}
+function open(e){editing=e;$('quote').textContent=e.text;$('note').value=e.note;$('edit').showModal();$('note').focus();$('note').setSelectionRange(e.note.length,e.note.length)}
+function collect(){if(!selection)return arm();const e={...selection,pdf,on:true,note:'',title:pdf?'PDF 第 1 页':'运动.md'};data.entries.push(e);selection=null;frame.hidden=true;getSelection().removeAllRanges();save();render();open(e)}
+function anchor(x,y){const b=sheet.getBoundingClientRect();return {x:(x-b.left)/b.width,y:(y-b.top+sheet.scrollTop)/sheet.scrollHeight}}
+doc.onpointerup=()=>setTimeout(()=>{const s=getSelection();selection=null;if(s.isCollapsed||!doc.contains(s.anchorNode))return;const b=s.getRangeAt(0).getBoundingClientRect();selection={text:s.toString(),...anchor(b.x,b.y)};if(pen)collect()},0)
+paper.onpointerdown=e=>{if(e.button)return;paper.setPointerCapture(e.pointerId);drag={x:e.clientX,y:e.clientY};selection=null;frame.hidden=true}
+paper.onpointermove=e=>{
+  if(!drag)return
+  const b=paper.getBoundingClientRect(),x=Math.max(b.x,Math.min(e.clientX,b.right)),y=Math.max(b.y,Math.min(e.clientY,b.bottom))
+  const l=Math.min(x,drag.x),t=Math.min(y,drag.y),w=Math.abs(x-drag.x),h=Math.abs(y-drag.y)
+  frame.hidden=w<2||h<2
+  const p=anchor(l,t)
+  Object.assign(frame.style,{left:p.x*sheet.clientWidth+'px',top:p.y*sheet.scrollHeight+'px',width:w+'px',height:h+'px'})
+  selection=frame.hidden?null:{...p,text:'第 1 页',bounds:[(l-b.x)/b.width*880,(t-b.y)/b.height*1136,w/b.width*880,h/b.height*1136]}
+}
+paper.onpointerup=e=>{
+  if(!drag)return;drag=null;if(!selection)return
+  const out=document.createElement('canvas');out.width=Math.ceil(selection.bounds[2]);out.height=Math.ceil(selection.bounds[3])
+  out.getContext('2d').drawImage(paper,...selection.bounds,0,0,out.width,out.height)
+  selection.image=out.toDataURL();if(pen)collect()
+}
+sheet.oncontextmenu=e=>{
+  e.preventDefault();table=e.target.closest('table')
+  if(table&&!selection){const r=e.target.getBoundingClientRect();selection={text:e.target.textContent,...anchor(r.x,r.y)}}
+  $('whole').hidden=!table;$('context').hidden=false
+  Object.assign($('context').style,{left:Math.min(innerWidth-154,e.clientX)+'px',top:Math.min(innerHeight-88,e.clientY)+'px'})
+}
+document.addEventListener('pointerdown',e=>{if(!$('context').contains(e.target))$('context').hidden=true})
+$('whole').onclick=()=>{selection={text:table.innerText,...anchor(table.getBoundingClientRect().x,table.getBoundingClientRect().y)};$('collect').click()}
+$('collect').onclick=()=>{$('context').hidden=true;collect()}
+$('md').onclick=()=>view(false);$('pdf').onclick=()=>view(true);$('pen').onclick=arm
+$('done').onclick=()=>{if(save())$('edit').close()}
+$('note').oninput=()=>{editing.note=$('note').value;save()}
+$('remove').ondblclick=()=>{data.entries=data.entries.filter(e=>e!==editing);save();$('edit').close()}
+$('edit').onclose=()=>{editing=null;render()}
+document.onkeydown=e=>{if(e.isComposing)return;if(e.key==='Escape'&&!editing)reset();if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();(editing?$('done'):$('send')).click()}}
+$('draft').value=data.draft;$('draft').oninput=()=>{data.draft=$('draft').value;save()}
+function turn(t){for(const e of t.entries){add($('chat'),'small',e.title+'　'+e.text+'　'+e.note);if(e.image)add($('chat'),'img','').src=e.image;add($('chat'),'br','')}add($('chat'),'p',t.q)}
+$('send').onclick=()=>{const t={q:data.draft,entries:data.entries.filter(e=>e.on)};if(!t.q.trim()&&!t.entries.length)return;const old=data;data={turns:[...old.turns,t],draft:'',entries:old.entries.filter(e=>!e.on)};if(!save()){data=old;return}turn(t);$('draft').value='';render();$('chat').scrollTop=$('chat').scrollHeight}
+data.turns.forEach(turn);view(false);window.onresize=render
+</script>
+</html>

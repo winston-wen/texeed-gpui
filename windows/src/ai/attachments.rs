@@ -74,6 +74,9 @@ pub(super) fn take_selected(
 }
 
 pub(super) fn validate_entry(e: &Value) -> Result<()> {
+    if document::is_note(e) {
+        return document::validate(e);
+    }
     if e["AnswerAnchor"].is_object() {
         return branch::validate(e);
     }

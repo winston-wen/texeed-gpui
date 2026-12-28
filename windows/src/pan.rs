@@ -107,6 +107,7 @@ impl Workspace {
                 });
             }
         }
+        self.clear_pdf_drag(cx);
         self.pan.dragging = Some((key, e.position));
         self.navigation = None;
         cx.stop_propagation();

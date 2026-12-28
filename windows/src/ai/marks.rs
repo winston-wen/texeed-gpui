@@ -407,6 +407,15 @@ impl Workspace {
                 )
             }
         });
+        self.open_context(menu, pos, w, cx)
+    }
+    pub(super) fn open_context(
+        &mut self,
+        menu: Entity<PopupMenu>,
+        pos: Point<Pixels>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         menu.focus_handle(cx).focus(w, cx);
         let dismiss = cx.subscribe_in(&menu, w, |this, target, _: &DismissEvent, _, cx| {
             if this.ai.popup.as_ref().is_some_and(|m| &m.entity == target) {
