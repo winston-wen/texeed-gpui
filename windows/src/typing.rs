@@ -156,7 +156,8 @@ fn layer(
     .inset_0()
 }
 
-enum Action {
+#[derive(Clone, Copy)]
+pub(crate) enum Action {
     Wrap(char),
     Skip,
     Open(&'static str),
@@ -204,6 +205,7 @@ fn delimiter(
 fn pair(
     state: &mut EditorState,
     syntax: Syntax,
+    geometry: Option<&markdown::Geometry>,
     seq: &Sequence,
     text: &str,
     w: &mut Window,
@@ -211,7 +213,7 @@ fn pair(
 ) -> bool {
     if !matches!(
         text,
-        "(" | ")" | "[" | "]" | "{" | "}" | "\\(" | "\\[" | "\\)" | "\\]"
+        "(" | ")" | "[" | "]" | "{" | "}" | "\"" | "'" | "\x60" | "\\(" | "\\[" | "\\)" | "\\]"
     ) {
         return false;
     }
@@ -221,14 +223,17 @@ fn pair(
     let before = rope.slice(pos - rope.offset_to_point(pos).column..pos);
     let after: String = rope.chars_at(pos).take(2).collect();
     let fresh = seq.0.get() == Some((Kind::Slash, pos));
-    let Some(action) = delimiter(
-        syntax,
-        text,
-        &before.to_string(),
-        &after,
-        !range.is_empty(),
-        fresh,
-    ) else {
+    let code = geometry.and_then(|g| g.code_action(range.clone(), text.chars().next().unwrap()));
+    let Some(action) = code.unwrap_or_else(|| {
+        delimiter(
+            syntax,
+            text,
+            &before.to_string(),
+            &after,
+            !range.is_empty(),
+            fresh,
+        )
+    }) else {
         return false;
     };
     if matches!(action, Action::Skip) {
@@ -240,7 +245,7 @@ fn pair(
     let next = match action {
         Action::Open(close) => {
             let suffix = if after.starts_with(close) { "" } else { close };
-            state.replace_ranges([(range, format!("{text}{suffix}"))], w, cx);
+            state.replace_ranges([(range.clone(), format!("{text}{suffix}"))], w, cx);
             pos + text.len()..pos + text.len()
         }
         Action::Close(remove) => {
@@ -257,7 +262,11 @@ fn pair(
         }
         Action::Skip => unreachable!(),
     };
-    state.set_selected_range(next, cx);
+    state.set_selected_range_with_direction(
+        next,
+        code.is_some() && pos == range.start && !range.is_empty(),
+        cx,
+    );
     seq.end(state);
     true
 }
@@ -417,7 +426,15 @@ impl InputHandler for Handler {
                 state.replace_text_in_range(range, text, w, cx);
                 return;
             }
-            if pair(state, self.syntax, seq, text, w, cx) {
+            if let Some(geo) = &self.geometry
+                && text.starts_with(['\x60', '~'])
+                && state.selected_range().is_empty()
+            {
+                let pos = state.cursor();
+                let start = pos - state.text().offset_to_point(pos).column;
+                geo.remember_marker(&state.text().slice(start..pos).to_string(), start, text);
+            }
+            if pair(state, self.syntax, self.geometry.as_ref(), seq, text, w, cx) {
                 return;
             }
             let kind = seq.begin(

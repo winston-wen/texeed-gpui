@@ -230,6 +230,13 @@ impl Surface {
         let in_range = |n| range.start <= n && n <= range.end;
         let active =
             self.focused && in_range(self.cursor) && (!cell || self.cell.is_some_and(in_range));
+        let active = active
+            && !(code
+                && self
+                    .geometry
+                    .outside
+                    .get()
+                    .is_some_and(|edge| edge.at == self.cursor));
         let s = &self.source[range.clone()];
         let mut d = Display::project(
             s,
@@ -295,6 +302,9 @@ impl Surface {
                                 size(px(3.), px(size_px + 2.)),
                             );
                             geo.caret.set(Some(rect));
+                            if code {
+                                geo.reveal_code(cursor, rect, w)
+                            }
                             if show {
                                 w.paint_quad(fill(rect, color))
                             }
@@ -392,6 +402,14 @@ impl Surface {
         let before = index.checked_sub(1).map(|i| &self.doc.blocks[i]);
         let gap = match before {
             None => 22.,
+            Some(_)
+                if self
+                    .doc
+                    .pending(b.start())
+                    .is_some_and(|r| r.start != b.start()) =>
+            {
+                0.
+            }
             Some(_) if matches!(b,Block::Line(n) if self.doc.beside_fence(*n)) => 0.,
             Some(prev) if prev.end() < b.start() => 24.,
             Some(Block::Line(n)) if self.doc.lines[*n].is_empty() => 0.,
@@ -404,6 +422,19 @@ impl Surface {
             .pt(px(gap))
             .when(index + 1 == self.doc.blocks.len(), |d| d.pb(px(80.)));
         match b {
+            Block::Line(n) if self.doc.pending(*n).is_some() => {
+                let r = self.doc.pending(*n).unwrap();
+                let line = self
+                    .line(self.doc.lines[*n].clone(), 15., 23., false, true)
+                    .font(self.font.clone());
+                wrap = wrap.child(
+                    div()
+                        .pl_3()
+                        .when(*n == r.start, |d| d.pt_2())
+                        .when(n + 1 == r.end, |d| d.pb_2())
+                        .child(line),
+                )
+            }
             Block::Line(n) if self.doc.beside_fence(*n) => {
                 wrap = wrap.child(self.line(self.doc.lines[*n].clone(), 18., 24., false, false))
             }
@@ -412,6 +443,20 @@ impl Surface {
                 wrap = wrap.child(self.display_math(index, lines.clone(), *token))
             }
             Block::Code(lines) => {
+                let outside = self.geometry.outside.get().filter(|edge| {
+                    edge.at == self.cursor
+                        && (if edge.before {
+                            lines.start == 0
+                        } else {
+                            lines.end == self.doc.lines.len()
+                        })
+                });
+                if let Some(edge) = outside.filter(|e| e.before) {
+                    wrap = wrap.child(
+                        self.line(edge.at..edge.at, 18., 27., false, false)
+                            .mb(px(24.)),
+                    )
+                }
                 let scroll = self
                     .geometry
                     .horizontal
@@ -419,7 +464,6 @@ impl Surface {
                     .entry(index)
                     .or_default()
                     .clone();
-                use gpui_component::scroll::{Scrollbar, ScrollbarMode};
                 let fence = |n: usize| {
                     self.line(self.doc.lines[n].clone(), 15., 23., false, true)
                         .ml(px(40.))
@@ -442,6 +486,7 @@ impl Surface {
                     body = body.child(
                         self.line(self.doc.lines[n].clone(), 15., 23., false, true)
                             .whitespace_nowrap()
+                            .pr(px(4.))
                             .flex_shrink_0()
                             .self_start()
                             .text_color(p.editor),
@@ -451,18 +496,7 @@ impl Surface {
                     .w_full()
                     .items_center()
                     .child(fence(lines.end - 1))
-                    .child(
-                        div().relative().flex_1().h(px(10.)).ml_3().child(
-                            Scrollbar::horizontal(&scroll)
-                                .viewport_from_layout()
-                                .id(("code-bar", index))
-                                .mode(ScrollbarMode::Always)
-                                .styles(|s| {
-                                    s.thumb(|t| t.width(px(4.)))
-                                        .thumb_hover(|t| t.width(px(6.)))
-                                }),
-                        ),
-                    );
+                    .child(code::bar(index, scroll));
                 wrap = wrap.child(
                     v_flex()
                         .w_full()
@@ -474,7 +508,13 @@ impl Surface {
                         .child(fence(lines.start))
                         .child(h_flex().w_full().items_start().child(numbers).child(body))
                         .child(footer),
-                )
+                );
+                if let Some(edge) = outside.filter(|e| !e.before) {
+                    wrap = wrap.child(
+                        self.line(edge.at..edge.at, 18., 27., false, false)
+                            .mt(px(24.)),
+                    )
+                }
             }
             Block::Table { cells, lines } => {
                 let align =
@@ -603,6 +643,13 @@ impl Workspace {
         geometry.formulas.borrow_mut().clear();
         geometry.pictures.borrow_mut().clear();
         geometry.caret.set(None);
+        if geometry
+            .outside
+            .get()
+            .is_some_and(|edge| edge.at != editor.cursor() || !editor.selected_range().is_empty())
+        {
+            geometry.outside.set(None);
+        }
         geometry.set_separator(&page.doc, &page.text, editor.cursor());
         let surface = Surface {
             p: self.p,

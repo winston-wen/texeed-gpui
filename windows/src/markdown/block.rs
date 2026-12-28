@@ -41,29 +41,28 @@ impl Block {
     }
 }
 pub(super) fn fence(raw: &str) -> Option<&str> {
-    let s = raw.trim_start();
-    let c = s.chars().next().filter(|c| matches!(c, '\x60' | '~'))?;
-    let n = s.chars().take_while(|ch| *ch == c).count();
-    (n >= 3 && (c != '\x60' || !s[n..].contains(c))).then(|| &s[..n])
+    fences::opening(raw).map(|(_, m)| m)
 }
 // Count unmatched openings with the same delimiter rules used in Document.
 // An opening with a language name starts a new block, never closes an earlier one.
 pub(crate) fn open_fences(source: &str) -> usize {
     let mut count = 0;
-    let mut last: Option<&str> = None;
+    let mut last: Option<(&str, &str)> = None;
     for line in source.lines() {
-        let Some(mark) = fence(line) else { continue };
-        if let Some(prev) = last {
+        let Some((prefix, mark)) = fences::opening(line) else {
+            continue;
+        };
+        if let Some((left, prev)) = last {
             if !mark.starts_with(prev) {
                 continue;
             }
-            if line.trim() == mark {
+            if fences::closing(line, left, prev) {
                 last = None;
                 count -= 1;
                 continue;
             }
         }
-        last = Some(mark);
+        last = Some((prefix, mark));
         count += 1;
     }
     count
@@ -118,10 +117,15 @@ pub(super) struct Document {
     pub lines: Vec<Range<usize>>,
     pub blocks: Vec<Block>,
     pub formulas: Vec<formula::Entry>,
+    pub drafts: Vec<fences::Draft>,
+    pub pending: Vec<Range<usize>>,
     pub pictures: Vec<picture::Picture>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
+        Self::updated(text, None)
+    }
+    pub fn updated(text: &str, page: Option<&Page>) -> Self {
         let mut lines = vec![];
         let mut pos = 0;
         for s in text.split('\n') {
@@ -129,8 +133,13 @@ impl Document {
             pos += s.len() + 1
         }
         let line = |i: usize| &text[lines[i].clone()];
-        let pictures = picture::scan(text);
-        let mut formulas = formula::scan(text);
+        let drafts = page
+            .map(|p| fences::update(p, &lines, text))
+            .unwrap_or_default();
+        let masked = fences::mask(text, &lines, &drafts);
+        let pending = fences::reserved(&lines, text, &masked, &drafts);
+        let pictures = picture::scan(&masked);
+        let mut formulas = formula::scan(&masked);
         formulas.retain(|f| {
             let pos = pictures.partition_point(|p| p.range.end <= f.range.start);
             pictures
@@ -141,12 +150,21 @@ impl Document {
         let mut i = 0;
         let len = lines.len();
         while i < len {
+            if let Some(rows) = pending
+                .get(pending.partition_point(|r| r.end <= i))
+                .filter(|r| r.start == i)
+            {
+                blocks.extend(rows.clone().map(Block::Line));
+                i = rows.end;
+                continue;
+            }
             if line(i).trim().is_empty() {
                 let first = i;
                 while i < len && line(i).trim().is_empty() {
                     i += 1
                 }
-                let before = matches!(blocks.last(), Some(Block::Code(_)));
+                let before = matches!(blocks.last(), Some(Block::Code(_)))
+                    || pending.iter().any(|r| r.end == first);
                 let after = i < len && fence(line(i)).is_some();
                 for j in first..i {
                     // The nearest separator on either side is spacing. The last line at
@@ -163,12 +181,10 @@ impl Document {
                 }
                 continue;
             }
-            if let Some(open) = fence(line(i)) {
+            if let Some((prefix, open)) = fences::opening(&masked[lines[i].clone()]) {
                 let end = (i + 1..len)
-                    .find(|&j| fence(line(j)).is_some_and(|other| other.starts_with(open)));
-                if let Some(end) = end
-                    && line(end).trim().bytes().all(|b| b == open.as_bytes()[0])
-                {
+                    .find(|&j| fences::closing(&masked[lines[j].clone()], prefix, open));
+                if let Some(end) = end {
                     blocks.push(Block::Code(i..end + 1));
                     i = end + 1;
                     continue;
@@ -220,6 +236,8 @@ impl Document {
         }
         Self {
             lines,
+            drafts,
+            pending,
             blocks,
             formulas,
             pictures,
@@ -228,9 +246,9 @@ impl Document {
     pub fn beside_fence(&self, n: usize) -> bool {
         self.lines.get(n).is_some_and(Range::is_empty)
             && matches!(self.block(n), Some(Block::Line(_)))
-            && (n
-                .checked_sub(1)
-                .is_some_and(|p| matches!(self.block(p), Some(Block::Code(_))))
+            && (self.pending.iter().any(|r| r.end == n || r.start == n + 1)
+                || n.checked_sub(1)
+                    .is_some_and(|p| matches!(self.block(p), Some(Block::Code(_))))
                 || matches!(self.block(n + 1), Some(Block::Code(_))))
     }
     pub fn line_at(&self, offset: usize) -> usize {

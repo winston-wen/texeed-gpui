@@ -1,5 +1,5 @@
 use super::*;
-use block::{LIST, cells, fence};
+use block::{LIST, cells};
 use unicode_segmentation::UnicodeSegmentation;
 #[derive(Debug, PartialEq, Eq)]
 pub(super) struct Edit {
@@ -89,6 +89,9 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
     let at_end = selection.end == r.end;
     let in_code = matches!(doc.block(n), Some(Block::Code(_)));
     if in_code {
+        if !soft && let Some(op) = indent::newline(doc, text, selection.clone()) {
+            return op;
+        }
         let indent = &s[..s.len() - s.trim_start().len()];
         return change(selection, format!("\n{indent}"));
     }
@@ -120,12 +123,15 @@ fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edi
         op.at -= 1;
         return op;
     }
+    if selection.is_empty()
+        && (at_end || doc.drafts.iter().any(|d| d.row == n))
+        && let Some((suffix, inside)) = fences::suffix(&text[r.start..selection.start], !at_end)
+    {
+        let mut e = change(selection, suffix);
+        e.at = e.range.start + inside;
+        return e;
+    }
     if at_end {
-        if let Some(f) = fence(s) {
-            let mut e = change(selection, format!("\n\n{f}"));
-            e.at = e.range.start + 1;
-            return e;
-        }
         if matches!(s.trim(), "$$" | "\\[") {
             let close = if s.trim() == "$$" { "$$" } else { "\\]" };
             let mut e = change(selection, format!("\n\n{close}"));
@@ -246,8 +252,30 @@ impl Page {
         };
         let k = key.key.as_str();
         let n = self.doc.line_at(at);
+        if !key.modifiers.modified() && self.leave_code(k, editor, w, cx) {
+            return true;
+        }
+        if k == "enter"
+            && !key.modifiers.modified()
+            && selected.is_empty()
+            && let Some(edge) = self.geometry.outside.get().filter(|edge| edge.at == at)
+        {
+            let (value, caret) = edge.insert("");
+            let mut op = change(selected, value);
+            op.at = caret;
+            edit(editor, op, w, cx);
+            return true;
+        }
         let row = &self.doc.lines[n];
         if key.modifiers.control {
+            if k == "a"
+                && self.geometry.outside.get().is_none()
+                && !key.modifiers.shift
+                && let Some(body) = self.doc.body(&self.text, at)
+            {
+                self.select(editor, body.bytes.start, body.bytes.end, w, cx);
+                return true;
+            }
             if selected.is_empty()
                 && !key.modifiers.shift
                 && matches!(k, "left" | "right")
@@ -256,19 +284,10 @@ impl Page {
                 self.select(editor, dest, dest, w, cx);
                 return true;
             }
-            if k == "v"
-                && selected.is_empty()
-                && self.doc.beside_fence(n)
-                && let Some(text) = cx.read_from_clipboard().and_then(|clip| clip.text())
-                && let Some((insert, dest)) =
-                    self.geometry.insert_paragraph(selected.clone(), &text)
+            if matches!(k, "b" | "i" | "u")
+                && !key.modifiers.shift
+                && !matches!(self.doc.block(n), Some(Block::Code(_)))
             {
-                let mut op = change(selected, insert);
-                op.at = dest;
-                edit(editor, op, w, cx);
-                return true;
-            }
-            if matches!(k, "b" | "i" | "u") && !key.modifiers.shift {
                 let (left, right) = match k {
                     "b" => ("**", "**"),
                     "i" => ("*", "*"),
@@ -311,6 +330,16 @@ impl Page {
             }
             "backspace" | "delete" if selected.is_empty() => {
                 let back = k == "backspace";
+                if back
+                    && !key.modifiers.shift
+                    && let Some(op) = self.empty_pair(at)
+                {
+                    edit(editor, op, w, cx);
+                    return true;
+                }
+                if matches!(self.doc.block(n), Some(Block::Code(_))) {
+                    return false;
+                }
                 let edge = if back { row.start } else { row.end };
                 if at != edge {
                     return false;
@@ -417,6 +446,24 @@ impl Workspace {
             if self.paste_markdown_picture(&item, w, cx) {
                 return true;
             }
+            let tab = &mut self.tabs[i];
+            let state = tab.editor.read(cx);
+            if state.is_editable()
+                && let Some(text) = item.text()
+                && let Some((insert, dest)) = tab
+                    .markdown
+                    .as_ref()
+                    .unwrap()
+                    .geometry
+                    .insert_paragraph(state.selected_range(), &text)
+            {
+                let mut op = change(state.selected_range(), insert);
+                op.at = dest;
+                tab.sequence.stop(&tab.editor, cx);
+                edit(&tab.editor, op, w, cx);
+                cx.notify();
+                return true;
+            }
         }
         let t = &mut self.tabs[i];
         t.sequence.stop(&t.editor, cx);
@@ -481,5 +528,86 @@ mod tests {
         assert_eq!(append("9. 正文").text, "\n10. ");
         assert_eq!(append("- [X] 已完成").text, "\n- [ ] ");
         assert_eq!(append("- [ ] ").text, "");
+    }
+}
+
+#[cfg(test)]
+mod draft_tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn draft_preserves_later_code_even_when_undoing_completion() {
+        for marker in ["\x60\x60\x60", "~~~~"] {
+            for tail in ["", "已有正文", "已有 \x60code\x60 和 $x$"] {
+                let start = "上文\n\n";
+                let rest = format!("\n\n正文 $y$\n\n{marker}\nexisting\n{marker}");
+                let mut page = Page::new(&format!("{start}{tail}{rest}"));
+                let mut raw = format!("{start}{tail}{rest}");
+                let mut at = start.len();
+                for c in format!("{marker}js").chars() {
+                    page.geometry.remember_marker(
+                        &raw[start.len()..at],
+                        start.len(),
+                        &c.to_string(),
+                    );
+                    raw.insert(at, c);
+                    at += 1;
+                    page.refresh(raw.clone().into());
+                    assert_eq!(
+                        page.doc
+                            .blocks
+                            .iter()
+                            .filter(|b| matches!(b, Block::Code(_)))
+                            .count(),
+                        1
+                    );
+                    assert!(matches!(page.doc.blocks.last(),Some(Block::Code(r)) if r.start==6));
+                }
+                let op = enter(&page.doc, &raw, at..at, false);
+                assert_eq!(op.at, at + 1);
+                let mut inserted = raw.clone();
+                inserted.replace_range(op.range, &op.text);
+                assert_eq!(
+                    inserted,
+                    format!(
+                        "{start}{marker}js\n\n{marker}{}{tail}{rest}",
+                        if tail.is_empty() { "" } else { "\n" }
+                    )
+                );
+                for (s, count) in [(&inserted, 2), (&raw, 1), (&inserted, 2)] {
+                    page.refresh(s.clone().into());
+                    assert_eq!(
+                        page.doc
+                            .blocks
+                            .iter()
+                            .filter(|b| matches!(b, Block::Code(_)))
+                            .count(),
+                        count
+                    );
+                    assert_eq!(
+                        page.doc.formulas.last().map(|f| &s[f.body.clone()]),
+                        Some("y")
+                    );
+                }
+            }
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn manual_closer_and_quoted_list_continuation() {
+        let mut page = Page::new("~~js\nmanual\n\n\n下文\n\n~~~\nexisting\n~~~");
+        page.geometry.remember_marker("~~", 0, "~");
+        page.refresh("~~~js\nmanual\n\n\n下文\n\n~~~\nexisting\n~~~".into());
+        assert!(matches!(page.doc.block(0), Some(Block::Line(_))));
+        page.geometry.remember_marker("", 13, "~~~");
+        page.refresh("~~~js\nmanual\n~~~\n\n下文\n\n~~~\nexisting\n~~~".into());
+        assert_eq!(page.doc.block(0), Some(&Block::Code(0..3)));
+        assert_eq!(page.doc.block(6), Some(&Block::Code(6..9)));
+        assert_eq!(
+            fences::suffix("  ~~~py", true),
+            Some(("\n\n  ~~~\n".to_owned(), 1))
+        );
+        assert_eq!(
+            fences::suffix("> 1. ~~~py", false),
+            Some(("\n>    \n>    ~~~".to_owned(), 6))
+        );
     }
 }

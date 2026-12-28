@@ -513,7 +513,17 @@ if (action==='serve'){
         assert.equal(paths.Files[1].ReferenceKind,'directory');
         assert.match(paths.Files[1].ReferencePath,/resources\\$/);
         if(sent){
-            const r=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
+            const request=JSON.parse(readFileSync(log,'utf8').trim());
+            const parts=request.input.filter(v=>v.role==='user').at(-1).content;
+            const directory=parts.pop();
+            assert.equal(directory.type,'input_text');
+            assert.match(directory.text,/^\[已选目录首层\] /);
+            const listing=JSON.parse(directory.text.slice('[已选目录首层] '.length));
+            assert.match(listing.handle,/^attachment_[a-f0-9]{64}$/);
+            assert.equal(listing.listing_complete,true);
+            assert.deepEqual(listing.entries,[]);
+            assert.equal(parts.at(-1).text,filePrefix+'"exercise.md"');
+            const r=withoutSource(request);
             const input=r.input.filter(v=>v.role==='user').at(-1).content;
             assert.match(input[0].text,/未发送/);
             assert.match(input[0].text,/请看图补充/);

@@ -1,10 +1,16 @@
 //! The GPUI editor owns the source, selections, IME and undo stack in both
 //! modes. The reading surface projects source spans to measured glyphs.
 mod block;
+mod code;
+mod code_menu;
 pub(crate) use block::open_fences;
+pub(crate) use code_menu::CodeTarget;
+mod edge;
 mod edit;
+mod fences;
 mod formula;
 mod grid;
+mod indent;
 pub(crate) use grid::Target as GridTarget;
 mod links;
 mod picture;
@@ -19,6 +25,7 @@ use std::{
     rc::Rc,
 };
 use view::Line;
+type SourceSnapshot = (Rc<Document>, SharedString);
 #[derive(Clone, Default)]
 pub(crate) struct Geometry {
     runs: Rc<RefCell<Vec<Line>>>,
@@ -28,6 +35,10 @@ pub(crate) struct Geometry {
     pub caret: Rc<Cell<Option<Bounds<Pixels>>>>,
     pub in_cell: bool,
     table_source: Option<(Rc<Document>, SharedString)>,
+    code: Rc<RefCell<Option<SourceSnapshot>>>,
+    outside: Rc<Cell<Option<edge::Edge>>>,
+    follow: Rc<Cell<Option<(usize, usize)>>>,
+    typed: Rc<Cell<Option<(usize, u8)>>>,
     gap: Rc<Cell<Option<Separator>>>,
     horizontal: Rc<RefCell<std::collections::HashMap<usize, ScrollHandle>>>,
 }
@@ -54,6 +65,11 @@ impl Geometry {
         }));
     }
     pub fn insert_paragraph(&self, sel: Range<usize>, text: &str) -> Option<(String, usize)> {
+        if sel.is_empty()
+            && let Some(edge) = self.outside.get().filter(|edge| edge.at == sel.start)
+        {
+            return Some(edge.insert(text));
+        }
         let gap = self.gap.get()?;
         if text.is_empty() || !sel.is_empty() || sel.start != gap.at {
             return None;
@@ -94,17 +110,20 @@ pub(crate) struct Page {
 }
 impl Page {
     pub fn new(text: &str) -> Self {
-        let doc = Document::parse(text);
+        let doc = Rc::new(Document::parse(text));
+        let geometry = Geometry::default();
+        let text: SharedString = text.to_owned().into();
+        geometry.code.replace(Some((doc.clone(), text.clone())));
         Self {
             list: ListState::new(doc.blocks.len(), ListAlignment::Top, px(350.)),
-            doc: Rc::new(doc),
+            doc,
             epoch: Arc::new(()),
             edited: None,
-            text: text.to_owned().into(),
+            text,
             instant: true,
             focused: false,
             focus: None,
-            geometry: Geometry::default(),
+            geometry,
             cell: None,
             drag: None,
             moving: None,
@@ -143,7 +162,8 @@ impl Page {
         if text == self.text {
             return;
         }
-        let doc = Document::parse(&text);
+        self.geometry.outside.set(None);
+        let doc = Document::updated(&text, self.instant.then_some(self));
         let count = doc.blocks.len();
         let old = self.doc.blocks.len();
         let prefix = self
@@ -176,6 +196,9 @@ impl Page {
         self.epoch = Arc::new(());
         self.edited = Some(std::time::Instant::now());
         self.doc = Rc::new(doc);
+        self.geometry
+            .code
+            .replace(Some((self.doc.clone(), self.text.clone())));
         if self.cell.is_some_and(|a| self.doc.table(a).is_none()) {
             self.cell = None
         }
@@ -197,6 +220,14 @@ impl Page {
         }
         Some(first..end)
     }
+    pub fn follow_code(&self, at: usize) {
+        let line = self.doc.line_at(at);
+        let idx = self.doc.blocks.partition_point(|b| b.end() <= line);
+        self.geometry.follow.set(match self.doc.blocks.get(idx) {
+            Some(Block::Code(r)) if line > r.start && line + 1 < r.end => Some((at, idx)),
+            _ => None,
+        });
+    }
     pub fn reveal(&self, at: usize) {
         let line = self.doc.line_at(at);
         let idx = self
@@ -204,6 +235,7 @@ impl Page {
             .blocks
             .partition_point(|b| b.end() <= line)
             .min(self.doc.blocks.len() - 1);
+        self.follow_code(at);
         let bounds = self.list.viewport_bounds();
         if let Some(item) = self.list.bounds_for_item(idx)
             && bounds.size.height > px(0.)
@@ -252,6 +284,7 @@ impl Page {
         w: &mut Window,
         cx: &mut App,
     ) {
+        self.geometry.outside.set(None);
         e.update(cx, |editor, cx| {
             editor.focus(w, cx);
             editor.set_selected_range_with_direction(
@@ -333,6 +366,7 @@ impl Workspace {
         };
         page.note = None;
         page.instant = !page.instant;
+        page.geometry.outside.set(None);
         page.cell = None;
         page.drag = None;
         let e = tab.editor.read(cx);

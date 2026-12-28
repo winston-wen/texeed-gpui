@@ -304,9 +304,15 @@ impl Workspace {
         cx: &mut Context<Self>,
     ) {
         let target = more.or_else(|| crate::markdown::GridTarget::at(self, i, pos, w, cx));
+        let code = if target.is_none() {
+            crate::markdown::CodeTarget::at(self, i, pos, w, cx)
+        } else {
+            None
+        };
         let tab = &self.tabs[i];
         let instant = tab.instant();
         let markdown = storage::markdown(&tab.doc.path);
+        let previous_focus = tab.editor.read(cx).focus_handle(cx);
         let caps = tab.editor.read(cx).context_menu_capabilities();
         let mut ranges = selections(tab, cx);
         let cells = target
@@ -337,6 +343,7 @@ impl Workspace {
         let owner = cx.weak_entity();
         let enabled = self.ai.book.is_some();
         let menu = PopupMenu::build(w, cx, move |mut menu, w, cx| {
+            menu = menu.action_context(previous_focus);
             let callback = owner.clone();
             let selection = a.clone();
             let build = move |(j, label, name): (Option<usize>, String, String),
@@ -410,7 +417,7 @@ impl Workspace {
                 ("剪切", "ctrl-x", caps.is_editable() && caps.has_selection()),
                 ("复制", "ctrl-c", caps.has_selection()),
                 ("粘贴", "ctrl-v", caps.is_editable()),
-                ("全选", "ctrl-a", true),
+                ("全选", "ctrl-a", code.as_ref().is_none_or(|t| !t.empty())),
                 ("删除所选内容", "delete", caps.is_editable() && across),
             ] {
                 if more.is_some()
@@ -432,6 +439,9 @@ impl Workspace {
                         })
                     },
                 ))
+            }
+            if let Some(t) = code.as_ref() {
+                return t.menu(menu, owner.clone());
             }
             if let Some(t) = target {
                 if more.is_none() {

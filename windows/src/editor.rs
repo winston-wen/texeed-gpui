@@ -153,7 +153,11 @@ impl Workspace {
                 if let Some(page) = &mut t.markdown
                     && page.instant
                 {
-                    page.refresh(text.clone())
+                    page.refresh(text.clone());
+                    // The cursor observer may run against the preceding layout.
+                    if page.focused && editor.read(cx).is_editable() {
+                        page.follow_code(editor.read(cx).cursor());
+                    }
                 }
                 t.revision += 1;
                 t.dirty = text.as_ref() != t.doc.text;

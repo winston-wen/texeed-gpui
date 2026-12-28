@@ -1,4 +1,4 @@
-param([ValidateSet('celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'media','priority','marks','notes','alt','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -156,7 +156,7 @@ function Send-WindowKey([int]$Key){
     $script:lastInput=[Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 200
 }
-$before=[WindowCheck]::GetForegroundWindow()
+$foregroundBefore=[WindowCheck]::GetForegroundWindow()
 $old=[WindowCheck]::SetThreadDpiAwarenessContext(-4)
 $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
@@ -165,7 +165,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -306,6 +306,26 @@ if($Scene -in @('document','editing','pages','print','markdown','celltools','cel
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'manual'){
+        $file=Join-Path $project 'manual.md'
+        $nl=[string][char]10
+        $source=@('上文','','x','manual','','','中间正文','','~~~','existing','~~~') -join $nl
+        [IO.File]::WriteAllText($file,$source)
+    }
+    if($Scene -eq 'edges'){
+        $file=Join-Path $project 'edges.md'
+        $nl=[string][char]10
+        $source=@('~~~js','function f(){','return 3;','}','~~~') -join $nl
+        [IO.File]::WriteAllText($file,$source)
+    }
+    if($Scene -eq 'fences'){
+        $file=Join-Path $project 'fences.md'
+        $marker=if($LightTheme){'~~~~'}else{([string][char]96)*3}
+        $nl=[string][char]10
+        $prefix="上文$nl$nl"
+        $rest=@('已有正文','','中间正文','',$marker,'existing',$marker,'','末段') -join $nl
+        [IO.File]::WriteAllText($file,$prefix+$rest)
     }
     if($Scene -in 'cells','celltools'){
         $file=Join-Path $project 'cells.md'
@@ -878,6 +898,156 @@ try{
             Send-Pointer 0x205 0 $x $b
             Save-Frame "$Probe-$dir-idle"
         }
+    }
+    if($Scene -eq 'manual'){
+        Send-WindowClick 350 160
+        Send-WindowKey 35
+        Send-WindowKey 8
+        Send-ChatText '~~~js'
+        Save-Frame 'opening'
+        Send-WindowClick 368 211
+        Save-Frame 'before'
+        Send-WindowKey 123
+        $draft=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        if($draft.text -cne $source.Replace($nl+'x'+$nl,$nl+'~~~js'+$nl) -or $draft.cursor -ne [Text.Encoding]::UTF8.GetByteCount('上文'+$nl+$nl+'~~~js'+$nl+'manual'+$nl)){throw "Missing closing slot $($draft.text) $($draft.cursor)"}
+        Send-ChatText '~~~'
+        Save-Frame 'paired'
+        Send-WindowKey 123
+        $closed=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        if($closed.text -cne $draft.text.Replace('manual'+$nl,'manual'+$nl+'~~~')){throw "Unexpected closer $($closed.text)"}
+        Send-WindowKey 116
+        Save-Frame 'reopened'
+        Send-WindowKey 123
+        $again=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        if($again.text -cne $draft.text){throw 'Manual closer undo'}
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 500
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $draft.text){throw 'Unclosed source was not saved exactly'}
+        $sourceSaved=$true
+    }
+    if($Scene -eq 'edges'){
+        function Test-Edge([string]$name,[string]$want){
+            Save-Frame $name
+            Send-WindowKey 123
+            $value=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $value|ConvertTo-Json -Depth 5|Set-Content "$fixture/$name.json"
+            if($value.text -cne $want){throw "Wrong edge source for $name. $($value.text)"}
+        }
+        Send-WindowClick 408 157
+        Send-Pointer 0x204 2 408 157
+        Send-Pointer 0x205 0 408 157
+        Save-Frame 'menu'
+        Send-WindowKey 35
+        Send-WindowKey 13
+        $formatted=$source.Replace('return','    return')
+        Test-Edge 'formatted' $formatted
+        Send-WindowKey 116
+        Test-Edge 'undo' $source
+        foreach($vk in 37,38,39,40,27){
+            $up=$vk -in 37,38
+            if($up){
+                Send-WindowClick 402 111
+                Send-WindowKey 36
+            }else{
+                Send-WindowClick 389 207
+                Send-WindowKey 35
+            }
+            Send-WindowKey $vk
+            Test-Edge "edge$vk" $source
+            $expected=if($up){'正文'+$nl+$nl+$source}else{$source+$nl+$nl+'正文'}
+            Send-ChatText '正文'
+            Test-Edge "typed$vk" $expected
+            Send-WindowKey 116
+            Test-Edge "undo$vk" $source
+        }
+        $sourceSaved=$true
+    }
+    if($Scene -eq 'fences'){
+        function Get-FenceState([string]$name,[string]$want){
+            Save-Frame $name
+            Send-WindowKey 123
+            $value=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $value|ConvertTo-Json -Depth 6|Set-Content "$fixture/$name.json"
+            if($value.text -cne $want){throw "Wrong fence source at $name. $($value.text)"}
+            $value
+        }
+        Send-WindowClick 350 160
+        Send-WindowKey 36
+        Send-ChatText ($marker+'js')
+        $draft=$prefix+$marker+'js'+$rest
+        $draftState=Get-FenceState 'draft' $draft
+        Send-WindowKey 38
+        Send-WindowKey 40
+        Start-Sleep -Milliseconds 320
+        Send-WindowKey 36
+        for($i=0;$i -lt $marker.Length+2;$i++){Send-WindowKey 39}
+        $moved=Get-FenceState 'back' $draft
+        if($moved.cursor -ne $draftState.cursor){throw "Caret did not return. $($moved.cursor) $($draftState.cursor)"}
+        Send-WindowKey 13
+        $opening=$prefix+$marker+'js'+$nl
+        $ending=$nl+$marker+$nl+$rest
+        $inside=Get-FenceState 'created' ($opening+$ending)
+        if($inside.cursor -ne [Text.Encoding]::UTF8.GetByteCount($opening)){throw 'Caret outside new fence'}
+        Send-WindowKey 116
+        $null=Get-FenceState 'undo' $draft
+        Send-WindowKey 117
+        $null=Get-FenceState 'redo' ($opening+$ending)
+        Send-WindowKey 116
+        Send-WindowKey 13
+        $null=Get-FenceState 'again' ($opening+$ending)
+        Send-ChatText 'call([字])'
+        $call=Get-FenceState 'call' ($opening+'call([字])'+$ending)
+        if($call.cursor -ne [Text.Encoding]::UTF8.GetByteCount($opening+'call([字])')){throw 'Skipped closer caret'}
+        Send-WindowKey 116
+        $null=Get-FenceState 'inner' ($opening+'call([])'+$ending)
+        Send-WindowKey 117
+        Send-WindowKey 120
+        $selected=Get-FenceState 'selected' ($opening+'call([字])'+$ending)
+        if($selected.selection.start -ne $inside.cursor -or $selected.selection.end -ne $call.cursor){throw "Whole body selection failed $($selected.selection)"}
+        Send-ChatText 'function f() {'
+        $null=Get-FenceState 'pair' ($opening+'function f() {}'+$ending)
+        Send-WindowKey 8
+        $null=Get-FenceState 'erased' ($opening+'function f() '+$ending)
+        Send-ChatText '{'
+        Send-WindowKey 13
+        $body='function f() {'+$nl+'    '+$nl+'}'
+        $indent=Get-FenceState 'indent' ($opening+$body+$ending)
+        if($indent.cursor -ne [Text.Encoding]::UTF8.GetByteCount($opening+$body)-2){throw "Bad indentation caret"}
+        Send-ChatText 'return 3;'
+        $saved=$opening+$body.Replace('    ','    return 3;')+$ending
+        $null=Get-FenceState 'typed' $saved
+        Send-WindowKey 120
+        $wide='START'+('0123456789'*17)+'END'
+        Send-ChatText $wide
+        Start-Sleep -Milliseconds 700
+        $null=Get-FenceState 'wide' ($opening+$wide+$ending)
+        Send-WindowKey 36
+        Start-Sleep -Milliseconds 600
+        Save-Frame 'home'
+        Send-Drag 600 210 1080 210 'dragged'
+        Save-Frame 'afterDrag'
+        Send-WindowKey 116
+        $null=Get-FenceState 'returned' $saved
+        Send-Pointer 0x204 2 435 211
+        Send-Pointer 0x205 0 435 211
+        Save-Frame 'menu'
+        Send-WindowKey 36
+        foreach($step in 1..5){Send-WindowKey 40}
+        Save-Frame 'choice'
+        Send-WindowKey 27
+        Save-Frame 'closed'
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 550
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $saved){throw 'Saved fence differs'}
+        $sourceSaved=$true
+        Send-Pointer 0x204 2 435 211
+        Send-Pointer 0x205 0 435 211
+        Start-Sleep -Milliseconds 420
+        Send-WindowKey 36
+        foreach($step in 1..7){Send-WindowKey 40}
+        Send-WindowKey 13
+        $all=Get-FenceState 'withMarkers' $saved
+        if($all.selection.start -ne [Text.Encoding]::UTF8.GetByteCount($prefix) -or $all.selection.end -ne [Text.Encoding]::UTF8.GetByteCount($opening+$body.Replace('    ','    return 3;')+$nl+$marker)){throw 'Wrong selection including fences'}
     }
     if($Scene -eq 'code'){
         $unchanged=[IO.File]::ReadAllText($file).Replace([string][char]13,'')
@@ -3055,7 +3225,7 @@ try{
     if($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
     if($Scene -eq 'light'){Send-WindowClick 55 668;Save-Frame 'selection';Send-WindowClick 198 672;Save-Frame 'removed'}
     if($Scene -eq 'editing'){[void][WindowCheck]::PostMessage($hwnd,0x102,37,1);Start-Sleep -Milliseconds 400;Save-Frame 'edited';Start-Sleep -Milliseconds 4000;Save-Frame 'failure';if(!(Get-Content -LiteralPath $file -First 1).StartsWith('%')){throw 'Live save missing'}}
-    [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($before -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
+    [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($foregroundBefore -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
 }finally{
 
     if($frameRequest){$frameRequest.Dispose()}
@@ -3063,7 +3233,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'source','command','reload','batch','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'source','command','reload','batch','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
@@ -3431,7 +3601,7 @@ if($Scene -eq 'ai' -and !$Restore){
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false
     Compare-Region submitted unlocked 0.635 0.345 0.13 0.11 $false
     if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
-    & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -LightTheme:$LightTheme
+    & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -Probe $Probe -LightTheme:$LightTheme
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI state changed on reopen"}
     Compare-Region retained restored 0.26 0.055 0.18 0.039
@@ -3961,6 +4131,15 @@ if($Scene -eq 'pan' -and $Probe -eq 'wide'){
     Compare-Region "$Probe-forward" "$Probe-forward-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-return" "$Probe-return-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-forward-idle" "$Probe-return-idle" $x 0.14 0.27 0.50 $false
+}
+if($Scene -eq 'manual'){
+    Compare-Region before paired 0.275 0.331 0.22 0.234
+    Compare-Region before reopened 0.285 0.223 0.15 0.03
+}
+if($Scene -eq 'fences'){
+    Compare-Region wide home 0.34 0.231 0.08 0.029 $false
+    Compare-Region wide afterDrag 0.34 0.231 0.08 0.029
+    Compare-Region draft undo 0.31 0.34 0.25 0.17
 }
 if($Scene -eq 'code'){
     if((Get-Content $file|Select-String 'row_28 = 28;typed' -SimpleMatch).Count -ne 1){throw "Edited the wrong visible code line"}
