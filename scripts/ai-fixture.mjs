@@ -151,7 +151,7 @@ if (action==='serve'){
         assert.equal(Turns[0].InputReplies[0].Values['text:why'],'answer');
         assert.equal(Turns[0].Segments.length,2);
         assert.equal(Turns[0].Segments[1].Text,'接着原来的问题继续。');
-        assert.equal(header.Draft,'draft');
+        assert.equal(header.Draft,'draft$$');
         assert.deepEqual(requests[2],requests[3]);
         console.log('Verified cancellation during backoff, original input turn retry, no duplicate confirmation and retained draft.');
         process.exit(0);

@@ -56,6 +56,8 @@ struct Entry {
     #[serde(default)]
     entry: bool,
     width: Option<f32>,
+    manual_zoom: Option<f32>,
+    paper: Option<zoom::Anchor>,
     #[serde(default)]
     caret: [u32; 2],
     #[serde(default)]
@@ -118,6 +120,12 @@ impl Workspace {
                 page: t.pages.current,
                 entry: t.is_entry(),
                 width: t.pages.retained_width.map(f32::from),
+                manual_zoom: t.pages.zoom.manual,
+                paper: t
+                    .pdf
+                    .as_ref()
+                    .and_then(|pdf| t.pages.remember(&pdf.pages))
+                    .or(t.pages.zoom.pending),
             })
         }
         let record = Snapshot {
@@ -180,6 +188,8 @@ impl Workspace {
                 }
             });
             self.tabs[i].pages.current = entry.page;
+            self.tabs[i].pages.zoom.manual = entry.manual_zoom.filter(|z| (0.2..=3.).contains(z));
+            self.tabs[i].pages.zoom.pending = entry.paper;
             self.tabs[i].pages.retained_width =
                 entry.width.filter(|n| (32.0..=32768.0).contains(n)).map(px);
             map[old] = Some(i);

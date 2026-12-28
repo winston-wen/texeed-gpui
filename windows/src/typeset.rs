@@ -102,6 +102,35 @@ fn tool_output(bytes: &[u8]) -> String {
     }
 }
 
+// Managers such as latexmk may launch TeX, BibTeX and a PDF driver.
+// Closing this private job also stops descendants on cancellation or app exit.
+fn supervise(child: &std::process::Child) -> std::io::Result<std::os::windows::io::OwnedHandle> {
+    use std::os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle};
+    use windows_sys::Win32::System::JobObjects::*;
+    // SAFETY: the job is private, and the child handle outlives assignment.
+    // Only the owned job handle closes here, never the borrowed child handle.
+    unsafe {
+        let raw = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+        if raw.is_null() {
+            return Err(std::io::Error::last_os_error());
+        }
+        let job = OwnedHandle::from_raw_handle(raw);
+        let mut info = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+        info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        if SetInformationJobObject(
+            raw,
+            JobObjectExtendedLimitInformation,
+            std::ptr::from_ref(&info).cast(),
+            std::mem::size_of_val(&info) as u32,
+        ) == 0
+            || AssignProcessToJobObject(raw, child.as_raw_handle()) == 0
+        {
+            return Err(std::io::Error::last_os_error());
+        }
+        Ok(job)
+    }
+}
+
 pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Result<String> {
     let mut log = tempfile::tempfile_in(dir)?;
     let exe = cmd.get_program().to_string_lossy().to_string();
@@ -112,13 +141,22 @@ pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Resul
         .stderr(log.try_clone()?)
         .spawn()
         .with_context(|| format!("无法启动 {exe}"))?;
+    let job = match supervise(&process) {
+        Ok(job) => Some(job),
+        Err(_) if process.try_wait()?.is_some() => None,
+        Err(e) => {
+            let _ = process.kill();
+            let _ = process.wait();
+            return Err(e).context("无法管理编译子进程");
+        }
+    };
     let started = std::time::Instant::now();
     let status = loop {
         if let Some(exit) = process.try_wait()? {
             break exit;
         }
         if stop.load(Ordering::Acquire) || started.elapsed() > Duration::from_secs(120) {
-            let _ = process.kill();
+            drop(job);
             process.wait()?;
             ensure!(stop.load(Ordering::Acquire), "编译超时");
             bail!("已停止编译")
@@ -133,36 +171,29 @@ pub(crate) fn execute(cmd: &mut Command, stop: &StopSignal, dir: &Path) -> Resul
     ensure!(status.success(), "{exe} 失败\n{output}");
     Ok(output)
 }
-pub fn compile(path: &Path, stop: &StopSignal) -> Result<(Pdf, String)> {
+pub fn compile(
+    path: &Path,
+    stop: &StopSignal,
+    index: usize,
+    custom: &str,
+) -> Result<(Pdf, String)> {
     static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let dir = tempfile::Builder::new().prefix("texeed-").tempdir()?;
-    let root = path.parent().context("未找到项目目录")?;
+    let tools = engine::Tools::detect();
+    let engine = tools.resolve(index, custom)?;
+    let (mut cmd, passes, file) = engine.command(path, dir.path())?;
     let mut log = String::new();
-    for _ in 0..2 {
+    for _ in 0..passes {
         ensure!(!stop.load(Ordering::Acquire), "已停止编译");
-        log.push_str(&execute(
-            Command::new("xelatex.exe")
-                .current_dir(root)
-                .args([
-                    "-no-shell-escape",
-                    "-interaction=nonstopmode",
-                    "-halt-on-error",
-                    "-file-line-error",
-                    "-synctex=1",
-                    "-jobname=preview",
-                ])
-                .arg(format!("-output-directory={}", dir.path().display()))
-                .arg(path),
-            stop,
-            dir.path(),
-        )?);
+        log.push_str(&execute(&mut cmd, stop, dir.path())?);
     }
-    let file = dir.path().join("preview.pdf");
     ensure!(file.is_file(), "未生成 PDF");
     execute(
-        Command::new("pdftocairo.exe")
+        Command::new(tools.find("pdftocairo").context("未找到 pdftocairo.exe")?)
             .current_dir(dir.path())
-            .args(["-png", "-r", &DPI.to_string(), "preview.pdf", "page"]),
+            .args(["-png", "-r", &DPI.to_string()])
+            .arg(&file)
+            .arg("page"),
         stop,
         dir.path(),
     )?;
@@ -243,9 +274,11 @@ impl Workspace {
             path: path.clone(),
             stop: stop.clone(),
         });
+        let engine = self.settings.engine;
+        let custom = self.settings.engine_path.clone();
         let job = cx.background_spawn(async move {
             let inputs = latex::Inputs::scan(&root, &path, &source);
-            (compile(&path, &stop), inputs)
+            (compile(&path, &stop, engine, &custom), inputs)
         });
         let token = self.building.as_ref().unwrap().stop.clone();
         cx.spawn_in(w, async move |this, cx| {
@@ -331,6 +364,64 @@ impl Workspace {
 mod tests {
     use super::*;
     #[::core::prelude::v1::test]
+    fn job_member() -> Result<()> {
+        let Some(dir) = std::env::var_os("TEXEED_TEST_JOB_OWNED").map(PathBuf::from) else {
+            return Ok(());
+        };
+        if std::env::var_os("TEXEED_TEST_NESTED").is_none() {
+            std::thread::sleep(Duration::from_millis(100));
+            Command::new(std::env::current_exe()?)
+                .args(["--exact", "typeset::tests::job_member"])
+                .env("TEXEED_TEST_NESTED", "1")
+                .creation_flags(0x08000000)
+                .status()?;
+        } else {
+            let _handle = fs::File::create(dir.join("ready"))?;
+            std::thread::sleep(Duration::from_secs(5));
+        }
+        Ok(())
+    }
+    #[::core::prelude::v1::test]
+    fn stops_nested_child() -> Result<()> {
+        use std::os::windows::fs::OpenOptionsExt;
+        let temp = tempfile::tempdir()?;
+        let dir = temp.path();
+        let ready = dir.join("ready");
+        let signal = StopSignal::default();
+        let check = signal.clone();
+        let result = std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..120 {
+                    if ready.exists() {
+                        break;
+                    }
+                    std::thread::sleep(Duration::from_millis(25));
+                }
+                check.store(true, Ordering::Release);
+            });
+            execute(
+                Command::new(std::env::current_exe()?)
+                    .args(["--exact", "typeset::tests::job_member"])
+                    .env("TEXEED_TEST_JOB_OWNED", dir),
+                &signal,
+                dir,
+            )
+        });
+        assert_eq!(result.unwrap_err().to_string(), "已停止编译");
+        for _ in 0..30 {
+            if fs::OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&ready)
+                .is_ok()
+            {
+                return Ok(());
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+        bail!("子进程未启动或没有及时释放文件")
+    }
+    #[::core::prelude::v1::test]
     fn queue_respects_manual_requests() {
         let mut q = Pending::default();
         let path = PathBuf::from("main.tex");
@@ -347,11 +438,37 @@ mod tests {
     }
     #[::core::prelude::v1::test]
     #[ignore = "requires TeX Live with pdftocairo"]
+    fn direct_engine_paths() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let source = dir.path().join("paper.tex");
+        storage::create(&source)?;
+        let tools = engine::Tools::detect();
+        for (index, name) in [(3, "pdflatex"), (4, "lualatex"), (5, "tectonic")] {
+            let Some(exe) = tools.find(name) else {
+                continue;
+            };
+            if index == 5 && std::env::var_os("TEXEED_TEST_TECTONIC").is_none() {
+                continue;
+            }
+            let (pdf, _) = compile(
+                &source,
+                &StopSignal::default(),
+                index,
+                &exe.to_string_lossy(),
+            )?;
+            assert_eq!(pdf.pages.len(), 1);
+            assert!(pdf.file.with_extension("synctex.gz").exists());
+        }
+        assert_eq!(fs::read_dir(dir.path())?.count(), 1);
+        Ok(())
+    }
+    #[::core::prelude::v1::test]
+    #[ignore = "requires TeX Live with pdftocairo"]
     fn xelatex_round_trip() -> Result<()> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join("新建 文档.tex");
         storage::create(&path)?;
-        let (pdf, _) = compile(&path, &StopSignal::default())?;
+        let (pdf, _) = compile(&path, &StopSignal::default(), 2, "")?;
         assert!(fs::read(&pdf.file)?.starts_with(b"%PDF-"));
         assert_eq!(pdf.pages.len(), 1);
         assert!(fs::read(&pdf.pages[0].path)?.starts_with(b"\x89PNG"));

@@ -222,6 +222,21 @@ pub fn safe(root: &Path, file: &Path) -> bool {
     }
     true
 }
+pub fn title(text: &str) -> Option<String> {
+    let masked = code(text);
+    let mut tail = masked.as_str();
+    while let Some((_, rest)) = tail.split_once('\\') {
+        tail = rest;
+        if name(&mut tail) == "title" {
+            while group(&mut tail, '[', ']').is_some() {}
+            return group(&mut tail, '{', '}')
+                .map(|s| s.split_whitespace().collect::<Vec<_>>().join(" "))
+                .filter(|s| !s.is_empty());
+        }
+    }
+    None
+}
+
 pub fn reparse(meta: &fs::Metadata) -> bool {
     use std::os::windows::fs::MetadataExt;
     meta.file_attributes() & 0x400 != 0

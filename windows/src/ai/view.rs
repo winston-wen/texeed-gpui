@@ -614,12 +614,21 @@ impl Workspace {
                 .bg(p.panel)
                 .text_size(px(14.))
                 .line_height(px(22.))
-                .child(
-                    editor(&chat.composer, cx)
+                .child({
+                    let input = editor(&chat.composer, cx)
                         .appearance(false)
                         .bordered(false)
-                        .aria_label("AI 对话输入"),
-                )
+                        .aria_label("AI 对话输入");
+                    if self.settings.replace_currency_symbols {
+                        div()
+                            .relative()
+                            .child(input)
+                            .child(crate::typing::composer_layer(&chat.composer))
+                            .into_any_element()
+                    } else {
+                        input.into_any_element()
+                    }
+                })
                 .child(
                     h_flex()
                         .px_2()

@@ -11,7 +11,9 @@ mod rename;
 use dock::{Key, Scope};
 mod editor;
 mod encoding;
+mod engine;
 mod menu;
+mod options;
 mod pages;
 mod palette;
 mod source;
@@ -21,6 +23,7 @@ mod syntax;
 mod typeset;
 mod typing;
 mod welcome;
+mod zoom;
 
 use gpui::{prelude::*, *};
 use gpui_component::{
@@ -100,6 +103,7 @@ fn main() {
             let view = cx.new(|cx| {
                 let mut state = Workspace {
                     p,
+                    editor_font: options::editor_font(&settings),
                     settings,
                     writable: error.is_none(),
                     message: error.unwrap_or_default(),
@@ -233,6 +237,7 @@ struct Workspace {
     project: project::Project,
     ai: ai::Session,
     p: Palette,
+    editor_font: Font,
     settings: Settings,
     writable: bool,
     focus: FocusHandle,
@@ -261,12 +266,7 @@ impl Workspace {
         if self.tabs.is_empty() {
             return "TeXeed".into();
         }
-        let name = self
-            .project
-            .root
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy();
+        let name = self.project.label();
         format!(
             "{}{name} — TeXeed",
             if self.tabs.iter().any(|t| t.dirty) {
@@ -361,6 +361,7 @@ impl Workspace {
                     t.pages.temporary_inversion = false
                 }
                 self.p = Palette::install(id, cx);
+                self.editor_font = options::editor_font(&self.settings);
                 self.update_profile_palette(cx)
             }
             Cmd::Wrap => {
@@ -516,6 +517,7 @@ impl Workspace {
                 }
             }
             Cmd::Ai => self.new_chat(w, cx)?,
+            Cmd::Settings => self.options(w, cx),
             Cmd::AiSettings => self.show_ai_settings(w, cx)?,
             Cmd::History => {
                 self.load_library(w, cx)?;

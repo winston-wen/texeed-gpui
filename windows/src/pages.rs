@@ -5,6 +5,7 @@ use input::{Input, InputEvent, InputState};
 pub struct Navigation {
     pub scroll: ScrollHandle,
     pub retained_width: Option<Pixels>,
+    pub zoom: zoom::Zoom,
     pub settled_width: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
     field: Entity<InputState>,
     pub focus: FocusHandle,
@@ -58,6 +59,7 @@ impl Navigation {
         Self {
             scroll: ScrollHandle::new(),
             retained_width: None,
+            zoom: Default::default(),
             settled_width: Default::default(),
             field,
             focus: cx.focus_handle(),
@@ -122,7 +124,7 @@ impl Navigation {
         self.field.read(cx).value().as_ref() != self.displayed
     }
     pub fn reset_count(&mut self, count: usize, w: &mut Window, cx: &mut Context<Workspace>) {
-        if self.count == 0 && self.current > 1 && count > 0 {
+        if self.zoom.pending.is_none() && self.count == 0 && self.current > 1 && count > 0 {
             self.scroll
                 .scroll_to_top_of_item(self.current.min(count) - 1)
         }

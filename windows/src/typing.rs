@@ -64,6 +64,7 @@ impl Sequence {
 
 #[derive(Copy, Clone, PartialEq)]
 enum Syntax {
+    Composer,
     Tex,
     Bib,
     Markdown,
@@ -73,10 +74,11 @@ struct Handler {
     inner: ElementInputHandler<EditorState>,
     editor: Entity<EditorState>,
     sequence: Sequence,
+    currency: bool,
     syntax: Syntax,
 }
 
-pub fn input_layer(tab: &Tab) -> impl IntoElement {
+pub fn input_layer(tab: &Tab, currency: bool) -> impl IntoElement {
     let editor = tab.editor.clone();
     let sequence = tab.sequence.clone();
     let syntax = if storage::markdown(&tab.doc.path) {
@@ -91,6 +93,19 @@ pub fn input_layer(tab: &Tab) -> impl IntoElement {
     } else {
         Syntax::Tex
     };
+    layer(editor, sequence, syntax, currency)
+}
+
+pub fn composer_layer(editor: &Entity<EditorState>) -> impl IntoElement {
+    layer(editor.clone(), Sequence::default(), Syntax::Composer, true)
+}
+
+fn layer(
+    editor: Entity<EditorState>,
+    sequence: Sequence,
+    syntax: Syntax,
+    currency: bool,
+) -> impl IntoElement {
     // GPUI takes the last painted handler for the focused element.
     canvas(
         |_, _, _| (),
@@ -103,6 +118,7 @@ pub fn input_layer(tab: &Tab) -> impl IntoElement {
                         inner: ElementInputHandler::new(bounds, editor.clone()),
                         editor,
                         sequence,
+                        currency,
                         syntax,
                     },
                     cx,
@@ -271,6 +287,11 @@ impl InputHandler for Handler {
         w: &mut Window,
         cx: &mut App,
     ) {
+        let converted = convert_currency(text, self.currency);
+        let text = converted.as_ref();
+        if self.syntax == Syntax::Composer {
+            return self.inner.replace_text_in_range(range, text, w, cx);
+        }
         let seq = &self.sequence;
         self.editor.update(cx, |state, cx| {
             if range.is_some()
@@ -298,6 +319,16 @@ impl InputHandler for Handler {
             state.replace_text_in_range(None, text, w, cx);
             seq.0.set(Some((kind, state.cursor())));
         });
+    }
+}
+
+pub fn convert_currency(text: &str, enabled: bool) -> std::borrow::Cow<'_, str> {
+    static CURRENCY: std::sync::LazyLock<regex::Regex> =
+        std::sync::LazyLock::new(|| regex::Regex::new(r"\p{Sc}").unwrap());
+    if enabled && !text.is_ascii() {
+        CURRENCY.replace_all(text, regex::NoExpand("$"))
+    } else {
+        text.into()
     }
 }
 

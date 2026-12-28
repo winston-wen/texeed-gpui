@@ -1,8 +1,9 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'zoom'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
     if($Probe -notin 'tex','md'){throw 'Run test-source.ps1'}
     $fixture+="-$Probe"
@@ -100,8 +101,9 @@ $old=[WindowCheck]::SetThreadDpiAwarenessContext(-4)
 $light=$LightTheme -or $Scene -eq 'light'
 $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfColors=!$light;RecentProjects=@()}
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
+if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','dock','draft','project','history','attachments','models','stream','recovery','rail','source','native','sync','zoom','options','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -115,6 +117,10 @@ if($Scene -in @('document','editing','pages','markdown','dock','draft','project'
         $original=(Get-Content $file -Raw).Replace('\end{document}','\input{section/part} \input{section/solo} \end{document}')
         Set-Content $file $original
         Set-Content "$project/other.tex" $original.Replace('A New Beginning','Second Document').Replace('\input{section/solo}','')
+    }
+    if($Scene -eq 'options' -and !$Restore){
+        New-Item "$project/.texeed" -ItemType Directory -Force|Out-Null
+        Set-Content "$project/.texeed/project.json" '{"Name":"","Future":[7,9]}'
     }
     if($Scene -eq 'sync'){
         if($Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -237,6 +243,9 @@ try{
                 throw "Expected <$Text> at $Cursor, got $($actual|ConvertTo-Json -Compress)"
             }
         }
+        Send-ChatText '甲￥€£'
+        if($LightTheme){Assert-Source '甲$$$'}else{Assert-Source '甲￥€£'}
+        Send-WindowKey 120
         Send-ChatText '甲'
         Send-ChatText '\('
         Assert-Source '甲\(\)' 5
@@ -360,6 +369,66 @@ try{
         Send-Pointer 0x205 0 747 303
         Save-Frame 'margin'
         Send-WindowKey 27
+    }
+    if($Scene -eq 'options'){
+        Send-WindowClick 278 20
+        Save-Frame 'menu'
+        Send-WindowClick 278 206
+        Start-Sleep -Milliseconds 500
+        Save-Frame $(if($Restore){'reopened'}else{'options'})
+        if(!$Restore){
+            Send-WindowClick 850 421
+            Send-WindowClick 335 489
+            Save-Frame 'preview'
+            Send-WindowClick 765 672
+            Start-Sleep -Milliseconds 500
+            Save-Frame 'cancelled'
+            Send-WindowClick 278 20
+            Send-WindowClick 278 206
+            Start-Sleep -Milliseconds 400
+            Send-WindowClick 817 133
+            Send-WindowClick 815 275
+            Save-Frame 'detected'
+            Send-WindowClick 812 168
+            Save-Frame 'engines'
+            Send-WindowClick 537 255
+            Send-WindowClick 850 421
+            Send-WindowClick 335 563
+            Save-Frame 'chosen'
+            Send-WindowClick 837 672
+            Start-Sleep -Milliseconds 500
+            Save-Frame 'saved'
+            $prefs=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json
+            $info=Get-Content "$project/.texeed/project.json" -Raw|ConvertFrom-Json
+            if($prefs.Engine -ne 2 -or !$prefs.ReplaceCurrencySymbols -or $prefs.InvertPdfColors -ne !$light -or $info.Name -cne 'A New Beginning' -or $info.Future[1] -ne 9){throw "Options did not persist or overwrote unknown settings"}
+        }
+    }
+    if($Scene -eq 'zoom'){
+        function Read-Paper([string]$frame){
+            Send-Pointer 0x200 0 879 287
+            Send-WindowKey 122
+            $bounds=Get-Content "$fixture/page.json" -Raw|ConvertFrom-Json
+            $bounds|ConvertTo-Json|Set-Content "$fixture/$frame.json"
+            Save-Frame $frame
+            return $bounds
+        }
+        function Assert-Paper($base,$actual,$ratio){
+            if($actual.page -ne $base.page -or [math]::Abs($actual.x-$base.x) -gt 1.2 -or [math]::Abs($actual.y-$base.y) -gt 1.2 -or [math]::Abs($base.width*$ratio-$actual.width) -gt 1.5){throw "Paper drift. $($base | ConvertTo-Json -Compress) -> $($actual|ConvertTo-Json -Compress)"}
+        }
+        if(!$Restore){
+            $start=Read-Paper 'fit'
+            if($null -eq $start.x -or $null -ne $start.scale){throw 'Expected automatic fit and pointer on paper'}
+            Send-WindowKey 115
+            $small=Read-Paper 'smaller'
+            Assert-Paper $start $small (1/1.1)
+            1..4|ForEach-Object{Send-WindowKey 112}
+            $large=Read-Paper 'larger'
+            Assert-Paper $start $large ([math]::Pow(1.1,3))
+        }else{
+            $previousZoom=Get-Content "$fixture/larger.json" -Raw|ConvertFrom-Json
+            $again=Read-Paper 'again'
+            Assert-Paper $previousZoom $again 1
+        }
     }
     if($Scene -eq 'native'){
         $first=Get-Content $file -First 1
@@ -506,7 +575,7 @@ try{
         Save-Frame 'aborted'
         if((Get-Content "$state/sent.jsonl").Count -ne 3){throw "A stopped request was retried"}
         Send-WindowClick 438 663
-        Send-ChatText 'draft'
+        Send-ChatText 'draft￥€'
         Send-WindowClick 337 271
         Start-Sleep -Milliseconds 600
         Save-Frame 'recovered'
@@ -839,6 +908,19 @@ function Compare-Region([string]$From,[string]$To,[double]$X,[double]$Y,[double]
     $last=Get-PreviewPixels $To $X $Y $W $H
     if(($first -eq $last) -ne $Equal){throw "Unexpected region comparison $From -> $To at $X $Y, expected equal=$Equal"}
 }
+if($Scene -eq 'options' -and !$Restore){
+    Compare-Region initial cancelled 0.75 0.11 0.23 0.73
+    Compare-Region initial saved 0.75 0.11 0.23 0.73 $false
+    Compare-Region options preview 0.75 0.11 0.23 0.73 $false
+    $record=Get-Content "$state/layouts/*.json" -Raw|ConvertFrom-Json
+    if([math]::Abs($record.documents[0].manual_zoom-0.5827) -gt 0.001){throw 'Unexpected manual zoom'}
+    & $PSCommandPath -Scene options -Restore $state -WaitMs 5500 -LightTheme:$LightTheme
+    Compare-Region saved restored 0.75 0.11 0.23 0.73
+    Compare-Region saved restored 0.51 0.01 0.20 0.03
+    Compare-Region chosen reopened 0.398 0.21 0.12 0.018
+    Compare-Region chosen reopened 0.61 0.54 0.07 0.029
+    Compare-Region detected options 0.273 0.348 0.27 0.026 $false
+}
 if($Scene -in 'dock','pages' -and !$Restore){
     $layout=Get-ChildItem "$state/layouts" -Filter '*.json' | Select-Object -First 1
     if(!$layout){throw "Layout missing"}
@@ -1001,4 +1083,9 @@ if($Scene -eq 'sync'){
     Compare-Region highlight jump 0.65 0.145 0.32 0.199
     Compare-Region jump stale 0.04 0.947 0.16 0.034 $false
     Compare-Region stale margin 0.65 0.41 0.14 0.062 $false
+}
+if($Scene -eq 'zoom' -and !$Restore){
+    Compare-Region fit smaller 0.65 0.15 0.316 0.55 $false
+    Compare-Region fit larger 0.65 0.15 0.316 0.55 $false
+    & $PSCommandPath -Scene zoom -Restore $state -WaitMs 5500 -LightTheme:$LightTheme
 }

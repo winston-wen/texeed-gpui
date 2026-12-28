@@ -48,19 +48,7 @@ impl Drag {
     }
 }
 fn settings_path(root: &Path) -> Result<PathBuf> {
-    let dir = root.join(".texeed");
-    let path = dir.join("sidebar-order.json");
-    for p in [&dir, &path] {
-        match fs::symlink_metadata(p) {
-            Ok(m) => anyhow::ensure!(
-                !latex::reparse(&m),
-                "侧栏设置路径不能包含目录联接或符号链接。"
-            ),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(path)
+    storage::project_file(root, "sidebar-order.json")
 }
 fn normalized(ids: &[String]) -> Order {
     let mut order = DEFAULT;

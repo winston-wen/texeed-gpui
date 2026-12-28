@@ -15,7 +15,14 @@ pub struct Settings {
     pub word_wrap: bool,
     pub invert_pdf_colors: bool,
     pub live_preview: bool,
+    pub engine: usize,
+    pub engine_path: String,
+    pub synctex_path: String,
     pub debounce_ms: u64,
+    pub auto_width_maximum_cm: f32,
+    pub font_size: f32,
+    pub editor_font_family: String,
+    pub replace_currency_symbols: bool,
     pub recent_projects: Vec<PathBuf>,
     #[serde(flatten)]
     extra: BTreeMap<String, serde_json::Value>,
@@ -27,7 +34,14 @@ impl Default for Settings {
             word_wrap: true,
             invert_pdf_colors: true,
             live_preview: true,
+            engine: 0,
+            engine_path: String::new(),
+            synctex_path: String::new(),
             debounce_ms: 1000,
+            auto_width_maximum_cm: 30.,
+            font_size: 15.,
+            editor_font_family: "Sarasa Mono SC, Cascadia Code, Consolas, Microsoft YaHei".into(),
+            replace_currency_symbols: false,
             recent_projects: vec![],
             extra: BTreeMap::new(),
         }
@@ -200,6 +214,21 @@ impl Document {
         self.text = text.to_string();
         Ok(())
     }
+}
+pub fn project_file(root: &Path, name: &str) -> Result<PathBuf> {
+    let dir = root.join(".texeed");
+    let path = dir.join(name);
+    for p in [&dir, &path] {
+        match fs::symlink_metadata(p) {
+            Ok(m) => anyhow::ensure!(
+                !crate::latex::reparse(&m),
+                "项目设置路径不能包含目录联接或符号链接。"
+            ),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(path)
 }
 #[cfg(test)]
 mod tests {

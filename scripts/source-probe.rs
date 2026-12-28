@@ -1,4 +1,28 @@
 // Inject only in the temporary keyboard test executable.
+if k=="f1" || k=="f4" {
+    let dy=if k=="f1"{1.}else{-1.};
+    w.defer(cx,move|w,cx|{
+        let position=w.mouse_position();
+        let modifiers=Modifiers{control:true,..Default::default()};
+        let delta=ScrollDelta::Lines(point(0.,dy));
+        w.dispatch_event(PlatformInput::Scroll(ScrollEvent{position,delta,modifiers,..Default::default()}),cx);
+    });
+    cx.stop_propagation();
+    return
+}
+if k=="f11"{
+    let t=&self.tabs[0];
+    let pdf=t.pdf.as_ref().unwrap();
+    let screen=w.mouse_position();
+    let hit=t.hit(screen);
+    let b=t.pages.paper_bounds(0,&pdf.pages).unwrap();
+    let offset=t.pages.scroll.offset();
+    let sample=serde_json::json!({"page":hit.map(|p|p.page),"x":hit.map(|p|p.at.x),"y":hit.map(|p|p.at.y),
+        "width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
+    std::fs::write("page.json",sample.to_string()).unwrap();
+    cx.stop_propagation();
+    return
+}
 if k == "f2" {
     w.defer(cx,|w,cx|{
         let position = w.mouse_position();

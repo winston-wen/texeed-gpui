@@ -25,5 +25,6 @@ try {
     foreach($entry in 'tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene source -WaitMs 1450 -Probe $entry -LightTheme:$LightTheme
     }
+    & "$PSScriptRoot/test-window.ps1" -Scene zoom -WaitMs 5500 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene sync -WaitMs 5500 -Probe keys -LightTheme:$LightTheme
 }finally{Pop-Location}

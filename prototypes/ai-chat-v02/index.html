@@ -24,7 +24,7 @@ header button{float:right;padding:0 8px}
 <dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
 <main id="reading"></main>
-<footer><form id="chat"><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
+<footer><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
 <script src="scenarios.js"></script>
 <script type="module">
 const id=Number(new URLSearchParams(location.search).get('session'))||0;
@@ -39,6 +39,17 @@ const reading=document.querySelector('#reading'),chat=document.querySelector('#c
 const make=(tag,text,parent)=>{const e=document.createElement(tag);if(text)e.textContent=text;parent.append(e);return e};
 const button=(parent,label,fn)=>{const e=make('button',label,parent);e.type='button';e.onclick=fn;return e};
 const modal=document.querySelector('dialog'),question=scenarios.decision;
+const currency=document.querySelector('#currency');
+currency.checked=localStorage.getItem('texeed.replaceCurrencySymbols')==='1';
+currency.onchange=()=>localStorage.setItem('texeed.replaceCurrencySymbols',currency.checked?'1':'0');
+draft.addEventListener('beforeinput',e=>{
+    if(!currency.checked||!e.cancelable||e.isComposing||e.inputType!=='insertText'||!e.data)return;
+    const text=e.data.replace(/\p{Sc}/gu,'$');
+    if(text===e.data)return;
+    e.preventDefault();
+    draft.setRangeText(text,draft.selectionStart,draft.selectionEnd,'end');
+    draft.dispatchEvent(new Event('input',{bubbles:true}));
+});
 const feedback=modal.querySelector('textarea'),extra=modal.querySelector('div');
 modal.querySelector('p').textContent=question.question;
 for(const {label,description} of question.options){

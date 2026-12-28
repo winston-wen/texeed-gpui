@@ -54,6 +54,7 @@ fn catalog(root: &Path) -> Vec<File> {
 #[derive(Default)]
 pub struct Project {
     pub root: PathBuf,
+    pub name: String,
     pub rail: rail::Rail,
     pub primary: Option<usize>,
     pub active_entry: Option<usize>,
@@ -69,6 +70,24 @@ pub struct Project {
 }
 
 impl Project {
+    pub fn label(&self) -> std::borrow::Cow<'_, str> {
+        if self.name.is_empty() {
+            self.root.file_name().unwrap_or_default().to_string_lossy()
+        } else {
+            self.name.as_str().into()
+        }
+    }
+    fn load_name(root: &Path) -> Option<String> {
+        let path = storage::project_file(root, "project.json").ok()?;
+        if fs::metadata(&path).ok()?.len() > 16384 {
+            return None;
+        }
+        let bytes = fs::read(path).ok()?;
+        let data: serde_json::Value =
+            serde_json::from_slice(bytes.strip_prefix(&[0xef, 0xbb, 0xbf]).unwrap_or(&bytes))
+                .ok()?;
+        Some(data.get("Name")?.as_str()?.trim().into())
+    }
     pub fn new(root: &Path, w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let filter = cx.new(|cx| InputState::new(w, cx).placeholder("搜索文件名…"));
         let subscription = cx.subscribe(&filter, |this, field, event: &InputEvent, cx| {
@@ -81,6 +100,7 @@ impl Project {
         });
         let mut project = Self {
             root: root.to_owned(),
+            name: Self::load_name(root).unwrap_or_default(),
             rail: rail::Rail::open(root),
             filter: Some(filter),
             ..Default::default()
@@ -366,13 +386,7 @@ impl Workspace {
     }
     pub fn file_panel(&self, cx: &mut Context<Self>) -> Div {
         let p = self.p;
-        let title = self
-            .project
-            .root
-            .file_name()
-            .unwrap_or_default()
-            .to_string_lossy()
-            .into_owned();
+        let title = self.project.label().into_owned();
         let filter = self.project.filter.as_ref().unwrap();
         let mut header = div().flex().items_center().h(px(36.)).px_2().gap_1().child(
             div()

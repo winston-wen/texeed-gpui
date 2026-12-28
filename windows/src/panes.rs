@@ -253,7 +253,12 @@ impl Workspace {
                         for t in &mut self.tabs {
                             let width = t.pages.scroll.bounds().size.width;
                             if width > px(0.) {
-                                t.pages.retained_width.get_or_insert(width);
+                                if let Some(pdf) = &t.pdf {
+                                    t.pages.zoom.pending = t.pages.remember(&pdf.pages);
+                                }
+                                if t.pages.zoom.manual.is_none() {
+                                    t.pages.retained_width.get_or_insert(width);
+                                }
                                 t.pages.settled_width.set(None);
                             }
                         }

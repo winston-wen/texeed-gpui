@@ -379,12 +379,17 @@ impl Workspace {
                 .relative()
                 .child(
                     Editor::new(&tab.editor)
+                        .font(self.editor_font.clone())
+                        .text_size(px(self.settings.font_size.clamp(10., 30.)))
                         .h(relative(1.))
                         .appearance(false)
                         .bordered(false)
                         .aria_label("源码"),
                 )
-                .child(typing::input_layer(tab)),
+                .child(typing::input_layer(
+                    tab,
+                    self.settings.replace_currency_symbols,
+                )),
         );
         if owner.show_log && !md {
             source = source.child(
@@ -465,41 +470,71 @@ impl Workspace {
             .min_w_0()
             .min_h_0()
             .bg(p.preview)
-            .when(tab.pages.retained_width.is_some(), |d| {
-                let settled = tab.pages.settled_width.clone();
+            .relative()
+            .child({
                 let weak = cx.weak_entity();
                 let id = tab.editor.entity_id();
-                d.relative().child(
-                    canvas(
-                        move |b, window, _| {
-                            let width = b.size.width;
-                            if width <= px(65.) {
-                                return;
-                            }
-                            // A tab drop keeps its scale until the newly arranged pane changes width.
-                            if settled
-                                .replace(Some(width))
-                                .is_some_and(|old| (old - width).abs() > px(0.1))
-                            {
-                                window.on_next_frame(move |_, cx| {
-                                    let _ = weak.update(cx, |this, cx| {
-                                        if let Some(t) = this.tabs.get_mut(i)
-                                            && t.editor.entity_id() == id
-                                            && t.pages.settled_width.get() == Some(width)
-                                        {
+                let wheel = weak.clone();
+                let last = tab.pages.zoom.last;
+                let pending = tab.pages.zoom.pending.is_some() && !pages.is_empty();
+                let settled = tab.pages.settled_width.clone();
+                canvas(
+                    move |b, w, _| {
+                        let size = size(b.size.width, b.size.height - px(28.));
+                        let changed = settled
+                            .replace(Some(size.width))
+                            .is_some_and(|old| (old - size.width).abs() > px(0.1));
+                        if size.width > px(65.)
+                            && size.height > px(0.)
+                            && (size != last || pending || changed)
+                        {
+                            w.on_next_frame(move |w, cx| {
+                                let _ = weak.update(cx, |this, cx| {
+                                    if let Some(t) = this.tabs.get_mut(i)
+                                        && t.editor.entity_id() == id
+                                        && t.pages.settled_width.get() == Some(size.width)
+                                    {
+                                        t.pages.zoom.last = size;
+                                        // Do not refit during a tab drop. The first layout establishes
+                                        // a new reference width for subsequent splitter drags.
+                                        if changed {
                                             t.pages.retained_width = None;
-                                            cx.notify()
                                         }
-                                    });
-                                })
+                                        if let Some(pdf) = &t.pdf {
+                                            let anchor = t.pages.zoom.pending.take();
+                                            if let Some(anchor) = anchor {
+                                                t.pages.restore(
+                                                    &pdf.pages,
+                                                    this.settings.auto_width_maximum_cm,
+                                                    Some(anchor),
+                                                );
+                                            }
+                                            t.pages.refresh(w, cx);
+                                        }
+                                        cx.notify();
+                                    }
+                                });
+                            });
+                        }
+                        w.insert_hitbox(Bounds::new(b.origin, size), HitboxBehavior::Normal)
+                    },
+                    move |_, hit, w, _| {
+                        // Native scroll is applied before div.on_scroll. Consume
+                        // modified wheel events during capture, before it moves.
+                        w.on_mouse_event(move |e: &ScrollEvent, phase, w, cx| {
+                            if phase == DispatchPhase::Capture
+                                && e.modifiers.control
+                                && hit.should_handle_scroll(w)
+                            {
+                                let _ = wheel.update(cx, |this, cx| this.wheel(i, e, w, cx));
                             }
-                        },
-                        |_, _, _, _| {},
-                    )
-                    .absolute()
-                    .size_full(),
+                        });
+                    },
                 )
+                .absolute()
+                .size_full()
             });
+        let plan = tab.pages.plan(pages, self.settings.auto_width_maximum_cm);
         preview = preview.child(
             div()
                 .id(("pages", i))
@@ -544,27 +579,21 @@ impl Workspace {
                     });
                 }))
                 .children(pages.iter().enumerate().map(|(n, page)| {
-                    div()
-                        .p_2()
-                        .when_some(tab.pages.retained_width, |d, width| d.w(width))
-                        .child(
-                            div()
-                                .relative()
-                                .overflow_hidden()
-                                .w_full()
-                                .aspect_ratio(page.ratio)
-                                .child(
-                                    pages::raster(
-                                        page.path.clone(),
-                                        self.settings.invert_pdf_colors
-                                            ^ tab.pages.temporary_inversion,
-                                    )
-                                    .size_full(),
+                    plan.paper(
+                        n,
+                        pages,
+                        div()
+                            .relative()
+                            .overflow_hidden()
+                            .child(
+                                pages::raster(
+                                    page.path.clone(),
+                                    self.settings.invert_pdf_colors ^ tab.pages.temporary_inversion,
                                 )
-                                .children(
-                                    tab.pages.highlight.and_then(|m| m.layer(n, page.points)),
-                                ),
-                        )
+                                .size_full(),
+                            )
+                            .children(tab.pages.highlight.and_then(|m| m.layer(n, page.points))),
+                    )
                 })),
         );
         preview.child(

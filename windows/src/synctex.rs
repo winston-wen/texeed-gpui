@@ -39,8 +39,15 @@ impl Marker {
     }
 }
 
-fn query(root: &Path, pdf: &Path, args: &[&str]) -> Result<String> {
-    let mut cmd = Command::new("synctex.exe");
+fn query(custom: &str, root: &Path, pdf: &Path, args: &[&str]) -> Result<String> {
+    let exe = if custom.is_empty() {
+        engine::Tools::detect()
+            .find("synctex")
+            .context("未找到 synctex.exe")?
+    } else {
+        engine::executable(custom)?
+    };
+    let mut cmd = Command::new(exe);
     cmd.current_dir(root)
         .env_remove("SYNCTEX_EDITOR")
         .env_remove("SYNCTEX_VIEWER")
@@ -60,7 +67,13 @@ fn field<'a>(output: &'a str, key: &str) -> Option<&'a str> {
         .map(str::trim)
 }
 
-fn forward(root: &Path, pdf: &Path, file: &Path, position: Position) -> Result<Marker> {
+fn forward(
+    custom: &str,
+    root: &Path,
+    pdf: &Path,
+    file: &Path,
+    position: Position,
+) -> Result<Marker> {
     let query_text = format!(
         "{}:{}:{}",
         position.line + 1,
@@ -68,6 +81,7 @@ fn forward(root: &Path, pdf: &Path, file: &Path, position: Position) -> Result<M
         file.display()
     );
     let output = query(
+        custom,
         root,
         pdf,
         &["view", "-i", &query_text, "-o", &pdf.to_string_lossy()],
@@ -94,7 +108,7 @@ fn forward(root: &Path, pdf: &Path, file: &Path, position: Position) -> Result<M
     })
 }
 
-fn inverse(root: &Path, pdf: &Path, hit: Hit) -> Result<(PathBuf, Position)> {
+fn inverse(custom: &str, root: &Path, pdf: &Path, hit: Hit) -> Result<(PathBuf, Position)> {
     let query_text = format!(
         "{}:{:.4}:{:.4}:{}",
         hit.page + 1,
@@ -102,7 +116,7 @@ fn inverse(root: &Path, pdf: &Path, hit: Hit) -> Result<(PathBuf, Position)> {
         hit.at.y,
         pdf.display()
     );
-    let output = query(root, pdf, &["edit", "-o", &query_text])?;
+    let output = query(custom, root, pdf, &["edit", "-o", &query_text])?;
     let missing = "未找到对应源码，请检查 SyncTeX 设置。";
     let file = root.join(field(&output, "Input").context(missing)?);
     let line = field(&output, "Line")
@@ -132,14 +146,13 @@ fn verified(root: &Path, path: &Path, sources: &Sources) -> Result<Document> {
     Ok(doc)
 }
 
-const GAP: f32 = 8.;
 impl Tab {
     pub fn hit(&self, p: Point<Pixels>) -> Option<Hit> {
         let pdf = self.pdf.as_ref()?;
         let scroll = &self.pages.scroll;
         let position = p - scroll.offset();
         for page in scroll.top_item()..pdf.pages.len() {
-            let rect = scroll.bounds_for_item(page)?.inset(px(GAP));
+            let rect = self.pages.paper_bounds(page, &pdf.pages)?;
             if rect.top() > position.y {
                 break;
             }
@@ -161,10 +174,10 @@ impl Tab {
     fn show_marker(&mut self, m: Marker, w: &mut Window, cx: &mut Context<Workspace>) {
         let Some(pdf) = self.pdf.as_ref() else { return };
         let scroll = &self.pages.scroll;
-        let Some(item) = scroll.bounds_for_item(m.page) else {
+        let Some(rect) = self.pages.paper_bounds(m.page, &pdf.pages) else {
             return;
         };
-        let rect = item.inset(px(GAP));
+
         let viewport = scroll.bounds();
         let pt = pdf.pages[m.page].points;
         let y = rect.top() + rect.size.height * (m.rect.top() / pt.height);
@@ -224,13 +237,14 @@ impl Workspace {
         let path = active.doc.path.clone();
         let root = self.project.root.clone();
         let id = active.editor.entity_id();
+        let custom = self.settings.synctex_path.clone();
         let work = cx.background_spawn(async move {
             if let Some((_, hit)) = reverse {
-                let (source, position) = inverse(&root, &file, hit)?;
+                let (source, position) = inverse(&custom, &root, &file, hit)?;
                 Ok(Found::Source(verified(&root, &source, &sources)?, position))
             } else {
                 verified(&root, &path, &sources)?;
-                forward(&root, &file, &path, anchor).map(Found::Paper)
+                forward(&custom, &root, &file, &path, anchor).map(Found::Paper)
             }
         });
         self.navigation = Some(cx.spawn_in(w, async move |this, cx| {
@@ -338,10 +352,11 @@ mod tests {
         std::fs::write(&main, contents)?;
         std::fs::write(&part, "% comment\r\nSecond page.")?;
         let inputs = latex::Inputs::scan(&root, &main, contents);
-        let (pdf, _) = typeset::compile(&main, &Default::default())?;
-        let m = forward(&root, &pdf.file, &part, Position::new(1, 2))?;
+        let (pdf, _) = typeset::compile(&main, &Default::default(), 0, "")?;
+        let m = forward("", &root, &pdf.file, &part, Position::new(1, 2))?;
         assert_eq!(m.page, 1);
         let (path, pos) = inverse(
+            "",
             &root,
             &pdf.file,
             Hit {
