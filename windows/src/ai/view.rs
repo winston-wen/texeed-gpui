@@ -275,7 +275,19 @@ impl Section<'_> {
         let mut pos = 0;
         let mut plain = 0;
         let markdown = |r: Range<usize>| {
-            TextView::markdown(("answer", r.start), s.text[r].trim().to_string()).selectable(true)
+            let i = self.i;
+            div()
+                .id(("prose", r.start))
+                .w_full()
+                .capture_key_down(cx.listener(move |this, e, w, cx| {
+                    if let Some(chat) = this.ai.chats.get(&i) {
+                        chat.viewport.key(e, w, cx)
+                    }
+                }))
+                .child(
+                    TextView::markdown(("answer", r.start), s.text[r].trim().to_string())
+                        .selectable(true),
+                )
         };
         while pos < s.text.len() {
             let end = s.text[pos..]
@@ -340,6 +352,191 @@ impl Section<'_> {
     }
 }
 impl Workspace {
+    fn reading_turn(&self, i: usize, n: usize, cx: &Context<Self>) -> AnyElement {
+        let p = self.p;
+        let Some(chat) = self.ai.chats.get(&i) else {
+            return Empty.into_any_element();
+        };
+        let Some(row) = chat.rows.get(n) else {
+            return Empty.into_any_element();
+        };
+        let turns = self.ai.book.as_ref().unwrap().turns(i);
+        let turn = &turns[n];
+        let collapsed = turn["Collapsed"] == true;
+        let mut block = v_flex()
+            .id(("turn", n))
+            .w_full()
+            .gap_2()
+            .when(!collapsed && !text(&turn["Question"]).is_empty(), |d| {
+                d.child(
+                    div()
+                        .bg(p.code)
+                        .p_2()
+                        .rounded_md()
+                        .child(text(&turn["Question"]).to_string()),
+                )
+            })
+            .when(!collapsed, |d| {
+                d.children(
+                    array(&turn["SentAnnotations"])
+                        .iter()
+                        .flat_map(paths)
+                        .map(|name| {
+                            div()
+                                .text_size(px(14.))
+                                .text_color(p.muted)
+                                .child(short_path(name))
+                        }),
+                )
+            })
+            .child(
+                h_flex()
+                    .gap_2()
+                    .child(
+                        Button::new("number")
+                            .ghost()
+                            .label(format!("[{}]", n + 1))
+                            .tooltip(if collapsed { "展开" } else { "折叠" })
+                            .on_click(cx.listener(move |this, _, _, cx| {
+                                this.ai.book.as_mut().unwrap().edit_turns(i)[n]["Collapsed"] =
+                                    json!(!collapsed);
+                                this.save_chat_later(cx)
+                            })),
+                    )
+                    .child(div().flex_1().h(px(1.)).bg(p.line)),
+            );
+        if !collapsed {
+            for (s, segment) in row.form.segments.iter().enumerate() {
+                block = block.child(
+                    div().id(("part", s)).child(
+                        Section {
+                            i,
+                            n,
+                            s,
+                            row,
+                            segment,
+                            p,
+                        }
+                        .render(cx),
+                    ),
+                )
+            }
+            if chat.unlock == Some(n) {
+                block = block.child(
+                    Button::new("unlock-form")
+                        .small()
+                        .label("解锁并继续填写")
+                        .on_click(cx.listener(move |this, _, w, cx| this.reopen_form(i, n, w, cx))),
+                )
+            }
+            let running = chat
+                .pending
+                .as_ref()
+                .is_some_and(|(target, _)| *target == n);
+            let partial = if running {
+                &chat.live
+            } else {
+                text(&turn["gpuiInterruptedText"])
+            };
+            if !partial.is_empty() {
+                block = block.child(div().w_full().child(partial.to_owned()));
+            }
+            if running {
+                block = block.child(
+                    h_flex()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child(div().rounded_full().size(px(13.)).bg(p.accent))
+                        .child(chat.status.clone()),
+                );
+            } else if row.form.waiting {
+                block = block.child(
+                    h_flex()
+                        .flex_wrap()
+                        .gap_2()
+                        .text_size(px(13.))
+                        .text_color(p.muted)
+                        .child(div().rounded_full().size(px(13.)).bg(p.accent))
+                        .child("等待你确认答案")
+                        .child(
+                            Button::new("resume")
+                                .small()
+                                .primary()
+                                .label("确认并继续")
+                                .disabled(
+                                    !row.form.complete()
+                                        || chat.pending.is_some()
+                                        || chat.reading > 0,
+                                )
+                                .on_click(cx.listener(move |this, _, w, cx| {
+                                    this.submit(i, Some(n), w, cx)
+                                })),
+                        )
+                        .child(Button::new("end-turn").small().label("结束本轮").on_click(
+                            cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
+                        )),
+                )
+            } else if turn["EndReason"] == "user"
+                || turn["EndReason"] == "program"
+                || send::can_retry(turns, n)
+            {
+                block = block.child(div().text_size(px(13.)).text_color(p.muted).child(
+                    if turn["EndReason"] == "user" && turn["Incomplete"] == false {
+                        "用户结束本轮"
+                    } else if turn["EndReason"] == "user" {
+                        "用户中止"
+                    } else {
+                        "程序中止"
+                    },
+                ));
+                if chat.pending.is_none()
+                    && send::can_retry(turns, n)
+                    && let Some(focus) = row.retry.clone()
+                {
+                    let retry = Button::new(("retry", n))
+                        .track_focus(&focus)
+                        .small()
+                        .label("重试")
+                        .on_click(cx.listener(move |this, _, w, cx| this.retry_chat(i, n, w, cx)));
+                    block = block.child(
+                        h_flex()
+                            .self_start()
+                            .on_mouse_down(MouseButton::Left, move |_, w, cx| focus.focus(w, cx))
+                            .capture_key_down(|e: &KeyDownEvent, w, cx| {
+                                if e.keystroke.key == "space"
+                                    || (e.keystroke.key == "enter" && e.is_held)
+                                {
+                                    w.prevent_default();
+                                    cx.stop_propagation()
+                                }
+                            })
+                            .capture_key_up(|e: &KeyUpEvent, w, cx| {
+                                if e.keystroke.key == "space" {
+                                    w.prevent_default();
+                                    cx.stop_propagation()
+                                }
+                            })
+                            .child(retry),
+                    );
+                }
+            }
+        }
+        v_flex()
+            .w_full()
+            .px_4()
+            .on_scroll(cx.listener(move |this, e, _, cx| {
+                if let Some(chat) = this.ai.chats.get_mut(&i) {
+                    chat.viewport.wheel(e, cx)
+                }
+            }))
+            .pt(if n == 0 { px(12.) } else { px(16.) })
+            .when(n + 1 == turns.len(), |d| d.pb_3())
+            .text_size(px(18.))
+            .line_height(px(28.125))
+            .child(block)
+            .into_any_element()
+    }
     pub fn chat_view(&self, i: usize, cx: &Context<Self>) -> Div {
         let p = self.p;
         let chat = &self.ai.chats[&i];
@@ -352,183 +549,12 @@ impl Workspace {
                 .iter()
                 .any(|e| selected(e) && !attachments::waiting_entry(e, header, turns));
         let stop = chat.pending.is_some() || waiting.is_some() && !sendable;
-        let mut reading = v_flex()
-            .gap_4()
-            .px_4()
-            .py_3()
-            .w_full()
-            .text_size(px(18.))
-            .line_height(px(28.125));
-        for (n, row) in chat.rows.iter().enumerate() {
-            let turn = &turns[n];
-            let collapsed = turn["Collapsed"] == true;
-            let mut block = v_flex()
-                .id(("turn", n))
-                .w_full()
-                .gap_2()
-                .when(!collapsed && !text(&turn["Question"]).is_empty(), |d| {
-                    d.child(
-                        div()
-                            .bg(p.code)
-                            .p_2()
-                            .rounded_md()
-                            .child(text(&turn["Question"]).to_string()),
-                    )
-                })
-                .when(!collapsed, |d| {
-                    d.children(
-                        array(&turn["SentAnnotations"])
-                            .iter()
-                            .flat_map(paths)
-                            .map(|name| {
-                                div()
-                                    .text_size(px(14.))
-                                    .text_color(p.muted)
-                                    .child(short_path(name))
-                            }),
-                    )
-                })
-                .child(
-                    h_flex()
-                        .gap_2()
-                        .child(
-                            Button::new("number")
-                                .ghost()
-                                .label(format!("[{}]", n + 1))
-                                .tooltip(if collapsed { "展开" } else { "折叠" })
-                                .on_click(cx.listener(move |this, _, _, cx| {
-                                    this.ai.book.as_mut().unwrap().edit_turns(i)[n]["Collapsed"] =
-                                        json!(!collapsed);
-                                    this.save_chat_later(cx)
-                                })),
-                        )
-                        .child(div().flex_1().h(px(1.)).bg(p.line)),
-                );
-            if !collapsed {
-                for (s, segment) in row.form.segments.iter().enumerate() {
-                    block = block.child(
-                        div().id(("part", s)).child(
-                            Section {
-                                i,
-                                n,
-                                s,
-                                row,
-                                segment,
-                                p,
-                            }
-                            .render(cx),
-                        ),
-                    )
-                }
-                if chat.unlock == Some(n) {
-                    block = block.child(
-                        Button::new("unlock-form")
-                            .small()
-                            .label("解锁并继续填写")
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| this.reopen_form(i, n, w, cx)),
-                            ),
-                    )
-                }
-                let running = chat
-                    .pending
-                    .as_ref()
-                    .is_some_and(|(target, _)| *target == n);
-                let partial = if running {
-                    &chat.live
-                } else {
-                    text(&turn["gpuiInterruptedText"])
-                };
-                if !partial.is_empty() {
-                    block = block.child(div().w_full().child(partial.to_owned()));
-                }
-                if running {
-                    block = block.child(
-                        h_flex()
-                            .gap_2()
-                            .text_size(px(13.))
-                            .text_color(p.muted)
-                            .child(div().rounded_full().size(px(13.)).bg(p.accent))
-                            .child(chat.status.clone()),
-                    );
-                } else if row.form.waiting {
-                    block = block.child(
-                        h_flex()
-                            .flex_wrap()
-                            .gap_2()
-                            .text_size(px(13.))
-                            .text_color(p.muted)
-                            .child(div().rounded_full().size(px(13.)).bg(p.accent))
-                            .child("等待你确认答案")
-                            .child(
-                                Button::new("resume")
-                                    .small()
-                                    .primary()
-                                    .label("确认并继续")
-                                    .disabled(
-                                        !row.form.complete()
-                                            || chat.pending.is_some()
-                                            || chat.reading > 0,
-                                    )
-                                    .on_click(cx.listener(move |this, _, w, cx| {
-                                        this.submit(i, Some(n), w, cx)
-                                    })),
-                            )
-                            .child(Button::new("end-turn").small().label("结束本轮").on_click(
-                                cx.listener(move |this, _, w, cx| this.end_turn(i, n, w, cx)),
-                            )),
-                    )
-                } else if turn["EndReason"] == "user"
-                    || turn["EndReason"] == "program"
-                    || send::can_retry(turns, n)
-                {
-                    block = block.child(div().text_size(px(13.)).text_color(p.muted).child(
-                        if turn["EndReason"] == "user" && turn["Incomplete"] == false {
-                            "用户结束本轮"
-                        } else if turn["EndReason"] == "user" {
-                            "用户中止"
-                        } else {
-                            "程序中止"
-                        },
-                    ));
-                    if chat.pending.is_none()
-                        && send::can_retry(turns, n)
-                        && let Some(focus) = row.retry.clone()
-                    {
-                        let retry = Button::new(("retry", n))
-                            .track_focus(&focus)
-                            .small()
-                            .label("重试")
-                            .on_click(
-                                cx.listener(move |this, _, w, cx| this.retry_chat(i, n, w, cx)),
-                            );
-                        block = block.child(
-                            h_flex()
-                                .self_start()
-                                .on_mouse_down(MouseButton::Left, move |_, w, cx| {
-                                    focus.focus(w, cx)
-                                })
-                                .capture_key_down(|e: &KeyDownEvent, w, cx| {
-                                    if e.keystroke.key == "space"
-                                        || (e.keystroke.key == "enter" && e.is_held)
-                                    {
-                                        w.prevent_default();
-                                        cx.stop_propagation()
-                                    }
-                                })
-                                .capture_key_up(|e: &KeyUpEvent, w, cx| {
-                                    if e.keystroke.key == "space" {
-                                        w.prevent_default();
-                                        cx.stop_propagation()
-                                    }
-                                })
-                                .child(retry),
-                        );
-                    }
-                }
-            }
-            reading = reading.child(block)
-        }
+        let view = cx.weak_entity();
+        let reading = list(chat.viewport.list.clone(), move |n, _, cx| {
+            view.update(cx, |this, cx| this.reading_turn(i, n, cx))
+                .unwrap_or_else(|_| Empty.into_any_element())
+        })
+        .size_full();
         let mut panel = v_flex()
             .min_w_0()
             .flex_1()
@@ -538,14 +564,32 @@ impl Workspace {
             .child(
                 div()
                     .id(("chat", i))
+                    .track_focus(&chat.viewport.focus)
+                    .capture_key_down(cx.listener(move |this, e, w, cx| {
+                        if let Some(chat) = this.ai.chats.get(&i)
+                            && chat.viewport.focus.is_focused(w)
+                        {
+                            chat.viewport.key(e, w, cx)
+                        }
+                    }))
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&chat.scroll)
-                    .capture_any_mouse_down(
-                        cx.listener(move |this, e, w, cx| this.pan_press(Key::Chat(i), e, w, cx)),
-                    )
-                    .child(reading),
+                    .relative()
+                    .overflow_hidden()
+                    .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        this.pan_press(Key::Chat(i), e, w, cx);
+                        if e.button == MouseButton::Left
+                            && !this.pan.grabbing()
+                            && let Some(chat) = this.ai.chats.get(&i)
+                        {
+                            chat.viewport.focus.focus(w, cx);
+                        }
+                    }))
+                    .child(reading)
+                    .child(chat.viewport.tracker(i, chat.pending.is_none(), cx))
+                    .child(gpui_component::scroll::Scrollbar::vertical(
+                        &chat.viewport.list,
+                    )),
             );
         let notice = self.model_notice(header);
         if !notice.is_empty() && chat.status != notice {

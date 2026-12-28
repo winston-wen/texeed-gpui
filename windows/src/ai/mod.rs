@@ -6,6 +6,7 @@ mod library;
 mod models;
 mod profiles;
 mod queue;
+mod reading;
 mod send;
 mod store;
 mod transport;
@@ -35,7 +36,7 @@ struct Chat {
     composer: Entity<EditorState>,
     _subscription: Subscription,
     rows: Vec<Row>,
-    scroll: ScrollHandle,
+    viewport: reading::Reading,
     unlock: Option<usize>,
     pending: Option<(usize, String)>,
     status: String,
@@ -296,7 +297,7 @@ impl Workspace {
                 composer,
                 _subscription: sub,
                 rows,
-                scroll: ScrollHandle::new(),
+                viewport: reading::Reading::new(b, i, cx)?,
                 unlock: None,
                 pending: None,
                 status: String::new(),
@@ -369,8 +370,10 @@ impl Workspace {
         chat.unlock = None;
         let row = Row::new(i, n, self.ai.book.as_ref().unwrap(), w, cx);
         if n == chat.rows.len() {
+            chat.viewport.list.splice(n..n, 1);
             chat.rows.push(row)
         } else {
+            chat.viewport.list.remeasure_items(n..n + 1);
             chat.rows[n] = row
         }
         cx.notify()
@@ -427,7 +430,7 @@ impl Workspace {
 }
 
 impl Session {
-    pub fn read_scroll(&self, i: usize) -> Option<&ScrollHandle> {
-        self.chats.get(&i).map(|c| &c.scroll)
+    pub fn read_scroll(&self, i: usize) -> Option<&ListState> {
+        self.chats.get(&i).map(|c| &c.viewport.list)
     }
 }

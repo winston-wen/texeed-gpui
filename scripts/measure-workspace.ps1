@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading)
 $oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -45,6 +45,9 @@ try{
         $code=Get-Content $p -Raw
         if(!$code.Contains($run)){throw "Workspace::run not found"}
         $code=$code.Replace($run,($run+' if cmd==Cmd::Side(1){probe::start(w,self.side!=1||!self.sidebar);}'))
+        if($Reading){
+            $code=$code.Replace($run,($run+' if let Cmd::Tab(Key::Chat(i))=cmd {probe::start(w,i==1);}'))
+        }
         ($code+[Environment]::NewLine+'mod probe;') | Set-Content $p -NoNewline
         Copy-Item "$PSScriptRoot/frame-probe.rs" "$folder/windows/src/probe.rs"
         if($variant -eq 'current'){
@@ -82,4 +85,13 @@ try{
         [pscustomobject]@{Checked=$frame[$i].Checked;FirstUs=$frame[$i].FirstUs;SecondUs=$frame[$i].SecondUs;AllocatedBytes=$frame[$i].AllocatedBytes;SavedUs=$end[$i].SavedUs;TotalBytes=$end[$i].TotalBytes}
     }
     $result|Export-Csv "$capture/forms.csv" -NoTypeInformation
+    if($Reading){
+        & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe measure -WaitMs 1500 | Format-List
+        foreach($variant in 'base','current'){
+            $data=Get-Content "$root/artifacts/checks/reading/$variant.txt" | Where-Object {$_ -match '^(true|false),'} |
+                ConvertFrom-Csv -Header 'SecondTab','FirstUs','SecondUs','AllocatedBytes'
+            if($data.Count -ne 22){throw "Unexpected number of tab switches $($data.Count)"}
+            $data | Export-Csv "$capture/reading-$variant.csv" -NoTypeInformation
+        }
+    }
 }finally{$env:TEXEED_GPUI_CAPTURE=$oldCapture;Pop-Location}

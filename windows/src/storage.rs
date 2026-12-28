@@ -96,6 +96,21 @@ impl Settings {
     }
 }
 pub fn replace(path: &Path, data: &[u8]) -> Result<()> {
+    // MoveFileExW also needs the extended path when the parent is short
+    // but the final filename (e.g. a reading position) crosses MAX_PATH.
+    #[cfg(windows)]
+    let extended = if path.as_os_str().len() >= 248 {
+        Some(
+            path.parent()
+                .unwrap()
+                .canonicalize()?
+                .join(path.file_name().unwrap()),
+        )
+    } else {
+        None
+    };
+    #[cfg(windows)]
+    let path = extended.as_deref().unwrap_or(path);
     let mut temp = NamedTempFile::new_in(path.parent().unwrap())?;
     temp.write_all(data)?;
     temp.as_file().sync_all()?;

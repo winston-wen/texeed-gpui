@@ -1,4 +1,4 @@
-param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
+param([ValidateSet('welcome','profiles','document','light','narrow','keyboard','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','reading','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -12,6 +12,9 @@ if($Scene -eq 'source'){
 if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
+}
+if($Scene -eq 'reading' -and $Probe -in 'base','current'){
+    $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
 }
 if($Scene -eq 'measure'){
     if($Probe -notin 'base','current'){throw 'Choose a measurement binary'}
@@ -148,7 +151,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('document','editing','pages','markdown','instant','pan','table','code','dock','draft','project','history','reading','attachments','models','stream','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -eq 'project'){$project=Join-Path $fixture ([Guid]::NewGuid().ToString('N'))}
     New-Item $project -ItemType Directory -Force | Out-Null
@@ -195,7 +198,7 @@ if($Scene -in @('document','editing','pages','markdown','instant','pan','table',
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','attachments','models','stream','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -838,6 +841,60 @@ try{
         $single=Get-Content $profilesFile -Raw|ConvertFrom-Json
         if($single.Profiles.Count -ne 1 -or $single.ActiveProfileId){throw "Expected one inactive profile"}
     }
+    if($Scene -eq 'reading' -and $Probe -in 'base','current'){
+        Save-Frame "$Probe-first"
+        foreach($sample in 1..22){
+            $target=if($sample%2){504}else{433}
+            Send-WindowClick $target 54
+            Start-Sleep -Milliseconds 500
+            if($sample -eq 1){Save-Frame "$Probe-second"}
+        }
+        Save-Frame "$Probe-return"
+    }
+    if($Scene -eq 'reading' -and $Probe -eq 'cold'){
+        Save-Frame 'cold'
+        $db=(Get-ChildItem "$state/ai/projects/*.db").FullName
+        $hash=(Get-FileHash $db).Hash
+        foreach($step in 1..5){
+            $a=if($step -eq 5){475}else{145}
+            $b=620-$a
+            Send-Pointer 0x204 2 650 $a
+            Send-Pointer 0x201 3 650 $a
+            Send-Pointer 0x200 3 650 $b
+            Send-Pointer 0x202 2 650 $b
+            Send-Pointer 0x205 0 650 $b
+            Save-Frame "move-$step"
+        }
+        Start-Sleep -Milliseconds 1250
+        Save-Frame 'still'
+        Send-WindowClick 687 292
+        Send-WindowKey 33
+        Save-Frame 'page-up'
+        Send-WindowKey 34
+        Save-Frame 'page-down'
+        $pt=New-Object WindowCheck+Rect
+        if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+        $xy=(([int](687*$scale)+$pt.Left) -band 0xffff) -bor (([int](292*$scale)+$pt.Top) -shl 16)
+        foreach($direction in 1,-1){
+            foreach($step in 1..12){
+                [void][WindowCheck]::PostMessage($hwnd,0x20a,(($direction*120) -shl 16),$xy)
+                Start-Sleep -Milliseconds 12
+            }
+            Start-Sleep -Milliseconds 490
+            Save-Frame "wheel-$direction"
+        }
+        if((Get-FileHash $db).Hash -ne $hash){throw 'Reading changed the transcript database'}
+        Send-WindowClick 504 54
+        Send-WindowClick 650 274
+        Send-WindowKey 34
+        Save-Frame 'other-chat'
+        Send-WindowClick 433 54
+        Save-Frame 'back'
+    }
+    if($Scene -eq 'reading' -and $Probe -eq 'return'){
+        Send-WindowClick 504 54
+        Save-Frame 'restored-other'
+    }
     if($Scene -eq 'history' -and $Restore -and !$Probe){
         Send-WindowClick 422 20
         Save-Frame 'menu'
@@ -1425,6 +1482,55 @@ if($Scene -eq 'ai' -and !$Restore){
 if($Scene -eq 'decision'){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
+}
+if($Scene -eq 'reading' -and !$Restore){
+    $file=(Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1)
+    $id=$file.BaseName
+    if(!$id){throw 'No project'}
+    $layout=Get-Content $file -Raw|ConvertFrom-Json
+    $layout.chats=@('c1','c2')
+    $layout.layout.root.kind.Leaf.keys+=@(@{Chat=0},@{Chat=1})
+    $layout.layout.root.kind.Leaf.active=@{Chat=0}
+    $layout.layout.focused=@{Chat=0}
+    $layout|ConvertTo-Json -Depth 15|Set-Content $file -Encoding utf8NoBOM
+    $chats=foreach($c in 1..3){
+        $turns=foreach($n in 1..100){
+            $rows=foreach($k in 1..10){"会话$c 第$n 轮 第$k 段 "+('请从这一行接着阅读。'*10)}
+            @{Id="t$c-$n";Question="问题 $n";Answer=($rows -join "`n`n");SentAt='2026-12-01T12:00:00Z'}
+        }
+        @{Id="c$c";Title="会话$c";Draft="草稿 $c";Turns=$turns;ReadingTurnId="t$c-88";ReadingTurnOffset=125}
+    }
+    New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
+    @{ActiveConversationId='c1';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    if($Probe -eq 'measure'){
+        foreach($c in $chats){$c.ReadingTurnId="t$($c.Id.Substring(1))-1"; $c.ReadingTurnOffset=0}
+        @{ActiveConversationId='c1';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+        & $PSCommandPath -Scene reading -WaitMs 2200 -Restore $state -LightTheme:$LightTheme -Probe import
+        foreach($variant in 'base','current'){
+            & $PSCommandPath -Scene reading -WaitMs 3400 -Restore $state -LightTheme:$LightTheme -Probe $variant
+            Copy-Item "$fixture/stdout.txt" "$fixture/$variant.txt" -Force
+            Compare-Region "$variant-first" "$variant-second" 0.30 0.17 0.58 0.44 $false
+            Compare-Region "$variant-first" "$variant-return" 0.30 0.17 0.58 0.44
+        }
+        Compare-Region base-first current-first 0.30 0.17 0.58 0.44
+        return
+    }
+    & $PSCommandPath -Scene reading -WaitMs 1900 -Restore $state -LightTheme:$LightTheme -Probe import
+    & $PSCommandPath -Scene reading -WaitMs 2200 -Restore $state -LightTheme:$LightTheme -Probe cold
+    Compare-Region cold move-1 0.29 0.16 0.66 0.46 $false
+    Compare-Region move-3 move-5 0.29 0.16 0.66 0.46
+    Compare-Region move-5 still 0.29 0.16 0.66 0.46
+    Compare-Region still page-up 0.29 0.16 0.66 0.46 $false
+    Compare-Region still page-down 0.29 0.16 0.66 0.46
+    Compare-Region still wheel-1 0.29 0.16 0.66 0.46 $false
+    Compare-Region still wheel--1 0.29 0.16 0.66 0.46
+    $position=Get-ChildItem "$state/ai/projects/*.position"
+    Compare-Region still back 0.29 0.16 0.66 0.46
+    $anchor=@($position|ForEach-Object {Get-Content $_.FullName -Raw|ConvertFrom-Json})
+    if($anchor.Count -ne 2 -or 't1-87' -notin $anchor.TurnId -or 't2-88' -notin $anchor.TurnId){throw "Wrong visible turns $($anchor.TurnId)"}
+    & $PSCommandPath -Scene reading -WaitMs 2200 -Restore $state -LightTheme:$LightTheme -Probe return
+    Compare-Region still restored 0.27 0.105 0.70 0.60
+    Compare-Region other-chat restored-other 0.27 0.105 0.70 0.60
 }
 if($Scene -eq 'history' -and !$Restore){
     $id=(Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1).BaseName

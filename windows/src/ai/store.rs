@@ -229,6 +229,17 @@ impl Book {
     pub fn rows(&self) -> &[Value] {
         array(&self.catalog["Conversations"])
     }
+    pub fn position_path(&self, i: usize) -> PathBuf {
+        use std::fmt::Write;
+        let mut suffix = String::from(".");
+        for byte in Sha256::digest(self.id(i).as_bytes()) {
+            write!(&mut suffix, "{byte:02X}").unwrap();
+        }
+        suffix.push_str(".position");
+        let mut file = self.path.as_os_str().to_owned();
+        file.push(suffix);
+        PathBuf::from(file)
+    }
     pub fn id(&self, i: usize) -> &str {
         text(&self.rows()[i]["Header"]["Id"])
     }
@@ -407,6 +418,41 @@ mod tests {
         assert_eq!(reopened.header(0)["Draft"], "still here");
         reopened.load(0)?;
         assert_eq!(reopened.turns(0)[0]["Id"], "b");
+        Ok(())
+    }
+    #[test]
+    fn rebuilding_a_two_tab_layout_does_not_load_a_third_transcript() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let path = temp.path().join("project.db");
+        let mut b = Book::open(path.clone())?;
+        for idx in 0..3 {
+            let i = b.create()?;
+            b.edit_header(i)["Draft"] = json!(format!("draft {idx}"));
+            if idx == 0 {
+                b.edit_header(i)["Id"] = json!("abc");
+            }
+            b.edit_turns(i).extend((0..100).map(|n| {
+                json!({
+                    "Id":format!("{idx}-{n}"), "Answer":"长".repeat(1000)
+                })
+            }));
+        }
+        b.save()?;
+        drop(b);
+        let mut opened = Book::open(path)?;
+        assert!(opened.loaded.is_empty());
+        for i in [0, 1] {
+            opened.load(i)?;
+            assert_eq!(opened.turns(i).len(), 100);
+        }
+        assert_eq!(opened.header(2)["Draft"], "draft 2");
+        assert!(!opened.loaded.contains_key(&2));
+        let position = opened.position_path(0);
+        assert_ne!(position, opened.position_path(1));
+        assert_eq!(
+            position.file_name().unwrap(),
+            "project.db.BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD.position"
+        );
         Ok(())
     }
     #[test]

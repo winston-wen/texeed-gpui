@@ -73,7 +73,7 @@ impl Workspace {
             Key::Chat(i) => (
                 self.ai
                     .read_scroll(i)
-                    .is_some_and(|s| s.max_offset().y > px(0.)),
+                    .is_some_and(|s| s.max_offset_for_scrollbar().y > px(0.)),
                 None,
             ),
             _ => return,
@@ -134,7 +134,7 @@ impl Workspace {
             }
             Key::Chat(i) => {
                 if let Some(view) = self.ai.read_scroll(i) {
-                    move_by(view, delta)
+                    view.scroll_by(-delta.y)
                 }
             }
             _ => {}

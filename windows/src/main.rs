@@ -368,6 +368,7 @@ impl Workspace {
         if !self.finish_history_rename(cx) {
             return false;
         }
+        self.ai.save_positions();
         if let Err(e) = self.ai.flush() {
             self.message = format!("会话草稿未能保存。{e:#}");
             cx.notify();

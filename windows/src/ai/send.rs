@@ -231,7 +231,9 @@ impl Connection {
                         return false;
                     }
                     let chat = workspace.ai.chats.get_mut(&i).unwrap();
-                    let follow = chat.scroll.max_offset().y + chat.scroll.offset().y <= px(2.);
+                    let scroll = &chat.viewport.list;
+                    let follow =
+                        scroll.is_following_tail() || scroll.is_scrolled_to_end() == Some(true);
                     for event in events {
                         match event {
                             Progress::Status(s) => chat.status = s,
@@ -240,7 +242,7 @@ impl Connection {
                         }
                     }
                     if follow {
-                        chat.scroll.scroll_to_bottom()
+                        chat.viewport.list.set_follow_mode(FollowMode::Tail)
                     }
                     cx.notify();
                     true
@@ -781,7 +783,7 @@ impl Workspace {
         let chat = self.ai.chats.get_mut(&i).unwrap();
         chat.pending = Some((n, token.clone()));
         chat.status = "等待 AI 响应…".into();
-        chat.scroll.scroll_to_bottom();
+        chat.viewport.list.set_follow_mode(FollowMode::Tail);
         cx.spawn_in(w, async move |this, cx| {
             let result = conn.exchange((input, catalog), i, &token, &this, cx).await;
             let _ = this.update_in(cx, |this, w, cx| {

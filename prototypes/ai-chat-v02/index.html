@@ -132,4 +132,5 @@ chat.onsubmit=e=>{e.preventDefault();if(submit.disabled)return;if(!state.draft.t
   if(state.step===2&&!state.ended){state.saved.push(structuredClone(state.answers[2]));state.step++}
   state.history.push(state.draft);draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight};
 render();
+restoreReadingPosition(key);
 </script></html>

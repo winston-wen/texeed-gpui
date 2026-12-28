@@ -39,3 +39,27 @@
     }
   }, true);
 })();
+
+// Each demo session has a separate viewport. Retain the top question and
+// its local offset even when form controls above it change their height.
+window.restoreReadingPosition = key => {
+  const pane = document.querySelector('#reading');
+  const turns = () => Array.from(pane.querySelectorAll('.message'));
+  const top = el => el.getBoundingClientRect().top - pane.getBoundingClientRect().top;
+  const saved = JSON.parse(localStorage.getItem(key + '.position') || 'null');
+  const start = saved && turns()[saved.index];
+  if (start) pane.scrollTop += top(start) + saved.offset;
+  let timer;
+  const save = () => {
+    clearTimeout(timer);
+    const items = turns();
+    const index = Math.max(0, items.findLastIndex(item => top(item) <= 0));
+    if (items[index]) localStorage.setItem(key + '.position',
+      JSON.stringify({index, offset: -top(items[index])}));
+  };
+  pane.addEventListener('scroll', () => {
+    clearTimeout(timer);
+    timer = setTimeout(save, 300);
+  });
+  window.addEventListener('pagehide', save);
+};
