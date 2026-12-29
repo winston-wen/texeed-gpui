@@ -344,6 +344,13 @@ if (action==='serve'){
         console.log('Verified first link opened its original child.');
         db.close();process.exit(0);
     }
+    if(action==='form-aliases'){
+        assert.equal(Turns.length,1);
+        assert.equal(header.Draft,'未发送');
+        assert.deepEqual(Turns[0].texeedFormDraftV1,{'text:same':'single','textarea:same':'multi','radio:same':'a','checkbox:same':'true'});
+        console.log('Verified repeated choices, independent types and unsent draft after reload.');
+        db.close();process.exit(0);
+    }
     if(action==='rich-form'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,'未发送');

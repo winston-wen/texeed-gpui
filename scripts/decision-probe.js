@@ -45,6 +45,32 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
       await page.waitForFunction(()=>JSON.parse(localStorage.getItem('texeed-gpui-form-prototype-v1')||'{}').decision==='用户选择：做推导');
       await page.reload();
       assert.equal(await draft.inputValue(),'继续写主草稿');
+      await page.addInitScript(()=>document.addEventListener('readystatechange',()=>{
+        if(document.readyState!=='interactive')return;
+        scenarios[0].answer='单行 {{text:same}} 同步 {{text:same}}\n\n{{textarea:same}}\n\n{{radio:same:a:甲}} {{radio:same:b:乙}} {{radio:same:a:甲重复}}\n\n{{checkbox:same:复核}} {{checkbox:same:再复核}}';
+      }));
+      await page.reload();
+      const choice=page.locator('fieldset input[type=radio]');
+      const selected=()=>choice.evaluateAll(items=>items.map(item=>item.checked));
+      await choice.first().click();
+      assert.deepEqual(await selected(),[true,false,true]);
+      await choice.nth(1).click();
+      assert.deepEqual(await selected(),[false,true,false]);
+      await choice.last().click();
+      const single=page.locator('input[name="text:same"]');
+      await single.first().fill('single');
+      await page.locator('textarea[name="textarea:same"]').fill('multi');
+      await page.locator('input[name="checkbox:same"]').first().check();
+      await page.reload();
+      assert.deepEqual(await selected(),[true,false,true]);
+      assert.equal(await single.last().inputValue(),'single');
+      assert.equal(await page.locator('textarea[name="textarea:same"]').inputValue(),'multi');
+      assert.equal(await page.locator('input[name="checkbox:same"]').last().isChecked(),true);
+      assert.equal(await draft.inputValue(),'继续写主草稿');
+      await page.screenshot({path:resolve(out,'aliases-'+colorScheme+'.png')});
+      await page.getByRole('button',{name:'确认并继续'}).click();
+      const saved=await page.evaluate(()=>JSON.parse(localStorage.getItem('texeed-gpui-form-prototype-v1')).saved[0]);
+      assert.deepEqual(saved,{'radio:same':'a','text:same':'single','textarea:same':'multi','checkbox:same':'true'});
       await context.close();
       console.log(colorScheme,'modeless question, feedback, close, choice and main draft verified');
     }

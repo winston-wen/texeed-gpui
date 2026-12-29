@@ -339,9 +339,14 @@ impl Section<'_> {
             out = out.children(self.fragment(pos..c.range.start, table.is_some(), cx));
             let start = j;
             j += 1;
+            // RadioGroup selects one index. Split before a repeated option
+            // so every occurrence can reflect the same stored value.
             while c.kind() == "radio"
                 && j < items.len()
                 && items[j].key == c.key
+                && !items[start..j]
+                    .iter()
+                    .any(|prev| prev.option == items[j].option)
                 && self.segment.text[items[j - 1].range.end..items[j].range.start]
                     .trim()
                     .is_empty()

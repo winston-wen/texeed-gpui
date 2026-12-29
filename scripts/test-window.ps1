@@ -4113,6 +4113,23 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Start-Sleep -Milliseconds 510
         Save-Frame "$Probe-after"
     }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'aliases'){
+        Save-Frame aliasStart
+        Send-WindowClick 399 321
+        Send-WindowClick 438 679
+        Save-Frame otherValue
+        Send-WindowClick 446 321
+        Send-WindowClick 347 351
+        Send-WindowClick 438 679
+        Save-Frame sharedValue
+        Send-WindowClick 439 190
+        Send-ChatText 'single'
+        Send-WindowClick 419 245
+        Send-ChatText 'multi'
+        Send-WindowClick 438 679
+        Start-Sleep -Milliseconds 650
+        Save-Frame syncedFields
+    }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'conflict'){
         Send-Pointer 0x200 0 705 244
         Start-Sleep -Milliseconds 1250
@@ -6230,6 +6247,17 @@ f'(x)&=2x
 最后一段保持原位。
 "@;texeedFormProtocolVersion=1})
         }
+        if($Probe -eq 'aliases'){
+            $turns=@(@{Id='t1';Question='同名字段';Answer=@"
+单行 {{text:same}} 同步 {{text:same}}
+
+{{textarea:same}}
+
+{{radio:same:a:甲}} {{radio:same:b:乙}} {{radio:same:a:甲重复}}
+
+{{checkbox:same:多选甲}} {{checkbox:same:多选重复}}
+"@;texeedFormProtocolVersion=1;texeedFormDraftV1=@{'radio:same'='a'}})
+        }
         if($Probe -in 'base','current'){
             $turns=@(@{Id='t1';Question='题目';Answer=@"
 | 步骤 | 结果 |
@@ -6497,6 +6525,23 @@ f'(x)&=2x
     }
     if($Scene -eq 'unlock'){
         & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -eq 'aliases'){
+            & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe alias-return
+            foreach($x in .288,.330,.368){
+                Compare-Region aliasStart otherValue $x .414 .012 .017 $false
+                Compare-Region aliasStart sharedValue $x .414 .012 .017
+            }
+            foreach($x in .288,.350){
+                Compare-Region aliasStart sharedValue $x .452 .012 .017 $false
+            }
+            foreach($x in .330,.49){
+                Compare-Region sharedValue syncedFields $x .241 .065 .023 $false
+            }
+            Compare-Region syncedFields restored .285 .227 .33 .247
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state form-aliases
+            if($LASTEXITCODE){throw 'Shared form values changed on reload'}
+            return
+        }
         if($Probe -in 'base','current','reread'){return}
         if($Probe -eq 'rich'){
             Compare-Region rich columns .31 .50 .47 .09 $false

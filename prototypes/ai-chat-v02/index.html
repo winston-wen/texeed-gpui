@@ -229,18 +229,20 @@ draft.onkeydown=e=>{
   }
 };
 function end(){state.ended=true;save();render()}
+const answerKey=el=>el.dataset.answerKey||el.name;
 function oldAnswers(body,values){
+  const typed=new Set(Object.keys(values));
   const controls=[...body.elements].filter(e=>e.name.includes(':'));
   for(const c of controls){
-    const [kind,id]=c.name.split(':');
-    if(!Object.hasOwn(values,id)||Object.hasOwn(values,c.name))continue;
+    const name=answerKey(c),[kind,id]=name.split(':');
+    if(!Object.hasOwn(values,id)||typed.has(name))continue;
     const old=values[id];
-    if(controls.some(el=>el.name.endsWith(':'+id)&&el.name!==c.name)){
+    if(controls.some(el=>answerKey(el).endsWith(':'+id)&&answerKey(el)!==name)){
       c.title='旧记录的同名不同类型字段有冲突，无法判断旧值归属。请核对。\n保留的旧值：\n'+old;
       document.querySelector('#old-answer').hidden=false;
       continue;
     }
-    values[c.name]=old;
+    values[name]=old;
     if(kind==='checkbox')c.checked=old==='true';
     else if(kind==='radio')c.checked=old===c.value;
     else c.value=old;
@@ -260,16 +262,24 @@ function fields(parent,string,values){
     if(multi)el.rows=3;else el.type=choice?kind:'text';
     if(!choice&&alone)el.className='stretch';
     el.name=name;el.setAttribute('aria-label',label||option||id);
+    if(kind==='radio'){
+      // Each native group may check a single element. Repeated presentations
+      // of a choice keep one logical field in the saved answer.
+      const copy=[...el.form.elements].filter(p=>p!==el&&answerKey(p)===name&&p.value===option).length;
+      if(copy){el.dataset.answerKey=name;el.name=name+'#'+copy}
+    }
     if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
     else el.value=values[name]||'';
     if(multi)numberRows(el);
     el.oninput=()=>{
       values[name]=kind==='checkbox'?String(el.checked):el.value;
       for(const peer of el.form.elements){
-        if(peer.name!==name)continue;
+        if(answerKey(peer)!==name)continue;
         peer.removeAttribute('title');
-        if(peer===el||kind==='radio')continue;
-        if(kind==='checkbox')peer.checked=el.checked;else peer.value=el.value
+        if(peer===el)continue;
+        if(kind==='radio')peer.checked=peer.value===el.value;
+        else if(kind==='checkbox')peer.checked=el.checked;
+        else peer.value=el.value
       }
       status();save()
     };
@@ -377,7 +387,7 @@ function card(item,index){
   if(item.wait&&!body.disabled){
     const actions=make('aside','等待你确认答案',form);
     const send=make('button','确认并继续',actions);send.type='submit';
-    const check=()=>{send.disabled=[...body.elements].some(el=>el.type!=='checkbox'&&!String(values[el.name]??'').trim())};
+    const check=()=>{send.disabled=[...body.elements].some(el=>el.type!=='checkbox'&&!String(values[answerKey(el)]??'').trim())};
     check();form.oninput=check;
     button(actions,'结束本轮',end);
     form.onsubmit=e=>{e.preventDefault();if(send.disabled)return;state.saved.push(structuredClone(values));state.step++;save();render()};
