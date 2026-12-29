@@ -314,6 +314,7 @@ impl Workspace {
         let markdown = storage::markdown(&tab.doc.path);
         let previous_focus = tab.editor.read(cx).focus_handle(cx);
         let caps = tab.editor.read(cx).context_menu_capabilities();
+        let (can_undo, can_redo) = tab.editor.read(cx).replay_available();
         let mut ranges = selections(tab, cx);
         let cells = target
             .and_then(|t| t.ranges(tab))
@@ -412,8 +413,8 @@ impl Workspace {
             }
             menu = menu.separator();
             for (label, key, enabled) in [
-                ("撤销", "ctrl-z", caps.is_editable()),
-                ("重做", "ctrl-y", caps.is_editable()),
+                ("撤销", "ctrl-z", can_undo),
+                ("重做", "ctrl-y", can_redo),
                 ("剪切", "ctrl-x", caps.is_editable() && caps.has_selection()),
                 ("复制", "ctrl-c", caps.has_selection()),
                 ("粘贴", "ctrl-v", caps.is_editable()),
@@ -430,15 +431,37 @@ impl Workspace {
                     menu = menu.separator()
                 }
                 let host = owner.clone();
-                menu = menu.item(PopupMenuItem::new(label).disabled(!enabled).on_click(
-                    move |_, w, cx| {
-                        let host = host.clone();
-                        w.defer(cx, move |w, cx| {
-                            let _ = host.update(cx, |ws, cx| ws.activate(Key::Source(i), w, cx));
-                            w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
-                        })
-                    },
-                ))
+                // Multiple bindings can resolve to the same action. Show the
+                // original menu gesture and dispatch that same keystroke.
+                let item = if key == "delete" {
+                    PopupMenuItem::new(label)
+                } else {
+                    PopupMenuItem::element(move |_, _| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .justify_between()
+                            .w_full()
+                            .min_w(px(116.))
+                            .child(label)
+                            .child(
+                                gpui_component::kbd::Kbd::new(Keystroke::parse(key).unwrap())
+                                    .p_0()
+                                    .flex_nowrap()
+                                    .border_0()
+                                    .bg(gpui::transparent_white()),
+                            )
+                    })
+                    .accessibility_label(label)
+                }
+                .disabled(!enabled);
+                menu = menu.item(item.on_click(move |_, w, cx| {
+                    let host = host.clone();
+                    w.defer(cx, move |w, cx| {
+                        let _ = host.update(cx, |ws, cx| ws.activate(Key::Source(i), w, cx));
+                        w.dispatch_keystroke(Keystroke::parse(key).unwrap(), cx);
+                    })
+                }))
             }
             if let Some(t) = code.as_ref() {
                 return t.menu(menu, owner.clone());

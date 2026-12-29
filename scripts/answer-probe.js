@@ -5,6 +5,12 @@ function fill(id,value){
     field.value=value;field.dispatchEvent(new Event("input",{bubbles:true}))
 }
 try {
+    const gutter=draft.parentElement.querySelector('pre');
+    check(!draft.value&&gutter.textContent==='123','empty gutter');
+    draft.value='x'.repeat(240);draft.dispatchEvent(new Event('input'));
+    check(gutter.children.length===1&&gutter.firstChild.offsetHeight>=66,'wrapped line numbering');
+    draft.value='';draft.dispatchEvent(new Event('input'));
+    check(gutter.textContent==='123','numbering after reset');
     currency.checked=true;currency.dispatchEvent(new Event('change'));
     const type=(field,inputType)=>field.dispatchEvent(new InputEvent('beforeinput',{data:'￥x£',inputType,bubbles:true,cancelable:true}));
     check(type(draft,'insertFromPaste'),'paste changed');

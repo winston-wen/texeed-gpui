@@ -36,6 +36,14 @@ header button{float:right;padding:0 8px}#ask{margin-right:14px}
 @media(prefers-color-scheme:light){.tab-lamp{--dot:#1a7f37}}
 @media(prefers-reduced-motion:reduce){.tab-lamp{animation:tabBlink 1s steps(1) infinite}}
 @keyframes tabBlink{50%{background:transparent}}
+textarea,input{caret-color:#62e5ff}
+@media(prefers-color-scheme:light){textarea,input{caret-color:#005fcc}}
+.numbered{display:grid;grid-template-columns:42px minmax(0,1fr);position:relative;overflow:hidden;border:1px solid var(--line);border-radius:5px;background:var(--bg);font:15px/22px "Sarasa Mono SC",monospace}
+.numbered textarea{grid-column:2;min-height:74px;max-height:184px;border:0;outline:0;background:transparent;border-radius:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.numbered pre{margin:0;position:absolute;inset:0 auto 0 0;width:42px;color:var(--muted);font:inherit;padding:4px 8px 4px 0;text-align:right;overflow:hidden}
+.numbered:focus-within pre{background:var(--code)}
+.numbered i{display:block;font:inherit}
+.numbered .measure{position:absolute;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;tab-size:8}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　<span class="tab-lamp" aria-label="等待确认答案" hidden></span><span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>
@@ -111,7 +119,40 @@ function levels(){
 levels();
 function choose(){Object.assign(state,{permission:perm.value,model:model.value,effort:effort.value});save()}
 model.onchange=()=>{levels();choose()};effort.onchange=perm.onchange=choose;
+// Keep visual rows out of the value submitted by each textarea.
+function numberRows(field){
+  const frame=document.createElement('div');
+  frame.className='numbered';
+  field.replaceWith(frame);frame.append(field);
+  const numbers=make('pre','',frame),measure=make('div','',frame);
+  numbers.ariaHidden=measure.ariaHidden='true';
+  measure.className='measure';
+  function sync(){
+    const width=field.clientWidth-18;
+    if(width<1)return;
+    measure.style.width=width+'px';
+    const lines=field.value.split('\n');
+    const fragments=lines.map(line=>document.createTextNode(line||' '));
+    measure.replaceChildren(...fragments.map(fragment=>{
+      const row=document.createElement('i');row.append(fragment);return row
+    }));
+    const heights=Array.from(measure.children,row=>Math.max(22,row.offsetHeight));
+    const rows=heights.reduce((a,b)=>a+b,0)/22;
+    for(let i=rows;i<3;i++)heights.push(22);
+    numbers.replaceChildren(...heights.map((height,i)=>{
+      const row=document.createElement('i');row.textContent=String(i+1);row.style.height=height+'px';return row
+    }));
+    measure.replaceChildren();
+    numbers.scrollTop=field.scrollTop;
+  }
+  field.addEventListener('input',sync);
+  field.addEventListener('scroll',()=>numbers.scrollTop=field.scrollTop);
+  new ResizeObserver(sync).observe(field);
+  sync();
+  return sync
+}
 draft.value=state.draft;
+const numberDraft=numberRows(draft);
 const notice=document.querySelector('#notice');
 function waiting(){return !state.ended&&scenarios[state.step]?.wait&&!state.draft.trim()}
 function status(){
@@ -139,6 +180,7 @@ function fields(parent,string,values){
     el.name=name;el.setAttribute('aria-label',label||option||id);
     if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
     else el.value=values[name]||'';
+    if(kind==='textarea')numberRows(el);
     el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;status();save()};
   }
   parent.append(string.slice(at));
@@ -211,7 +253,7 @@ chat.onsubmit=e=>{
   }
   if(practice){state.saved.push(structuredClone(values));state.step++}
   state.history.push(state.draft.trim()||'提交填写的答案');
-  draft.value=state.draft='';markSent();render();reading.scrollTop=reading.scrollHeight
+  draft.value=state.draft='';numberDraft();markSent();render();reading.scrollTop=reading.scrollHeight
 };
 render();
 restoreReadingPosition(key);

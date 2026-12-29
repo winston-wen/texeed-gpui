@@ -274,6 +274,7 @@ impl Row {
                     let e = cx.new(|cx| {
                         EditorState::new(w, cx)
                             .line_number(true)
+                            .reserve_gutter_rows(3)
                             .soft_wrap(true)
                             .default_value(initial)
                     });
@@ -396,6 +397,7 @@ impl Workspace {
             EditorState::new(w, cx)
                 .auto_close(false)
                 .line_number(true)
+                .reserve_gutter_rows(3)
                 .soft_wrap(true)
                 .default_value(text(&b.header(i)["Draft"]).to_string())
         });

@@ -56,3 +56,4 @@ window-capture = ["gpui_platform/test-support"]
 
 [patch.crates-io]
 gpui_platform_windows = { path = "windows/vendor/gpui_platform_windows" }
+gpui-base = { path = "windows/vendor/gpui-base" }

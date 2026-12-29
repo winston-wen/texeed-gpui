@@ -198,7 +198,10 @@ fn main() {
             });
             let weak = view.downgrade();
             #[cfg(feature = "window-capture")]
-            if background && std::env::var("TEXEED_GPUI_CAPTURE").as_deref() == Ok("d3d") {
+            if cfg!(debug_assertions)
+                && (background || std::env::var_os("TEXEED_GPUI_PRIVATE_DESKTOP").is_some())
+                && std::env::var("TEXEED_GPUI_CAPTURE").as_deref() == Ok("d3d")
+            {
                 capture::watch_frame_requests(w, cx, weak.clone());
             }
             let id = w.window_handle();

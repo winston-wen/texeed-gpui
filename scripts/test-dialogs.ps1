@@ -1,6 +1,6 @@
 # Run the real modal pickers on a private desktop. Never switch desktops or
 # inject keyboard input into another application.
-param([switch]$PlacementOnly,[switch]$ExportOnly)
+param([switch]$PlacementOnly,[switch]$ExportOnly,[switch]$CaretOnly)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=(Resolve-Path "$root/target/debug/texeed-gpui.exe").Path
@@ -37,6 +37,15 @@ public static class PickerTest {
     [StructLayout(LayoutKind.Sequential)] struct GUI {public uint size,flags;public IntPtr active,focus,capture,owner,move,caret;public Rect bounds;}
     [DllImport("user32")] static extern bool GetGUIThreadInfo(int thread,ref GUI info);
     [DllImport("user32")] static extern bool GetClientRect(IntPtr w,out Rect bounds);
+    public static int CaretWidth(byte[] rgba,int width){
+        int count=0,max=0;
+        for(int i=0;i<rgba.Length;i+=4){
+            if(i%(width*4)==0)count=0;
+            if(rgba[i]==98 && rgba[i+1]==229 && rgba[i+2]==255)max=Math.Max(max,++count);
+            else count=0;
+        }
+        return max;
+    }
     public static int Width(IntPtr w){Rect bounds;GetClientRect(w,out bounds);return bounds.right;}
     [StructLayout(LayoutKind.Sequential)] struct XY {public int x,y;}
     [DllImport("user32")] static extern bool ClientToScreen(IntPtr w,ref XY pt);
@@ -98,6 +107,46 @@ function Wait-PickerWindow([string]$Title){
 }
 try{
     $env:TEXEED_GPUI_HOME=$dir
+    if($CaretOnly){
+        $private=$env:TEXEED_GPUI_PRIVATE_DESKTOP
+        $capture=$env:TEXEED_GPUI_CAPTURE
+        $env:TEXEED_GPUI_PRIVATE_DESKTOP='1'
+        $env:TEXEED_GPUI_CAPTURE='d3d'
+        $id=$env:TEXEED_GPUI_CAPTURE_ID
+        $env:TEXEED_GPUI_CAPTURE_ID=[guid]::NewGuid().ToString()
+        $event=[Threading.EventWaitHandle]::new($false,'AutoReset',"Local\TeXeed-GPUI-$env:TEXEED_GPUI_CAPTURE_ID")
+        try{
+            $project=Join-Path $dir 'cursor'
+            New-Item -ItemType Directory $project|Out-Null
+            $file=Join-Path $project 'entry.tex'
+            [IO.File]::WriteAllText($file,'')
+            '{"LivePreview":false}'|Set-Content "$dir/settings.json"
+            $proc=[Diagnostics.Process]::GetProcessById([PickerTest]::Start($name,$exe,$dir,$file))
+            [void]$proc.Handle
+            $main=Wait-PickerWindow 'cursor — TeXeed'
+            Start-Sleep -Milliseconds 2100
+            $file="$dir/capture.rgba"
+            $samples=foreach($i in 1..16){
+                [void]$event.Set()
+                for($t=0;$t -lt 200 -and !(Test-Path $file);$t++){Start-Sleep -Milliseconds 10}
+                $width=[PickerTest]::CaretWidth([IO.File]::ReadAllBytes($file),[PickerTest]::Width($main))
+                Remove-Item -LiteralPath $file
+                $width
+                Start-Sleep -Milliseconds 96
+            }
+            $expected=[Math]::Round(3*[PickerTest]::GetDpiForWindow($main)/96)
+            "Caret widths $samples. Expected 0 and $expected."
+            if(0 -notin $samples -or $expected -notin $samples -or ($samples|Where-Object {$_ -ne 0 -and $_ -ne $expected})){throw 'Unexpected cursor width or blink'}
+            [void][PickerTest]::PostMessage($main,16,0,0)
+            if(!$proc.WaitForExit(5000) -or $proc.ExitCode -ne 0){throw 'Cursor test failed to close'}
+            return
+        }finally{
+            $env:TEXEED_GPUI_CAPTURE_ID=$id
+            $env:TEXEED_GPUI_PRIVATE_DESKTOP=$private
+            $env:TEXEED_GPUI_CAPTURE=$capture
+            $event.Dispose()
+        }
+    }
     if($ExportOnly){
         $project=Join-Path $dir 'export'
         New-Item -ItemType Directory $project | Out-Null

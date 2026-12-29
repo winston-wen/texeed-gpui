@@ -50,6 +50,7 @@ impl Palette {
     pub fn install(def: themes::Definition, cx: &mut App) -> Self {
         let p = Self::read(&def);
         let dark = def.dark;
+        let current_line = def.colors["CurrentLine"];
         cx.set_global(crate::markdown::ink::Colors::new(&def));
         cx.set_global(def);
         Theme::change(
@@ -93,11 +94,13 @@ impl Palette {
             let style = &mut std::sync::Arc::make_mut(&mut t.highlight_theme).style;
             style.editor_background = Some(p.bg);
             style.editor_foreground = Some(p.editor);
-            style.editor_active_line = Some(p.code);
-            style.editor_gutter_background = Some(p.bg);
+            style.editor_active_line = Some(current_line);
+            style.editor_gutter_background = Some(p.code);
             style.editor_line_number = Some(p.muted);
             style.editor_active_line_number = Some(p.ink);
             t.caret = p.caret;
+            t.cursor_blink =
+                gpui_base::input::CursorBlink::blinking(std::time::Duration::from_millis(250));
             t.selection = p.selected;
             t.muted = p.code;
         });

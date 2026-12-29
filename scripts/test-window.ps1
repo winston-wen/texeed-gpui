@@ -1,4 +1,4 @@
-param([ValidateSet('tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -174,7 +174,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -368,6 +368,11 @@ Next paragraph
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'caret'){
+        $file=Join-Path $project 'caret.tex'
+        $config.LivePreview=$false
+        [IO.File]::WriteAllText($file,'')
     }
     if($Scene -eq 'tabbar'){
         $file=Join-Path $project 'first.md'
@@ -1220,6 +1225,29 @@ try{
             Send-Pointer 0x205 0 $x $b
             Save-Frame "$Probe-$dir-idle"
         }
+    }
+    if($Scene -eq 'caret'){
+        function Show-CodePopup([string]$name){
+            Send-Pointer 0x200 0 455 148
+            Send-Pointer 0x204 2 455 148
+            Send-Pointer 0x205 0 455 148
+            Start-Sleep -Milliseconds 410
+            Save-Frame $name
+        }
+        Show-CodePopup 'empty'
+        Send-WindowKey 27
+        Send-WindowClick 421 92
+        Send-ChatText 'AB'
+        foreach($n in 1..4){Save-Frame "focus$n"}
+        Show-CodePopup 'written'
+        Send-WindowClick 502 202
+        Save-Frame 'undone'
+        Show-CodePopup 'afterUndo'
+        Send-WindowClick 502 230
+        Save-Frame 'redone'
+        Show-CodePopup 'afterRedo'
+        Send-WindowClick 502 202
+        $sourceSaved=$true
     }
     if($Scene -eq 'tabbar'){
         function Read-Strip([string]$name){
@@ -4018,7 +4046,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
@@ -4083,6 +4111,19 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
+}
+if($Scene -eq 'caret'){
+    # Each operation must change just the enabled entries and leave geometry stable.
+    Compare-Region empty written .395 .253 .025 .023 $false
+    Compare-Region empty written .395 .292 .025 .022
+    Compare-Region empty afterUndo .395 .253 .025 .023
+    Compare-Region empty afterUndo .395 .292 .025 .022 $false
+    Compare-Region written afterRedo .395 .253 .025 .06
+    Compare-Region empty afterUndo .294 .107 .029 .025
+    Compare-Region empty written .294 .107 .029 .025 $false
+    Compare-Region written afterRedo .294 .107 .029 .025
+    Compare-Region focus1 written .258 .23 .028 .65 $false
+    Compare-Region focus1 written .31 .23 .03 .65
 }
 if($Scene -eq 'keyboard' -and $Probe -eq 'hints'){
     Compare-Region typesetting liveHint 0.29 0.26 0.11 0.018 $false
