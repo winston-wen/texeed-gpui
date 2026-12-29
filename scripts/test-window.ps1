@@ -829,6 +829,16 @@ function Invoke-OwnedWindow([string]$Kind,[scriptblock]$Action){
         Start-Sleep -Milliseconds 430
     }
 }
+function Save-TestFields([string]$Name){
+    Add-Type -AssemblyName UIAutomationClient
+    $window=[System.Windows.Automation.AutomationElement]::FromHandle($hwnd)
+    Start-Sleep -Milliseconds 350
+    $fields=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
+    $fields|ForEach-Object {
+        $a=$_.Current
+        [pscustomobject]@{Name=$a.Name;Role=$a.ControlType.ProgrammaticName;Hint=$a.HelpText;Id=$a.AutomationId}
+    }|ConvertTo-Json -Depth 3|Set-Content "$fixture/$Name.json"
+}
 function Send-ChatText([string]$Text){
     foreach($ch in $Text.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
     Start-Sleep -Milliseconds 380
@@ -4242,6 +4252,10 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame expanded
         Copy-Item "$fixture/expanded.png" "$fixture/$Probe-expanded.png" -Force
     }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'graded-fields'){
+        Save-TestFields info
+        Save-Frame annotatedFields
+    }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'aliases'){
         Save-Frame aliasStart
         Send-WindowClick 399 321
@@ -4589,7 +4603,8 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowClick 1160 735
         Start-Sleep -Milliseconds 500
         Save-Frame 'graded'
-        Send-Pointer 0x200 0 560 218
+        Save-TestFields initialGrade
+        Send-Pointer 0x200 0 553 218
         Start-Sleep -Milliseconds 900
         Save-Frame 'comment'
         Send-WindowClick 415 224
@@ -4597,6 +4612,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowKey 8
         Send-ChatText '4'
         Save-Frame 'revised'
+        Save-TestFields changedGrade
         Send-WindowClick 443 670
         Send-ChatText '下一步'
         Send-WindowClick 1160 735
@@ -6397,6 +6413,28 @@ f'(x)&=2x
         }
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Scene -eq 'unlock' -and $Probe -eq 'graded-fields'){
+        $values=@{'text:item'='甲';'textarea:item'='乙';'radio:item'='a';'checkbox:item'='true'}
+        $files=@{item=@('实验记录.txt')}
+        $record=@{ReplyId='r2';SubmissionId='r2';Values=$values;Attachments=$files;Fields=@{
+            'text:item'=@{Result='correct';Comment='两处同步'}
+            'textarea:item'=@{Result='incorrect';Comment='补充依据'}
+            'radio:item'=@{Result='correct';Comment='方向正确'}
+            'checkbox:item'=@{Result='uncertain';Comment='核实条件'}
+            'file:item'=@{Result='incorrect';Comment='检查单位'}
+        }}
+        $chat.Turns=@(@{Id='t1';Question='判题';Answer=@"
+一 {{text:item}} 二 {{text:item}}
+
+{{textarea:item}}
+
+{{radio:item:a:向东}} {{radio:item:b:向西}} {{checkbox:item:条件}}
+
+{{file:item:资料}}
+"@;texeedFormProtocolVersion=1;texeedFormDraftV1=$values
+         texeedFormGradingV1=@{Version=1;Reopened=$true;Invalidated=@();Records=@($record)}
+        },@{Id='r2';Question='请批改';Answer='请核对。';texeedFormSubmissionsV1=@(@{TurnId='t1';Values=$values;Attachments=$files})})
+    }
     if($Scene -eq 'unlock' -and $Probe -in 'ownline','numbers'){
         $chat.Turns=@(@{Id='t1';Question='材料';Answer=@"
 前文保留
@@ -6709,6 +6747,20 @@ f'(x)&=2x
             if($LASTEXITCODE){throw "Fields changed after reopening $Probe"}
             return
         }
+        if($Probe -eq 'graded-fields'){
+            $fields=Get-Content "$fixture/info.json" -Raw|ConvertFrom-Json
+            foreach($check in @(
+                @('Edit',2,'^item，AI 判定为正确\s+两处同步$'),
+                @('Edit',1,'^item，AI 判定为错误\s+补充依据$'),
+                @('RadioButton',2,'^向[东西]，本题上次作答，AI 判定为正确\s+方向正确$'),
+                @('CheckBox',1,'^条件，AI 判定为待核实\s+核实条件$'),
+                @('Button',1,'^资料 .*上次提交 1 项，AI 判定为错误\s+检查单位$')
+            )){
+                $found=@($fields|Where-Object {$_.Role -eq "ControlType.$($check[0])" -and $_.Name -match $check[2]})
+                if($found.Count -ne $check[1]){throw "Unexpected grade metadata for $check"}
+            }
+            return
+        }
         if($Probe -eq 'uploads'){
             & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe upload-return
             return
@@ -6964,6 +7016,16 @@ if($Scene -eq 'models' -and !$Restore){
 if($Scene -eq 'grade' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state grade
     if($LASTEXITCODE){throw 'Grading did not match the submission'}
+    $first=Get-Content "$fixture/initialGrade.json" -Raw|ConvertFrom-Json
+    $changed=Get-Content "$fixture/changedGrade.json" -Raw|ConvertFrom-Json
+    if(!($first.Name -match '^sum，AI 判定为错误\s+试着把两对物品放在一起。$') -or
+        !($changed.Name -contains 'sum') -or ($changed.Name -match '试着把两对物品放在一起')){
+        throw 'Text answer feedback missing or stale in Windows UI Automation'
+    }
+    foreach($items in $first,$changed){
+        if(!($items.Name -match '^3 是奇数，AI 判定为正确\s+3 是奇数。$')){throw 'Independent checkbox feedback lost'}
+    }
+    Compare-Region graded comment .485 .320 .115 .049 $false
     Compare-Region graded revised 0.459 0.272 0.016 0.03 $false
     Compare-Region graded revised 0.357 0.32 0.015 0.026
     & $PSCommandPath -Scene grade -WaitMs 950 -Restore $state -LightTheme:$LightTheme

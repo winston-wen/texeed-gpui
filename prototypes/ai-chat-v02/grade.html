@@ -40,10 +40,15 @@ function render(){
   $('#open').hidden=!data.locked
   $('#grade').disabled=$('#discuss').disabled=data.locked
   for(const mark of document.querySelectorAll('output')){
-    const m=data.marks[mark.getAttribute('for')]
+    const id=mark.getAttribute('for'),field=document.getElementById(id)
+    const m=data.marks[id]
+    const result={'✓':'正确','✕':'错误','?':'待核实'}[m?.symbol]
+    mark.id='mark-'+id
     mark.textContent=m?.symbol||''
-    mark.title=m?.note||''
+    mark.title=m?['AI 判定为'+result,m.note].filter(Boolean).join('\n'):''
     mark.setAttribute('aria-label',mark.title)
+    if(m)field.setAttribute('aria-describedby',mark.id)
+    else field.removeAttribute('aria-describedby')
   }
   $('article').replaceChildren()
   for(const r of data.log){

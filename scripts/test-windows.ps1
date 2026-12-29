@@ -35,7 +35,7 @@ try {
             & "$PSScriptRoot/test-window.ps1" -Scene pages -Probe track -WaitMs 5500 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light -Probe conflict | Format-List
-            foreach($probe in 'aliases','numbers','ownline'){
+            foreach($probe in 'aliases','numbers','ownline','graded-fields'){
                 & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1900 -LightTheme:$light -Probe $probe | Format-List
             }
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light -Probe rich | Format-List

@@ -118,9 +118,24 @@ impl Section<'_> {
         };
         let disabled = row.form.locked || segment.frozen.is_some();
         let start = c.range.start;
+        // The components expose their accessible names to UI Automation.
+        // A sibling symbol and its mouse tooltip are not read with the field.
+        let feedback = segment
+            .frozen
+            .is_none()
+            .then(|| row.form.feedback.get(&c.key))
+            .flatten();
+        let describe = |label: &str| match feedback {
+            Some((_, detail)) if c.kind() == "radio" => format!("{label}，本题上次作答，{detail}"),
+            Some((_, detail)) => format!("{label}，{detail}"),
+            None => label.to_owned(),
+        };
         let widget = match c.kind() {
             "checkbox" => Checkbox::new(("check", start))
                 .label(c.label.clone())
+                .when(feedback.is_some(), |check| {
+                    check.accessibility_label(describe(&c.label))
+                })
                 .checked(value == "true")
                 .disabled(disabled)
                 .on_change(cx.listener(move |this, on: &bool, w, cx| {
@@ -129,9 +144,13 @@ impl Section<'_> {
                 .into_any_element(),
             "radio" => {
                 let options = group.iter().map(|o| o.option.clone()).collect::<Vec<_>>();
-                let radios = group
-                    .iter()
-                    .map(|o| Radio::new(("option", o.range.start)).label(o.label.clone()));
+                let radios = group.iter().map(|o| {
+                    Radio::new(("option", o.range.start))
+                        .label(o.label.clone())
+                        .when(feedback.is_some(), |radio| {
+                            radio.accessibility_label(describe(&o.label))
+                        })
+                });
                 RadioGroup::horizontal(("options", start))
                     .selected_index(options.iter().position(|v| v == value))
                     .disabled(disabled)
@@ -176,6 +195,9 @@ impl Section<'_> {
                     hover.push(files.join("\n"))
                 }
                 let button = Button::new(("files", start))
+                    .when(feedback.is_some(), |button| {
+                        button.accessibility_label(describe(&label))
+                    })
                     .small()
                     .label(label)
                     .disabled(disabled)
@@ -209,19 +231,17 @@ impl Section<'_> {
                     .when(!stretch, |d| d.w(px(138.)).max_w_full())
                     .child(
                         Input::new(e)
-                            .aria_label(c.id().to_owned())
+                            .aria_label(describe(c.id()))
                             .readonly(disabled),
                     )
                     .into_any_element(),
                 Field::Multi(e) => editor(e, cx)
-                    .aria_label(c.id().to_owned())
+                    .aria_label(describe(c.id()))
                     .readonly(disabled)
                     .into_any_element(),
             },
         };
-        let widget = if segment.frozen.is_none()
-            && let Some((mark, detail)) = row.form.feedback.get(&c.key)
-        {
+        let widget = if let Some((mark, detail)) = feedback {
             let detail = detail.clone();
 
             h_flex()
