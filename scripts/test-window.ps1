@@ -1,8 +1,13 @@
-param([ValidateSet('spanselect','invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('menumap','spanselect','invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'menumap'){
+    if($Probe -notin 'welcome','tex','md'){throw 'Unknown menu scenario'}
+    $fixture+="-$Probe"
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+}
 if($Scene -eq 'marks' -and $Probe -eq 'emoji'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'caret' -and $Probe -in 'emoji','emoji-md'){
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
@@ -206,6 +211,18 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
+if($Scene -eq 'menumap'){
+    Set-Content "$fixture/menu-test" $Probe
+    $config.LivePreview=$false
+    $config.WordWrap=$true
+    if($Probe -ne 'welcome'){
+        $project=Join-Path $fixture 'project'
+        New-Item $project -ItemType Directory -Force|Out-Null
+        $file=Join-Path $project "main.$Probe"
+        if($Probe -eq 'md'){Set-Content $file '# 测试文稿'}else{Copy-Item "$root/windows/assets/new.tex" $file}
+        $startArgs.ArgumentList='"'+$file+'"'
+    }
+}
 if($Scene -in @('spanselect','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
@@ -572,7 +589,7 @@ v=\frac{s}{t}\label{speed}\tag{1}$$
         $config.LivePreview=$false
     }
     $startArgs.ArgumentList='"'+$file+'"'
-}elseif($Scene -ne 'welcome'){
+}elseif($Scene -notin 'welcome','menumap'){
     $config.RecentProjects=@("$fixture/main.tex","$fixture/notes/note.md")
 }
 $state=if($Restore){$Restore}else{Join-Path $fixture ("state-"+[Guid]::NewGuid().ToString('N'))}
@@ -840,6 +857,44 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Scene -eq 'cache' -and $Restore){Save-Frame $Probe}elseif($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'menumap'){
+        function Read-MenuState([string]$Name){
+            Send-WindowKey 123
+            $file=Join-Path $fixture 'menu.json'
+            for($n=0;$n -lt 60 -and !(Test-Path $file);$n++){Start-Sleep -Milliseconds 50}
+            Move-Item -LiteralPath $file -Destination "$fixture/$Name.json" -Force
+        }
+        if($Restore){Read-MenuState chats}else{
+            Read-MenuState normal
+            if($Probe -eq 'md'){
+                Send-WindowKey 112
+                Read-MenuState locked
+                Send-WindowKey 114
+                Read-MenuState blocked
+                Send-WindowKey 113
+                Send-WindowKey 114
+                Read-MenuState source
+                Send-WindowKey 114
+                Read-MenuState restored
+            }
+            Send-WindowKey 115
+            Read-MenuState wrap
+            if($Probe -eq 'tex'){
+                Send-WindowKey 117
+                Read-MenuState sidebar
+                Set-Content "$fixture/hold-preview" 'hold'
+                try{
+                    Send-WindowKey 116
+                    Start-Sleep -Milliseconds 350
+                    Read-MenuState compiling
+                }finally{Remove-Item -LiteralPath "$fixture/hold-preview"}
+                for($n=0;$n -lt 60;$n++){
+                    Read-MenuState finished
+                    if(!(Get-Content "$fixture/finished.json" -Raw|ConvertFrom-Json).groups[3][1].enabled){break}
+                }
+            }
+        }
+    }
     if($Scene -eq 'help'){
         Send-WindowClick 351 20
         Save-Frame 'menu'
@@ -6511,6 +6566,22 @@ if($Scene -eq 'reading' -and !$Restore){
     & $PSCommandPath -Scene reading -WaitMs 2200 -Restore $state -LightTheme:$LightTheme -Probe return
     Compare-Region still restored 0.27 0.105 0.70 0.60
     Compare-Region other-chat restored-other 0.27 0.105 0.70 0.60
+}
+if($Scene -eq 'menumap' -and !$Restore){
+    if($Probe -eq 'tex'){
+        $id=(Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1).BaseName
+        if(!$id){throw "Test layout missing"}
+        $chats=1..7|ForEach-Object {
+            $label=if($_ -eq 7){'12345678901234👩🏽‍💻title'}else{"会话 $_"}
+            @{Id="c$_";Title=$label;Turns=@(@{Id="t$_";Question="问题 $_";Answer="回答 $_";SentAt=('2026-12-{0:00}T12:00:00Z' -f $_)})}
+        }
+        $chats+=@{Id='pending';Title='未发送';Draft='草稿';Turns=@()}
+        New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
+        @{ActiveConversationId='c7';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+        & $PSCommandPath -Scene menumap -Probe tex -WaitMs 2100 -Restore $state -LightTheme:$LightTheme
+    }
+    node "$PSScriptRoot/menu-probe.js" $fixture $Probe $config.ThemeId
+    if($LASTEXITCODE){throw "Main menu state mismatch"}
 }
 if($Scene -eq 'history' -and !$Restore){
     $id=(Get-ChildItem "$state/layouts" -Filter '*.json'|Select-Object -First 1).BaseName

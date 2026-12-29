@@ -1,4 +1,32 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f3"|"f4"|"f5"|"f6"|"f12") && std::path::Path::new("menu-test").is_file() {
+    match k {
+        "f1"|"f2" => {
+            if let Some(tab)=self.editor_tab(){
+                tab.editor.update(cx,|e,cx|e.set_readonly(k=="f1",cx));
+            }
+        }
+        "f3"|"f4"|"f5"|"f6"=>{
+            let binding=match k {"f3"=>"ctrl-/","f4"=>"alt-z","f5"=>"ctrl-enter",_=>"ctrl-b"};
+            w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(binding).unwrap(),cx);});
+        }
+        _=>{
+            let rows=|p| self.rows(p,w.is_fullscreen(),cx).into_iter().map(|r|{
+                serde_json::json!({"title":r.label,"shortcut":r.key,"enabled":r.enabled,"checked":r.checked,
+                    "action":r.cmd.map(|cmd|format!("{cmd:?}"))})
+            }).collect::<Vec<_>>();
+            let detail=serde_json::json!({
+                "titles":TITLES,
+                "groups":(0..TITLES.len()).map(|n|rows(Panel::Group(n))).collect::<Vec<_>>(),
+                "recent":rows(Panel::Recent),
+                "themes":rows(Panel::Themes),
+                "other":rows(Panel::Chats)
+            });
+            std::fs::write("menu.json",serde_json::to_string_pretty(&detail).unwrap()).unwrap();
+        }
+    }
+    cx.stop_propagation();return
+}
 if std::path::Path::new("invert-test").is_file() && matches!(k,"f1"|"f2"|"f3"|"f4"|"f12"){
     match k {
         "f1"=>w.defer(cx,|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-i").unwrap(),cx);}),

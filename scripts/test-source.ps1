@@ -51,6 +51,9 @@ try {
         (Get-FileHash "$root/target/debug/texeed-source-test.exe" -Algorithm SHA256).Hash|Set-Content "$root/target/debug/texeed-source-test.login"
     }
     if($BuildOnly){return}
+    foreach($variant in 'welcome','tex','md'){
+        & "$PSScriptRoot/test-window.ps1" -Scene menumap -Probe $variant -WaitMs 2000 -LightTheme:$LightTheme
+    }
     & "$PSScriptRoot/test-window.ps1" -Scene mention -WaitMs 1800 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe find -WaitMs 1900 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene alt -WaitMs 1800 -Probe keys
