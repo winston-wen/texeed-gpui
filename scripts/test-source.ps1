@@ -64,6 +64,7 @@ try {
     foreach($light in $false,$true){
         & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1750 -Probe rows -LightTheme:$light
         & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1750 -Probe arrows -LightTheme:$light
+        & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1750 -Probe objects -LightTheme:$light
     }
     & "$PSScriptRoot/test-window.ps1" -Scene notes -WaitMs 1800 -LightTheme -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene marks -WaitMs 1800 -LightTheme -Probe keys

@@ -57,6 +57,16 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
    assert.equal(await draft.inputValue(),'未发送');
    await page.locator('#historyButton').click();
    assert.equal(await page.locator('#versions pre').count(),2);
+   await page.keyboard.press('Escape');
+   await right(1);
+   await action('整理这一段').click();
+   await page.keyboard.press('Control+a');
+   await page.keyboard.insertText('前文 \\eqref{a} 和 \\ref{b}。');
+   await page.keyboard.press('Control+a');
+   await page.keyboard.insertText('保留');
+   await page.keyboard.press('Delete');
+   await page.keyboard.insertText('甲');
+   assert.equal(await page.locator('article textarea').inputValue(),'保留\\eqref{a}甲\\ref{b}');
    await ctx.close();
    console.log(colorScheme,'verified paragraph selection and saved history');
   }

@@ -3,7 +3,10 @@
 use super::*;
 use std::ops::Range;
 
-fn keep_ranges(text: &str) -> Vec<Range<usize>> {
+pub(super) fn keep_ranges(text: &str) -> Vec<Range<usize>> {
+    if !text.contains(['$', '\\', '{', '!', '|', '~', '\x60']) {
+        return vec![];
+    }
     use ::markdown::mdast::Node;
     fn walk(node: &Node, ranges: &mut Vec<Range<usize>>) {
         if matches!(
@@ -29,7 +32,15 @@ fn keep_ranges(text: &str) -> Vec<Range<usize>> {
     if let Ok(tree) = ::markdown::to_mdast(text, &::markdown::ParseOptions::gfm()) {
         walk(&tree, &mut ranges)
     }
-    ranges.sort_unstable_by_key(|r| r.start);
+    ranges.sort_unstable_by_key(|r| (r.start, std::cmp::Reverse(r.end)));
+    let mut last = 0;
+    ranges.retain(|r| {
+        if r.start < last || r.is_empty() {
+            return false;
+        }
+        last = r.end;
+        true
+    });
     ranges
 }
 fn reduce(row: &mut Block) {

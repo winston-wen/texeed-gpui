@@ -78,6 +78,28 @@ function remove(i){
  if(draft.length===1)draft[0][1]='';else draft.splice(i,1);
  return i?[i-1,draft[i-1][1].length]:[0,0]
 }
+// Plain demo paragraphs store Markdown. Protect complete references even
+// when only one displayed character falls inside the selection.
+function objects(v){
+ return Array.from(v.matchAll(/\\(?:eqref|ref)\{[^}\r\n]+\}|\{\{[^}\r\n]+\}\}|\x60[^\x60]+\x60|!\[[^\]]*\]\([^)]*\)/g),m=>[m.index,m.index+m[0].length,m[0]])
+}
+function replaceRange(i,start,end,insert){
+ const v=draft[i][1];
+ let retained='';
+ for(const [a,b,t] of objects(v)){
+  if(a>=end||b<=start)continue;
+  if(start===end){start=end=b;break}
+  start=Math.min(start,a);end=Math.max(end,b);retained+=t
+ }
+ change(i,start,()=>{
+  const next=insert.replace(/\r\n?/g,'\n').split('\n');
+  next[0]=v.slice(0,start)+next[0];
+  const caret=next.at(-1).length;
+  next[next.length-1]+=retained+v.slice(end);
+  draft.splice(i,1,...next.map((t,n)=>[n?0:draft[i][0],t]));
+  return [i+next.length-1,caret]
+ })
+}
 let picked=null;
 function togglePick(){
  picked=picked?null:new Set();draw();$('article').focus({preventScroll:true})
@@ -104,7 +126,10 @@ function menu(ev,i,p){
   if(picked){
    const del=button('删除所选 '+picked.size+' 段',()=>{
     if(!picked?.size)return;
-    record(i,0);draft=draft.filter((_,n)=>!picked.has(n));if(!draft.length)draft=[[0,'']];
+    record(i,0);draft=draft.flatMap(([l,v],n)=>{
+     if(!picked.has(n))return [[l,v]];
+     const keep=objects(v).map(a=>a[2]).join('');return keep?[[l,keep]]:[]
+    });if(!draft.length)draft=[[0,'']];
     picked=null;persist();draw();$('article').focus({preventScroll:true})
    });
    del.disabled=!picked.size;m.append(del)
@@ -137,7 +162,14 @@ function draw(k=-1,p=0){
   if(i===k){
    if(level)part.append(el('b','#'.repeat(level)+' '));
    const box=el('textarea','');box.rows=1;box.value=text;part.append(box);
-   box.onbeforeinput=()=>{if(group!==i){record(i,box.selectionStart);group=i}};
+   box.onpaste=e=>{const v=e.clipboardData.getData('text/plain');if(v){e.preventDefault();replaceRange(i,box.selectionStart,box.selectionEnd,v)}};
+   box.onbeforeinput=e=>{
+    let start=box.selectionStart,end=box.selectionEnd;
+    if(e.cancelable&&!e.isComposing&&objects(box.value).some(([a,b])=>a<end&&start<b)){
+     e.preventDefault();replaceRange(i,start,end,e.data||'');return
+    }
+    if(group!==i){record(i,start);group=i}
+   };
    box.oninput=()=>{draft[i][1]=box.value;persist()};
    box.oncontextmenu=e=>menu(e,i,box.selectionStart);
    box.onkeydown=e=>{
@@ -147,7 +179,11 @@ function draw(k=-1,p=0){
      e.preventDefault();if(e.key==='s')finish(true);else if(e.key==='z')jump(undo,redo,i,start);else jump(redo,undo,i,start);return
     }
     if(e.key==='Escape'){e.preventDefault();draw();return}
-    if(e.key==='Enter'){e.preventDefault();change(i,start,()=>{draft[i][1]=v.slice(0,start);draft.splice(i+1,0,[0,v.slice(end)]);return [i+1,0]});return}
+    if(e.key==='Enter'){e.preventDefault();replaceRange(i,start,end,'\n');return}
+    if(start===end&&(e.key==='Delete'||e.key==='Backspace')){
+     const back=e.key==='Backspace',pos=start-(back?1:0),obj=objects(v).find(([a,b])=>a<=pos&&pos<b);
+     if(obj){e.preventDefault();const at=obj[back?0:1];box.setSelectionRange(at,at);return}
+    }
     if(start!==end)return;
     if(!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&e.key.startsWith('Arrow')){
      const backwards=e.key==='ArrowLeft'||e.key==='ArrowUp',j=i+(backwards?-1:1);

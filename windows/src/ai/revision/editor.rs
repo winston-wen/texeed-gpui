@@ -1,9 +1,9 @@
 use super::*;
 use gpui_component::input::{
-    InlineToken, InlineTokenSpan, InputContent, InputEvent, TextareaState,
+    InlineToken, InlineTokenSpan, InputContent, InputEditsEvent, TextareaState,
 };
+use protected::{Layout as Objects, OBJECT};
 use std::sync::Arc;
-const OBJECT: &str = "\u{fffc}";
 
 fn field_content(row: &Block) -> InputContent {
     let mut source = row.text.clone();
@@ -47,6 +47,7 @@ struct Snapshot {
 }
 struct FieldState {
     entity: Entity<TextareaState>,
+    objects: Objects,
     index: usize,
     _sub: Subscription,
     _blur: Subscription,
@@ -186,6 +187,7 @@ impl Workspace {
             return;
         };
         let input = field_content(row);
+        let objects = Objects::new(row);
         state.active = (index, at);
         let at = encoded_offset(row, at);
         let entity = cx.new(|cx| {
@@ -193,11 +195,13 @@ impl Workspace {
             f.set_value(input, w, cx);
             f
         });
-        let sub = cx.subscribe_in(&entity, w, move |ws, edit, event: &InputEvent, w, cx| {
-            if matches!(event, InputEvent::Change) {
-                ws.revision_change(key, index, edit, w, cx)
-            }
-        });
+        let sub = cx.subscribe_in(
+            &entity,
+            w,
+            move |ws, edit, event: &InputEditsEvent, w, cx| {
+                ws.revision_change(key, index, edit, event, w, cx)
+            },
+        );
         let id = entity.entity_id();
         let blur = cx.on_blur(&entity.focus_handle(cx), w, move |ws, _, cx| {
             if let Some(chat) = ws.ai.chats.get_mut(&i)
@@ -218,6 +222,7 @@ impl Workspace {
             }
         });
         state.field = Some(FieldState {
+            objects,
             entity: entity.clone(),
             index,
             _sub: sub,
@@ -251,6 +256,7 @@ impl Workspace {
         (i, n): (usize, usize),
         index: usize,
         editor: &Entity<TextareaState>,
+        event: &InputEditsEvent,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -267,6 +273,41 @@ impl Workspace {
         let raw = field.value();
         let tokens = field.tokens();
         let cursor = decode_offset(tokens, field.cursor());
+        let current = &state.draft.rows[index];
+        if field.is_composing() {
+            return;
+        }
+        let layout = &state.field.as_ref().unwrap().objects;
+        let hint = match event.edits() {
+            [(edit, _)] => Some((edit.start_byte..edit.old_end_byte, edit.new_end_byte)),
+            _ => None,
+        };
+        let (affected, new_end) = layout.edit(current, &raw, hint);
+        let value = &raw[affected.start..new_end];
+        if (layout.touches(&affected) || value.contains(['\r', '\n']))
+            && layout.display(current).as_str() != &*raw
+        {
+            let at = layout.source(affected.start);
+            state.push(index, at);
+            let layout = &state.field.as_ref().unwrap().objects;
+            let (target, caret) = layout.replace(&mut state.draft, index, affected, value);
+            if target == index {
+                let row = &state.draft.rows[index];
+                state.field.as_mut().unwrap().objects = Objects::new(row);
+                let source = field_content(row);
+                let at = encoded_offset(row, caret);
+                editor.update(cx, |e, cx| {
+                    e.set_value(source, w, cx);
+                    e.set_selected_range(at..at, cx)
+                });
+            } else {
+                state.rerender(i, n, cx);
+                self.focus_revision((i, n), target, caret, w, cx)
+            }
+            self.store_revision(i, n, cx);
+            cx.notify();
+            return;
+        }
         let mut value = raw.to_string();
         for token in tokens.iter().rev() {
             value.replace_range(token.range(), "")
@@ -283,8 +324,9 @@ impl Workspace {
                 )
             })
             .collect::<Vec<_>>();
-        let composing = field.is_composing();
-        if current.text != value {
+
+        let changed = current.text != value;
+        if changed {
             let deleting = inserted == 0;
             let contiguous = state.last.is_some_and(|(r, prev, del)| {
                 r == index && deleting == del && (prev == at || deleting && prev == at + removed)
@@ -306,7 +348,17 @@ impl Workspace {
                 l.offset = *off
             }
         }
-        if offsets.len() != row.links.len() && !composing {
+        let objects = &mut state.field.as_mut().unwrap().objects;
+        if changed
+            && offsets.len() == row.links.len()
+            && !objects.touches(&affected)
+            && !raw[affected.start..new_end].contains(['\\', '}', ')', '$', '\x60', ']'])
+        {
+            objects.shift(affected, new_end)
+        } else {
+            *objects = Objects::new(row);
+        }
+        if offsets.len() != row.links.len() {
             let input = field_content(row);
             let pos = encoded_offset(row, cursor);
             editor.update(cx, |e, cx| {
@@ -509,6 +561,33 @@ impl Workspace {
                 decode_offset(tokens, selected.start)..decode_offset(tokens, selected.end);
             let left = tokens.partition_point(|s| s.range().end <= selected.start);
             let plain = !k.modifiers.modified();
+            if plain
+                && selected.is_empty()
+                && matches!(key, "delete" | "backspace")
+                && let Some(at) = s
+                    .field
+                    .as_ref()
+                    .unwrap()
+                    .objects
+                    .neighbor(input.cursor(), key == "backspace")
+            {
+                entity.update(cx, |e, cx| e.set_selected_range(at..at, cx));
+                return true;
+            }
+            if plain && !selected.is_empty() && matches!(key, "delete" | "backspace" | "enter") {
+                let layout = Objects::new(&s.draft.rows[index]);
+                s.push(index, pos);
+                let (target, caret) = layout.replace(
+                    &mut s.draft,
+                    index,
+                    selected,
+                    if key == "enter" { "\n" } else { "" },
+                );
+                s.rerender(i, n, cx);
+                self.store_revision(i, n, cx);
+                self.focus_revision((i, n), target, caret, w, cx);
+                return true;
+            }
             if plain && selected.is_empty() && matches!(key, "left" | "right" | "up" | "down") {
                 let forward = matches!(key, "down" | "right");
                 let edge = if forward { input.text().len() } else { 0 };
@@ -549,7 +628,12 @@ impl Workspace {
             }
             s.push(index, pos);
             if key == "enter" {
-                s.draft.split(index, selection, left)
+                let layout = Objects::new(&s.draft.rows[index]);
+                if layout.touches(&selected) {
+                    Some(layout.replace(&mut s.draft, index, selected, "\n"))
+                } else {
+                    s.draft.split(index, selection, left)
+                }
             } else {
                 s.draft.join(index, back)
             }

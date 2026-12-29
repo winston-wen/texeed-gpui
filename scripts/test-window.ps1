@@ -17,7 +17,7 @@ if($Scene -eq 'login'){
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows','objects'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
@@ -3251,8 +3251,9 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Start-Sleep -Milliseconds 490
         Save-Frame source-again
     }elseif($Scene -eq 'annotate'){
-        if($Probe -eq 'tex'){$x=402;$y=110}else{$x=330;$y=160}
-        Send-Drag $x $y ($x+80) $y quote
+        # The glyph boundaries for 乙 and 第 are at client x=391.5 and 481.5 DIP.
+        if($Probe -eq 'tex'){$x=392;$y=110;$end=482}else{$x=330;$y=160;$end=410}
+        Send-Drag $x $y $end $y quote
         Send-Pointer 0x204 2 ($x+55) $y
         Send-Pointer 0x205 0 ($x+55) $y
         Save-Frame menu
@@ -3621,7 +3622,31 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Save-Frame menu
             Send-WindowClick 483 470
             Start-Sleep -Milliseconds 740
-            if($Probe -eq 'arrows'){
+            if($Probe -eq 'objects'){
+                Start-Sleep -Milliseconds 560
+                Save-Frame atomInput
+                Send-WindowKey 120
+                Start-Sleep -Milliseconds 430
+                Save-Frame atomSelection
+                Send-WindowKey 46
+                Start-Sleep -Milliseconds 690
+                Save-Frame justAtoms
+                Send-WindowKey 116
+                Start-Sleep -Milliseconds 630
+                Save-Frame atomUndo
+                Send-WindowKey 120
+                Start-Sleep -Milliseconds 400
+                Send-ChatText '保留'
+                Start-Sleep -Milliseconds 780
+                Save-Frame atomReplaced
+                Send-WindowKey 46
+                Start-Sleep -Milliseconds 450
+                Send-ChatText '甲'
+                Save-Frame atomMoved
+                Send-WindowKey 121
+                Start-Sleep -Milliseconds 980
+                Save-Frame atomSaved
+            }elseif($Probe -eq 'arrows'){
                 Start-Sleep -Milliseconds 520
                 foreach($item in @(@(38,'priorHeading'),@(39,'nextText'),@(37,'backToTitle'),@(40,'downToText'),@(38,'backAgain'))){
                     Send-WindowKey $item[0]
@@ -5752,6 +5777,9 @@ f'(x)&=2x
     }
     if($Scene -in 'paste','revise','marks','branch','notes'){
         $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
+        if($Probe -eq 'objects'){
+            $first=$first.Replace('再次核对。','请看 \eqref{a} 和 \ref{b} 还有 `code`。')
+        }
         if($Probe -eq 'pictures'){
             Set-Content "$project/orbit plot.svg" '<svg xmlns="http://www.w3.org/2000/svg" width="324" height="124"><rect width="324" height="124" rx="8" fill="#182c43"/><ellipse cx="162" cy="62" rx="120" ry="44" stroke-width="3" stroke="#3cbbc8" fill="none"/><circle cx="90" cy="62" r="14" fill="#ffc251"/></svg>'
             $first=@"
@@ -5919,6 +5947,11 @@ f'(x)&=2x
         if($Probe -eq 'currency'){
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-currency
             if($LASTEXITCODE){throw 'Unexpected currency conversion'}
+            return
+        }
+        if($Probe -eq 'objects'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-objects
+            if($LASTEXITCODE){throw 'Revision replacement damaged a protected object'}
             return
         }
         if($Probe -eq 'arrows'){

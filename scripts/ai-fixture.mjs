@@ -634,7 +634,14 @@ if (action==='serve'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,action==='revision-review'?'请改写第 1 轮：未发送':'未发送');
         assert.equal(t.Segments[0].Text,t.Answer);
-        if(action==='revision-arrows'){
+        if(action==='revision-objects'){
+            const before=source.replace('再次核对。','请看 \\eqref{a} 和 \\ref{b} 还有 `code`。');
+            const kept=source.replace('两次出现。第二次出现。再次核对。','保留\\eqref{a}甲\\ref{b}`code`');
+            assert.equal(t.Answer,kept,JSON.stringify(t.UserRevisionDraft?.Rows?.map(r=>r.Text)));
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Sources.s1),[before,kept]);
+            assert.ok(!t.UserRevisionDraft);
+        }else if(action==='revision-arrows'){
             const kept=source.replace('## 速度','## 速度大小');
             assert.equal(t.Answer,kept);
             assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);

@@ -7,6 +7,7 @@ mod editor;
 mod edits;
 mod impact;
 mod model;
+mod protected;
 mod repair;
 mod request;
 pub(super) mod runner;
