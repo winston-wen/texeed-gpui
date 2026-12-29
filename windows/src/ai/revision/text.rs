@@ -312,14 +312,18 @@ impl Draft {
             Some((i, 0))
         }
     }
-    pub fn join(&mut self, i: usize, back: bool) -> Option<(usize, usize)> {
+    pub fn join(&mut self, i: usize, back: bool) -> Option<(usize, usize, Option<usize>)> {
         let a = if back { i.checked_sub(1)? } else { i };
         let b = a + 1;
         if self.rows.get(i)?.locked || self.rows.get(b)?.segment_id != self.rows[a].segment_id {
             return None;
         }
-        if self.rows[i].text.is_empty() {
-            return self.remove(i, back);
+        let keep_first_links = !back
+            && (i == 0 || self.rows[i - 1].segment_id != self.rows[i].segment_id)
+            && !self.rows[i].links.is_empty()
+            && !self.rows[b].locked;
+        if self.rows[i].text.trim().is_empty() && !keep_first_links {
+            return self.remove(i, back).map(|(j, at)| (j, at, None));
         }
         if self.rows[a].locked || self.rows[b].locked {
             return None;
@@ -327,13 +331,25 @@ impl Draft {
         let mut right = self.rows.remove(b);
         let left = &mut self.rows[a];
         let at = left.text.len();
+        let before = left.links.len();
         let delta = end(&left.text);
         for link in &mut right.links {
             link.offset += delta
         }
-        left.links.extend(right.links);
-        left.text.push_str(&right.text);
-        left.document_suffix = right.document_suffix;
-        Some((a, at))
+        if back {
+            left.links.extend(right.links);
+            left.text.push_str(&right.text);
+            left.document_suffix = right.document_suffix;
+        } else {
+            // A forward merge keeps the following block's identity, level
+            // and metadata. The document prefix stays at the left boundary.
+            right.text.insert_str(0, &left.text);
+            left.links.append(&mut right.links);
+            right.links = std::mem::take(&mut left.links);
+            right.document_prefix = left.document_prefix.take();
+            right.before = std::mem::take(&mut left.before);
+            *left = right;
+        }
+        Some((a, at, Some(before)))
     }
 }

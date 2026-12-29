@@ -15,7 +15,7 @@ pub(in crate::ai) use request::bind;
 mod selection;
 mod view;
 pub(super) use editor::Editing;
-pub(super) use model::link_at;
+pub(super) use model::{link_at, link_position};
 mod text;
 use text::{Block, Draft, Link, assemble, parse};
 

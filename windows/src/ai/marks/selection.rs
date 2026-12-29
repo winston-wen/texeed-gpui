@@ -180,6 +180,40 @@ impl Rich {
         self
     }
 }
+impl Rich {
+    pub(in crate::ai) fn add_links(&mut self, links: std::sync::Arc<branch_links::Links>) {
+        let plugin = branch_links::Plugin {
+            owner: self.owner.clone(),
+            links: links.clone(),
+        };
+        let mut added = false;
+        for (ix, end) in links.insertions(self.region, &self.range) {
+            let pos = self.map.display(end) + self.map.trim;
+            if !self.source.is_char_boundary(pos) {
+                continue;
+            }
+            let bytes = self.source.as_bytes();
+            let token = plugin.token(
+                ix,
+                pos.checked_sub(1).and_then(|p| bytes.get(p).copied()),
+                bytes.get(pos).copied(),
+            );
+            self.source.insert_str(pos, &token);
+            let index = self.map.spans.partition_point(|(r, _)| r.end <= pos);
+            for (r, _) in &mut self.map.spans[index..] {
+                r.start += token.len();
+                r.end += token.len()
+            }
+            self.map
+                .spans
+                .insert(index, (pos..pos + token.len(), end..end));
+            added = true
+        }
+        if added {
+            self.extensions = Some(self.extensions.take().unwrap_or_default().plugin(plugin));
+        }
+    }
+}
 impl RenderOnce for Rich {
     fn render(mut self, w: &mut Window, cx: &mut App) -> impl IntoElement {
         if !matches!(self.kind, "draft" | "partial")
@@ -191,36 +225,7 @@ impl RenderOnce for Rich {
                     .and_then(|c| c.links.clone())
             })
         {
-            let plugin = branch_links::Plugin {
-                owner: self.owner.clone(),
-                links: links.clone(),
-            };
-            let mut added = false;
-            for (ix, end) in links.insertions(self.region, &self.range) {
-                let pos = self.map.display(end) + self.map.trim;
-                if !self.source.is_char_boundary(pos) {
-                    continue;
-                }
-                let bytes = self.source.as_bytes();
-                let token = plugin.token(
-                    ix,
-                    pos.checked_sub(1).and_then(|p| bytes.get(p).copied()),
-                    bytes.get(pos).copied(),
-                );
-                self.source.insert_str(pos, &token);
-                let index = self.map.spans.partition_point(|(r, _)| r.end <= pos);
-                for (r, _) in &mut self.map.spans[index..] {
-                    r.start += token.len();
-                    r.end += token.len()
-                }
-                self.map
-                    .spans
-                    .insert(index, (pos..pos + token.len(), end..end));
-                added = true
-            }
-            if added {
-                self.extensions = Some(self.extensions.take().unwrap_or_default().plugin(plugin));
-            }
+            self.add_links(links);
         }
         let source = self.source.trim();
         let state = w.use_keyed_state((self.kind, self.range.start), cx, |_, cx| {

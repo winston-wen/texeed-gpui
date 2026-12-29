@@ -10,10 +10,12 @@ use std::sync::Arc;
 enum Destination {
     Chat(usize),
     Turn(usize),
+    Draft(bool),
 }
 struct Link {
     region: Region,
     end: usize,
+    order: (usize, usize),
     label: String,
     target: Destination,
 }
@@ -51,7 +53,8 @@ impl Links {
             let Some(n) = turns.iter().position(|t| t["Id"] == anchor["TurnId"]) else {
                 return;
             };
-            let loc = revision::link_at(&turns[n], &id);
+            let loc = revision::link_position(&turns[n], &id);
+            let order = loc.as_ref().map_or((usize::MAX, links.len()), |l| l.2);
             let Some(s) = rows[n].form.segments.iter().position(|seg| {
                 seg.id
                     == loc
@@ -70,6 +73,7 @@ impl Links {
                 links.push(Link {
                     region,
                     end,
+                    order,
                     label,
                     target,
                 });
@@ -105,12 +109,34 @@ impl Links {
                 }
             }
         }
-        links.sort_by_key(|l| l.end);
+        links.sort_by_key(|l| (l.end, l.order));
         (!links.is_empty()).then(|| {
             Arc::new(Self {
                 prefix: format!("TE{}L", uuid::Uuid::new_v4().simple()),
                 links,
             })
+        })
+    }
+    pub fn draft(region: Region, items: impl Iterator<Item = (usize, String, bool)>) -> Arc<Self> {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut hash = DefaultHasher::new();
+        let links = items
+            .enumerate()
+            .map(|(i, item)| {
+                item.hash(&mut hash);
+                let (end, label, bookmark) = item;
+                Link {
+                    region,
+                    end,
+                    label,
+                    order: (0, i),
+                    target: Destination::Draft(bookmark),
+                }
+            })
+            .collect();
+        Arc::new(Self {
+            prefix: format!("TED{:x}L", hash.finish()),
+            links,
         })
     }
     pub fn insertions<'a>(
@@ -121,8 +147,13 @@ impl Links {
         self.links
             .iter()
             .enumerate()
-            .rev()
-            .filter(move |(_, l)| l.region == region && l.end > range.start && l.end <= range.end)
+            // Mapping::display already advances past inserted links at the
+            // same position. Visit ties in their stored paragraph order.
+            .filter(move |(_, l)| {
+                l.region == region
+                    && (l.end > range.start || l.end == 0 && range.start == 0)
+                    && l.end <= range.end
+            })
             .map(|(ix, l)| (ix, l.end))
     }
 }
@@ -167,11 +198,20 @@ impl MarkdownPlugin for Plugin {
         let color = owner
             .read_with(cx, |ws, _| ws.p.heading)
             .unwrap_or_else(|_| gpui::white());
-        div()
+        let mark = if matches!(target, Destination::Draft(true)) {
+            "◆"
+        } else {
+            "🗨️"
+        };
+        let entry = div()
             .id(("excerpt-link", j))
-            .cursor_pointer()
             .text_color(color)
-            .child(format!("🗨️ {}", link.label))
+            .child(format!("{mark} {}", link.label));
+        if matches!(target, Destination::Draft(_)) {
+            return entry;
+        }
+        entry
+            .cursor_pointer()
             .hover(|d| d.underline())
             .on_click(move |_, w, cx| {
                 let _ = owner.update(cx, |ws, cx| match target {
@@ -181,6 +221,7 @@ impl MarkdownPlugin for Plugin {
                         }
                     }
                     Destination::Turn(n) => ws.reveal_chat_position(i, n, None, w, cx),
+                    Destination::Draft(_) => {}
                 });
                 cx.stop_propagation()
             })

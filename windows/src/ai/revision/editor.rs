@@ -36,7 +36,7 @@ fn decode_offset(tokens: &[InlineTokenSpan], at: usize) -> usize {
 fn encoded_offset(r: &Block, at: usize) -> usize {
     let at = r.text.floor_char_boundary(at.min(r.text.len()));
     let n = r.text[..at].encode_utf16().count();
-    at + OBJECT.len() * r.links.iter().filter(|l| l.offset <= n).count()
+    at + OBJECT.len() * r.links.iter().filter(|l| l.offset < n).count()
 }
 
 #[derive(Clone)]
@@ -173,6 +173,17 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        self.focus_revision_at(key, (index, at, None), w, cx)
+    }
+    // At a join the left and right paragraphs may each own links at
+    // the same source offset. Only the former belong before the caret.
+    fn focus_revision_at(
+        &mut self,
+        key: (usize, usize),
+        (index, at, left): (usize, usize, Option<usize>),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let (i, n) = key;
         let Some(chat) = self.ai.chats.get_mut(&i) else {
             return;
@@ -183,13 +194,24 @@ impl Workspace {
         if state.saving || state.selecting.is_some() {
             return;
         }
-        let Some(row) = state.draft.rows.get(index).filter(|r| !r.locked) else {
+        let Some(row) = state.draft.rows.get(index) else {
             return;
         };
+        if row.locked {
+            state.active = (index, 0);
+            state.field = None;
+            state.focus.focus(w, cx);
+            resize(chat, n);
+            cx.notify();
+            return;
+        }
         let input = field_content(row);
         let objects = Objects::new(row);
         state.active = (index, at);
-        let at = encoded_offset(row, at);
+        let at = left.map_or_else(
+            || encoded_offset(row, at),
+            |count| at + count * OBJECT.len(),
+        );
         let entity = cx.new(|cx| {
             let mut f = TextareaState::new(w, cx).auto_grow(1, 256);
             f.set_value(input, w, cx);
@@ -287,15 +309,22 @@ impl Workspace {
         if (layout.touches(&affected) || value.contains(['\r', '\n']))
             && layout.display(current).as_str() != &*raw
         {
-            let at = layout.source(affected.start);
+            let start = layout.expand(affected.clone()).start;
+            let at = layout.source(start);
+            let before = start - at;
+            let clearing = !current.text.trim().is_empty();
             state.push(index, at);
             let layout = &state.field.as_ref().unwrap().objects;
             let (target, caret) = layout.replace(&mut state.draft, index, affected, value);
-            if target == index {
+            if target == index && clearing && state.draft.rows[index].text.trim().is_empty() {
+                let (j, at) = state.draft.remove(index, true).unwrap();
+                state.rerender(i, n, cx);
+                self.focus_revision((i, n), j, at, w, cx)
+            } else if target == index {
                 let row = &state.draft.rows[index];
                 state.field.as_mut().unwrap().objects = Objects::new(row);
                 let source = field_content(row);
-                let at = encoded_offset(row, caret);
+                let at = caret + before;
                 editor.update(cx, |e, cx| {
                     e.set_value(source, w, cx);
                     e.set_selected_range(at..at, cx)
@@ -326,6 +355,7 @@ impl Workspace {
             .collect::<Vec<_>>();
 
         let changed = current.text != value;
+        let cleared = !current.text.trim().is_empty() && value.trim().is_empty();
         if changed {
             let deleting = inserted == 0;
             let contiguous = state.last.is_some_and(|(r, prev, del)| {
@@ -347,6 +377,13 @@ impl Workspace {
             if let Some((_, off)) = offsets.iter().find(|(id, _)| *id == l.id) {
                 l.offset = *off
             }
+        }
+        if cleared {
+            let (j, at) = state.draft.remove(index, true).unwrap();
+            state.rerender(i, n, cx);
+            self.store_revision(i, n, cx);
+            self.focus_revision((i, n), j, at, w, cx);
+            return;
         }
         let objects = &mut state.field.as_mut().unwrap().objects;
         if changed
@@ -538,6 +575,7 @@ impl Workspace {
         if s.saving {
             return true;
         }
+        let mut join_left = None;
         let next = if k.modifiers == Modifiers::control() && matches!(key, "z" | "y") {
             let (from, to) = if key == "z" {
                 (&mut s.undo, &mut s.redo)
@@ -561,7 +599,9 @@ impl Workspace {
                 decode_offset(tokens, selected.start)..decode_offset(tokens, selected.end);
             let left = tokens.partition_point(|s| s.range().end <= selected.start);
             let plain = !k.modifiers.modified();
+            let empty = s.draft.rows[index].text.trim().is_empty();
             if plain
+                && !empty
                 && selected.is_empty()
                 && matches!(key, "delete" | "backspace")
                 && let Some(at) = s
@@ -574,8 +614,12 @@ impl Workspace {
                 entity.update(cx, |e, cx| e.set_selected_range(at..at, cx));
                 return true;
             }
-            if plain && !selected.is_empty() && matches!(key, "delete" | "backspace" | "enter") {
+            if !selected.is_empty()
+                && (key == "enter" || plain && matches!(key, "delete" | "backspace"))
+            {
                 let layout = Objects::new(&s.draft.rows[index]);
+                let start = layout.expand(selected.clone()).start;
+                let left = (start - layout.source(start)) / OBJECT.len();
                 s.push(index, pos);
                 let (target, caret) = layout.replace(
                     &mut s.draft,
@@ -583,9 +627,16 @@ impl Workspace {
                     selected,
                     if key == "enter" { "\n" } else { "" },
                 );
+                let (target, caret, links) =
+                    if !empty && target == index && s.draft.rows[index].text.trim().is_empty() {
+                        let (j, at) = s.draft.remove(index, true).unwrap();
+                        (j, at, None)
+                    } else {
+                        (target, caret, Some(if target == index { left } else { 0 }))
+                    };
                 s.rerender(i, n, cx);
                 self.store_revision(i, n, cx);
-                self.focus_revision((i, n), target, caret, w, cx);
+                self.focus_revision_at((i, n), (target, caret, links), w, cx);
                 return true;
             }
             if plain && selected.is_empty() && matches!(key, "left" | "right" | "up" | "down") {
@@ -620,11 +671,25 @@ impl Workspace {
                 self.focus_revision((i, n), to, end, w, cx);
                 return true;
             }
-            let back = key == "backspace" && selected.is_empty() && input.cursor() == 0;
-            let forward =
-                key == "delete" && selected.is_empty() && input.cursor() == input.text().len();
-            if !plain || !(back || forward || key == "enter") {
+            let back = key == "backspace" && selected.is_empty() && (empty || input.cursor() == 0);
+            let forward = key == "delete"
+                && selected.is_empty()
+                && (empty || input.cursor() == input.text().len());
+            if key != "enter" && !(plain && (back || forward)) {
                 return false;
+            }
+            // At the outer edge an empty row stays editable. Do not
+            // clear the redo history when a join cannot take place.
+            if key != "enter"
+                && index
+                    .checked_add_signed(if back { -1 } else { 1 })
+                    .and_then(|j| s.draft.rows.get(j))
+                    .is_none_or(|adjacent| {
+                        adjacent.segment_id != s.draft.rows[index].segment_id
+                            || (!empty && adjacent.locked)
+                    })
+            {
+                return true;
             }
             s.push(index, pos);
             if key == "enter" {
@@ -635,13 +700,16 @@ impl Workspace {
                     s.draft.split(index, selection, left)
                 }
             } else {
-                s.draft.join(index, back)
+                s.draft.join(index, back).map(|(j, at, left)| {
+                    join_left = left;
+                    (j, at)
+                })
             }
         };
         if let Some((j, at)) = next {
             s.rerender(i, n, cx);
             self.store_revision(i, n, cx);
-            self.focus_revision((i, n), j, at, w, cx)
+            self.focus_revision_at((i, n), (j, at, join_left), w, cx)
         } else {
             s.undo.pop();
         }

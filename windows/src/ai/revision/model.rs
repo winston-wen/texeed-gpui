@@ -176,6 +176,12 @@ pub(super) fn begin(book: &Book, i: usize, n: usize) -> Result<Draft> {
     Ok(d)
 }
 pub(in crate::ai) fn link_at(turn: &Value, id: &str) -> Option<(String, usize)> {
+    link_position(turn, id).map(|(seg, at, _)| (seg, at))
+}
+pub(in crate::ai) fn link_position(
+    turn: &Value,
+    id: &str,
+) -> Option<(String, usize, (usize, usize))> {
     let rev = latest(turn)?;
     let rows = rev["Rows"].as_array()?;
     let owner = rows
@@ -186,9 +192,11 @@ pub(in crate::ai) fn link_at(turn: &Value, id: &str) -> Option<(String, usize)> 
     let (src, positions) = assemble(&blocks, seg);
     for (index, range) in positions {
         let row = &blocks[index];
-        if let Some(l) = row.links.iter().find(|l| l.id == id) {
+        if let Some((order, l)) = row.links.iter().enumerate().find(|(_, l)| l.id == id) {
             let at = range.start + row.prefix() + marks::utf8(&row.text, l.offset)?;
-            return src.is_char_boundary(at).then(|| (seg.to_owned(), at));
+            return src
+                .is_char_boundary(at)
+                .then(|| (seg.to_owned(), at, (index, order)));
         }
     }
     None
@@ -474,6 +482,51 @@ mod tests {
         json!({"Id":"t1","Answer":"\n# 原题\n\n一🍎二三\n\n## 说明\n\n同一句\n\n同一句\n","AnsweredAt":"2026-12-28T00:00:00Z","Future":{"version":2}})
     }
     #[::core::prelude::v1::test]
+    fn join_preserves_destination_heading_and_link_affinity() {
+        let mut d = base(&turn()).unwrap();
+        let title = d.rows[2].id.clone();
+        let at = d.rows[1].text.len();
+        d.rows[1]
+            .links
+            .push(Link::new("first".into(), 5, "a".into()));
+        d.rows[2]
+            .links
+            .push(Link::new("second".into(), 0, "b".into()));
+        assert_eq!(d.join(1, false), Some((1, at, Some(1))));
+        let row = &d.rows[1];
+        assert_eq!(row.id, title);
+        assert_eq!(row.level, 2);
+        assert_eq!(row.text, "一🍎二三说明");
+        assert_eq!(
+            row.links
+                .iter()
+                .map(|l| (l.id.as_str(), l.offset))
+                .collect::<Vec<_>>(),
+            [("first", 5), ("second", 5)]
+        );
+        assert_eq!(d.split(1, at..at, 1), Some((2, 0)));
+        assert_eq!(d.rows[1].links[0].id, "first");
+        assert_eq!(d.rows[2].links[0].id, "second");
+        assert_eq!(d.rows[2].links[0].offset, 0);
+    }
+    #[::core::prelude::v1::test]
+    fn first_link_only_paragraph_can_join_forward_without_losing_the_reference() {
+        let mut d = base(&turn()).unwrap();
+        d.rows[0].links.push(Link::new("x".into(), 1, "x".into()));
+        assert_eq!(d.remove(0, true), Some((0, 0)));
+        assert_eq!(d.rows[0].text, "");
+        assert_eq!(d.rows[0].links[0].offset, 0);
+        assert_eq!(d.join(0, true), None);
+        assert_eq!(d.join(0, false), Some((0, 0, Some(1))));
+        assert_eq!(d.rows[0].text, "一🍎二三");
+        assert_eq!(d.rows[0].links[0].id, "x");
+        assert_eq!(d.rows[0].links[0].offset, 0);
+        let last = d.rows.len() - 1;
+        d.rows[last].text.clear();
+        assert_eq!(d.join(last, false), None);
+        assert_eq!(d.join(last, true), Some((last - 1, "同一句".len(), None)));
+    }
+    #[::core::prelude::v1::test]
     fn round_trip_preserves_noncanonical_blocks() {
         for raw in [
             "\r\n# 题目 ###\r\n\r\n内容\r\n\r\n| 甲 | 乙 |\r\n| --- | --- |\r\n| 1 | 2 |\r\n",
@@ -498,7 +551,7 @@ mod tests {
         assert_eq!(d.split(1, cursor..cursor, 1), Some((2, 0)));
         assert_eq!(d.rows[1].links.len(), 1);
         assert_eq!(d.rows[2].links[0].offset, 1);
-        assert_eq!(d.join(2, true), Some((1, cursor)));
+        assert_eq!(d.join(2, true), Some((1, cursor, Some(1))));
         assert_eq!(d.rows[1].links, start.rows[1].links);
         d.rows[1].replace("一🍎三".into());
         assert_eq!(d.rows[1].links[1].offset, 3);

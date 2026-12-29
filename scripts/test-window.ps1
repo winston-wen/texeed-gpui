@@ -17,7 +17,7 @@ if($Scene -eq 'login'){
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows','objects'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows','objects','empty','reopen-empty','open-first'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
@@ -3610,7 +3610,11 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         }
     }
     if($Scene -eq 'revise' -and $Restore){
-        if($Probe -eq 'review'){
+        if($Probe -eq 'open-first'){
+            Send-WindowClick 492 262
+            Start-Sleep -Milliseconds 1000
+            Save-Frame firstChild
+        }elseif($Probe -eq 'review'){
             Save-Frame persisted
             Send-Pointer 0x204 2 458 299
             Send-Pointer 0x205 0 458 299
@@ -3624,14 +3628,37 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Start-Sleep -Milliseconds 580
             Save-Frame request
         }else{
-            $resume=$Probe -in 'resume','save-keys'
+            $resume=$Probe -in 'resume','save-keys','reopen-empty'
             if($resume){Save-Frame resuming}else{Save-Frame before}
             Send-Pointer 0x204 2 458 299
             Send-Pointer 0x205 0 458 299
             Save-Frame menu
             Send-WindowClick 483 470
             Start-Sleep -Milliseconds 740
-            if($Probe -eq 'objects'){
+            if($Probe -eq 'empty'){
+                Start-Sleep -Milliseconds 590
+                Save-Frame linked
+                Send-WindowKey 120
+                Start-Sleep -Milliseconds 420
+                Send-WindowKey 46
+                Start-Sleep -Milliseconds 790
+                Save-Frame cleared
+                Send-WindowKey 116
+                Start-Sleep -Milliseconds 840
+                Save-Frame undoClear
+                Send-WindowKey 117
+                Start-Sleep -Milliseconds 870
+                Save-Frame redoClear
+                Send-ChatText '甲'
+                Start-Sleep -Milliseconds 680
+                Save-Frame beforeReferences
+                Send-WindowKey 121
+                Start-Sleep -Milliseconds 1080
+                Save-Frame linkedSaved
+            }elseif($Probe -eq 'reopen-empty'){
+                Save-Frame reopenedLinks
+                Send-WindowKey 27
+            }elseif($Probe -eq 'objects'){
                 Start-Sleep -Milliseconds 560
                 Save-Frame atomInput
                 Send-WindowKey 120
@@ -5959,7 +5986,14 @@ f'(x)&=2x
         Compare-Region destinations overflow 0.517 0.412 0.085 0.03 $false
         return
     }
-    @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
+    $seed=@($chat)
+    if($Scene -eq 'revise' -and $Probe -eq 'empty'){
+        $seed+=@(
+            @{Id='h1';Title='前问';ParentConversationId='c1';BranchAnchor=@{TurnId='t1';SegmentId='s1';Quote='速度'};Turns=@()}
+            @{Id='h2';Title='后问';ParentConversationId='c1';BranchAnchor=@{TurnId='t1';SegmentId='s1';Quote='再次核对。'};Turns=@()}
+        )
+    }
+    @{ActiveConversationId='c1';Conversations=$seed}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
     if($Scene -eq 'paste'){
         if($Probe -eq 'photo'){
             foreach($mode in 'photo','photo-reopen'){
@@ -6006,6 +6040,21 @@ f'(x)&=2x
         if($Probe -eq 'currency'){
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-currency
             if($LASTEXITCODE){throw 'Unexpected currency conversion'}
+            return
+        }
+        if($Probe -eq 'empty'){
+            foreach($when in 'saved','reopened'){
+                if($when -eq 'reopened'){& $PSCommandPath -Scene revise -WaitMs 2500 -Restore $state -LightTheme:$LightTheme -Probe reopen-empty}
+                node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-empty
+                if($LASTEXITCODE){throw "Merged links at $when"}
+            }
+            Compare-Region linkedSaved resuming (407/1200) (249/760) (183/1200) (23/760)
+            Compare-Region linked undoClear .29 .35 .16 .018
+            Compare-Region cleared redoClear .29 .35 .16 .018
+            Compare-Region linked cleared .29 .35 .16 .018 $false
+            & $PSCommandPath -Scene revise -WaitMs 2500 -Restore $state -LightTheme:$LightTheme -Probe open-first
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state first-child
+            if($LASTEXITCODE){throw 'First visible link opened wrong conversation'}
             return
         }
         if($Probe -eq 'objects'){

@@ -354,28 +354,33 @@ impl Workspace {
                     .math
                     .as_ref()
                     .map(|m| m.projected(index, &r.text, range.clone(), cx));
-                let content = marks::Rich::new(
+                let region = Region {
+                    i,
+                    n,
+                    s: (!r.locked && !state.saving && state.selecting.is_none()).then_some(index),
+                };
+                let mut content = marks::Rich::new(
                     cx.weak_entity(),
-                    Region {
-                        i,
-                        n,
-                        s: (!r.locked && !state.saving && state.selecting.is_none())
-                            .then_some(index),
-                    },
+                    region,
                     "draft",
                     &r.text,
                     range,
                     projection,
                 )
                 .selectable(false);
-                row = row.child(div().flex_1().min_w_0().min_h(px(28.)).child(content));
-                for link in &r.links {
-                    row = row.child(
-                        div()
-                            .text_color(p.accent)
-                            .child(format!("🗨️ {}", link.label)),
-                    )
+                if !r.links.is_empty() {
+                    content.add_links(branch_links::Links::draft(
+                        region,
+                        r.links.iter().map(|l| {
+                            (
+                                marks::utf8(&r.text, l.offset).unwrap_or(r.text.len()),
+                                l.label.clone(),
+                                l.id.starts_with("bookmark:"),
+                            )
+                        }),
+                    ));
                 }
+                row = row.child(div().flex_1().min_w_0().min_h(px(28.)).child(content));
             }
             rows = rows.child(row)
         }

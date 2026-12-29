@@ -337,6 +337,13 @@ if (action==='serve'){
     const {Turns}=JSON.parse(row.body);
     const journal=['crash','journal'].includes(action)?db.prepare('SELECT * FROM gpui_stream').all():null;
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='first-child'){
+        assert.equal(book.ActiveConversationId,'h1');
+        assert.equal(header.Title,'前问');
+        assert.equal(header.ParentConversationId,'c1');
+        console.log('Verified first link opened its original child.');
+        db.close();process.exit(0);
+    }
     if(action==='rich-form'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,'未发送');
@@ -634,7 +641,16 @@ if (action==='serve'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,action==='revision-review'?'请改写第 1 轮：未发送':'未发送');
         assert.equal(t.Segments[0].Text,t.Answer);
-        if(action==='revision-objects'){
+        if(action==='revision-empty'){
+            const final=source.replace('速度\n\n两次出现。第二次出现。再次核对。','速度甲');
+            assert.equal(t.Answer,final,JSON.stringify(t.UserRevisionDraft?.Rows));
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Sources.s1),[source,final]);
+            const rows=t.RevisionHistory.at(-1).Rows;
+            assert.equal(rows[2].Level,2);
+            assert.equal(rows[2].Text,'速度甲');
+            assert.deepEqual(rows.flatMap(r=>r.Links.map(l=>[r.Id,l.Id,l.Offset])),[[rows[2].Id,'h1',3],[rows[2].Id,'h2',3]]);
+            assert.ok(!t.UserRevisionDraft);
+        }else if(action==='revision-objects'){
             const before=source.replace('再次核对。','请看 \\eqref{a} 和 \\ref{b} 还有 `code`。');
             const kept=source.replace('两次出现。第二次出现。再次核对。','保留\\eqref{a}甲\\ref{b}`code`');
             assert.equal(t.Answer,kept,JSON.stringify(t.UserRevisionDraft?.Rows?.map(r=>r.Text)));

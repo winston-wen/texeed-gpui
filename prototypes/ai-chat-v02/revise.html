@@ -75,7 +75,7 @@ function finish(keep){
 }
 function button(label,act,cls=''){const b=el('button',label);b.className=cls;b.onclick=act;return b}
 function remove(i){
- if(draft.length===1)draft[0][1]='';else draft.splice(i,1);
+ if(draft.length===1)draft[0]=[0,''];else draft.splice(i,1);
  return i?[i-1,draft[i-1][1].length]:[0,0]
 }
 // Plain demo paragraphs store Markdown. Protect complete references even
@@ -96,6 +96,7 @@ function replaceRange(i,start,end,insert){
   next[0]=v.slice(0,start)+next[0];
   const caret=next.at(-1).length;
   next[next.length-1]+=retained+v.slice(end);
+  if(next.length===1&&v.trim()&&!next[0].trim())return remove(i);
   draft.splice(i,1,...next.map((t,n)=>[n?0:draft[i][0],t]));
   return [i+next.length-1,caret]
  })
@@ -170,7 +171,14 @@ function draw(k=-1,p=0){
     }
     if(group!==i){record(i,start);group=i}
    };
-   box.oninput=()=>{draft[i][1]=box.value;persist()};
+   const applyText=ev=>{
+    if(!ev.isComposing&&text.trim()&&!box.value.trim()){
+     const [target,at]=remove(i);group=-1;persist();draw(target,at);return
+    }
+    draft[i][1]=box.value;persist()
+   };
+   box.oninput=applyText;
+   box.oncompositionend=applyText;
    box.oncontextmenu=e=>menu(e,i,box.selectionStart);
    box.onkeydown=e=>{
     if(e.isComposing)return;
@@ -197,10 +205,12 @@ function draw(k=-1,p=0){
      }else if(start!==(backwards?0:v.length))return;
      e.preventDefault();draw(j,backwards?draft[j][1].length:0);return
     }
-    const back=e.key==='Backspace'&&!start&&i>0,del=e.key==='Delete'&&end===v.length&&i+1<draft.length;
+    const back=e.key==='Backspace'&&(!start||!v.trim())&&i>0,del=e.key==='Delete'&&(end===v.length||!v.trim())&&i+1<draft.length;
     if(back||del){e.preventDefault();change(i,start,()=>{
-     if(!v){draft.splice(i,1);return back?[i-1,draft[i-1][1].length]:[i,0]}
-     let j=back?i-1:i,at=draft[j][1].length;draft[j][1]+=draft.splice(j+1,1)[0][1];return [j,at]
+     if(!v.trim()){draft.splice(i,1);return back?[i-1,draft[i-1][1].length]:[i,0]}
+     let j=back?i-1:i,at=draft[j][1].length;
+     if(del)draft[j][0]=draft[j+1][0];
+     draft[j][1]+=draft.splice(j+1,1)[0][1];return [j,at]
     })}
    };
   }else{

@@ -67,6 +67,23 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
    await page.keyboard.press('Delete');
    await page.keyboard.insertText('甲');
    assert.equal(await page.locator('article textarea').inputValue(),'保留\\eqref{a}甲\\ref{b}');
+   await page.keyboard.press('Escape');
+   await sections.nth(2).click();
+   const editor=page.locator('article textarea');
+   await page.keyboard.press('Control+a');
+   await page.keyboard.press('Backspace');
+   assert.equal(await sections.count(),3);
+   assert.equal(await editor.inputValue(),'保留\\eqref{a}甲\\ref{b}');
+   await page.keyboard.press('Control+z');
+   assert.equal(await sections.count(),4);
+   await page.keyboard.press('Control+y');
+   assert.equal(await sections.count(),3);
+   await page.keyboard.press('Enter');
+   assert.equal(await sections.count(),4);
+   assert.equal(await editor.inputValue(),'');
+   await page.keyboard.press('Delete');
+   assert.equal(await sections.count(),3);
+   assert.equal(await editor.evaluate(el=>el.selectionStart),0);
    await ctx.close();
    console.log(colorScheme,'verified paragraph selection and saved history');
   }
