@@ -20,8 +20,8 @@ try {
             $env:TEXEED_GPUI_CAPTURE='d3d'
             cargo build --locked --features window-capture
         }else{$env:TEXEED_GPUI_CAPTURE=$null}
-        foreach($scene in 'welcome','light','narrow','keyboard','fullscreen','title','help','profiles','document','pages','print','editing','markdown','instant','cells','celltools','mdmath','media','dock','draft','project','priority','index','outline','rail','native','sync','options','ai','decision','history','reading','fold','sections','marks','branch','notes','revise','math','mention','attachments','models','stream','grade','queue','recovery'){
-            $wait=if($scene -in 'document','pages','print','editing','mdmath','media','dock','draft','project','priority','index','outline','rail','native','sync','options'){5500}else{1500}
+        foreach($scene in 'welcome','light','narrow','keyboard','fullscreen','title','help','profiles','document','pages','print','editing','diagnostics','markdown','instant','cells','celltools','mdmath','media','dock','draft','project','priority','index','outline','rail','native','sync','options','ai','decision','history','reading','fold','sections','marks','branch','notes','revise','math','mention','attachments','models','stream','grade','queue','recovery'){
+            $wait=if($scene -in 'document','pages','print','editing','diagnostics','mdmath','media','dock','draft','project','priority','index','outline','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
         & "$PSScriptRoot/test-window.ps1" -Scene title -WaitMs 1800 -Probe themes | Format-List

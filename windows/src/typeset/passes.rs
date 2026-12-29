@@ -25,7 +25,7 @@ fn local(root: &Path, name: &str) -> Result<PathBuf> {
     ensure!(path.starts_with(root), "辅助文件超出构建目录");
     Ok(path)
 }
-fn bytes(path: &Path) -> Result<Vec<u8>> {
+pub(super) fn bytes(path: &Path) -> Result<Vec<u8>> {
     let mut f = checked(path, false)?.file;
     ensure!(f.metadata()?.len() <= 4 * 1024 * 1024, "辅助文件过大");
     let mut result = Vec::new();

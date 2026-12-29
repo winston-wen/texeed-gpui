@@ -2,6 +2,7 @@
 
 mod ai;
 mod crop;
+mod diagnostics;
 mod dock;
 mod history;
 mod image_preview;
@@ -251,6 +252,7 @@ struct Tab {
     failed: bool,
     log: String,
     show_log: bool,
+    output: diagnostics::Output,
     pages: pages::Navigation,
 }
 impl Tab {

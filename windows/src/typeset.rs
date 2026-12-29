@@ -346,6 +346,7 @@ impl Workspace {
                     }
                     .into();
                     t.inputs = Some(inputs);
+                    t.replace_output(Vec::new(), w, cx);
                 }
                 if refresh
                     && ws.settings.live_preview
@@ -425,11 +426,20 @@ impl Workspace {
             {
                 log.push_str(&format!("\n无法完整保存预览缓存。{e:#}"));
             }
-            (result, inputs)
+            let items = match &result {
+                Ok((pdf, log)) => {
+                    let final_log = passes::bytes(&pdf.file.with_extension("log"))
+                        .ok()
+                        .map(|b| tool_output(&b));
+                    diagnostics::problems(&root, &path, final_log.as_deref().unwrap_or(log), false)
+                }
+                Err(err) => diagnostics::problems(&root, &path, &format!("{err:#}"), true),
+            };
+            (result, inputs, items)
         });
         let token = self.building.as_ref().unwrap().stop.clone();
         cx.spawn_in(w, async move |this, cx| {
-            let (result, inputs) = job.await;
+            let (result, inputs, items) = job.await;
             let _ = this.update_in(cx, |this, w, cx| {
                 if !this
                     .building
@@ -460,6 +470,7 @@ impl Workspace {
                             tab.log = format!("{e:#}");
                         }
                     }
+                    tab.replace_output(items, w, cx);
                 }
                 if let Some(tx) = finished.completion {
                     let _ = tx.send(());

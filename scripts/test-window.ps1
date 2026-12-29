@@ -1,4 +1,4 @@
-param([ValidateSet('multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -170,7 +170,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -210,6 +210,22 @@ if($Scene -in @('multi','outline','document','editing','pages','print','markdown
         Set-Content $file @('\documentclass{article}','\begin{document}','  ','\input{child}','\bibliography{src}','\label{main:key}','% comment','\end{document}')
         Set-Content "$project/child.tex" '\label{other:key}'
         Set-Content "$project/src.bib" @('@book{foo,title={First book}}','@article{bar,title={Second}}')
+    }
+    if($Scene -eq 'diagnostics'){
+        $config.LivePreview=$true
+        $config.WordWrap=$false
+        Set-Content $file @"
+\documentclass{article}
+\begin{document}
+\input{child}
+\end{document}
+"@
+        Set-Content "$project/child.tex" @"
+First line
+
+Next paragraph
+\BrokenTeXeedCommand
+"@
     }
     if($Scene -eq 'multi'){
         $config.LivePreview=$false
@@ -845,6 +861,36 @@ try{
         if(!$undo.text.Contains('\itemiz') -or $undo.text.Contains('\begin{itemize}') -or $redo.text -cne $envText.text){throw 'Undo/redo crossed the completion boundary'}
         $lines=Get-Content $file
         if($lines[2] -cne '  \ref{other:key} \cite{foo,bar} \begin{itemize}' -or $lines[3] -cne '    \item Example' -or $lines[4] -cne '  \end{itemize}'){throw 'Wrong replacement range, indentation or snippet caret'}
+    }
+    if($Scene -eq 'diagnostics'){
+        Send-WindowClick 391 746
+        Start-Sleep -Milliseconds 830
+        Save-Frame issues
+        Send-WindowClick 400 544
+        Start-Sleep -Milliseconds 950
+        Save-Frame transcript
+        Send-WindowClick 319 544
+        Start-Sleep -Milliseconds 480
+        Send-WindowClick 351 579
+        Start-Sleep -Milliseconds 880
+        Save-Frame location
+        Send-ChatText '%'
+        Start-Sleep -Milliseconds 6500
+        if((Get-Content "$project/child.tex")[3] -cne '%\BrokenTeXeedCommand'){throw 'Diagnostic did not activate child.tex on line 4'}
+        Send-Pointer 0x200 0 562 296
+        Save-Frame fixed
+        Send-WindowClick 391 746
+        Start-Sleep -Milliseconds 750
+        Save-Frame hidden
+        Send-WindowClick 346 56
+        Start-Sleep -Milliseconds 450
+        Send-WindowClick 355 91
+        Send-ChatText '\BrokenAgain'
+        Start-Sleep -Milliseconds 6400
+        Save-Frame closed-after-error
+        Send-WindowClick 391 746
+        Start-Sleep -Milliseconds 700
+        Save-Frame reopened
     }
     if($Scene -eq 'multi'){
         function Measure-Selection([string]$name){
@@ -3957,6 +4003,16 @@ if($Scene -eq 'mdmath' -and !$Restore -and !$Probe){
     Compare-Region rendered display 0.27 0.28 0.25 0.077 $false
     Compare-Region returned cell 0.28 0.561 0.32 0.04 $false
     Compare-Region rendered restored 0.28 0.20 0.58 0.15
+}
+if($Scene -eq 'diagnostics'){
+    # Compare tab chrome, the first error message and the collapsed source area.
+    Compare-Region issues transcript .255 .704 .096 .024 $false
+    Compare-Region issues fixed .255 .704 .096 .024
+    Compare-Region issues fixed .277 .75 .185 .03 $false
+    Compare-Region hidden closed-after-error .255 .704 .096 .024
+    Compare-Region closed-after-error reopened .255 .704 .096 .024 $false
+    Compare-Region issues reopened .255 .704 .096 .024
+    Compare-Region issues reopened .277 .75 .185 .03 $false
 }
 if($Scene -eq 'outline' -and !$Restore){
     # The title moves within the third row. Its siblings and the fixed leading markers do not.

@@ -267,6 +267,7 @@ impl Workspace {
             failed: false,
             log: String::new(),
             show_log: false,
+            output: Default::default(),
             pages: pages::Navigation::new(w, cx),
         });
         self.tabs.len() - 1
@@ -448,17 +449,7 @@ impl Workspace {
                 .children(self.document_badges(Key::Source(i), cx)),
         );
         if owner.show_log && !md {
-            source = source.child(
-                div()
-                    .id("output")
-                    .overflow_y_scroll()
-                    .h(px(175.))
-                    .px_3()
-                    .py_2()
-                    .bg(p.panel)
-                    .text_size(px(12.))
-                    .child(owner.log.clone()),
-            )
+            source = source.child(self.output_panel(i, entry, cx));
         }
         source.child(
             div()
@@ -501,9 +492,12 @@ impl Workspace {
                                     .text_color(p.accent)
                                     .child(if owner.failed { "⚠" } else { "" }),
                             )
-                            .on_click(cx.listener(move |this, _, _, cx| {
+                            .on_click(cx.listener(move |this, _, w, cx| {
                                 let t = &mut this.tabs[entry];
                                 t.show_log = !t.show_log;
+                                if t.show_log {
+                                    t.prepare_output(w, cx);
+                                }
                                 cx.notify()
                             })),
                     )
