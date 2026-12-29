@@ -1,4 +1,5 @@
 use super::*;
+use gpui_base::A11yDisabledExt as _;
 use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{text::TextView, tooltip::Tooltip};
 
@@ -142,6 +143,9 @@ impl Workspace {
                                     .child(
                                         div()
                                             .id(("check", i))
+                                            .role(Role::CheckBox)
+                                            .aria_label(hint.clone())
+                                            .aria_toggled(if checked { Toggled::True } else { Toggled::False })
                                             .cursor_pointer()
                                             .track_focus(&self.recents.controls[i][0])
                                             .focus(move |s|s.bg(p.hover))
@@ -178,6 +182,8 @@ impl Workspace {
                                     .child(
                                         div()
                                             .id(("path", i))
+                                            .role(Role::Button)
+                                            .aria_label(format!("打开项目：{full}"))
                                             .flex_1()
                                             .min_w_0()
                                             .truncate()
@@ -202,9 +208,9 @@ impl Workspace {
                         .flex()
                         .gap_2()
                         .mt_2()
-                        .child(self.button("全选", Cmd::SelectAll, count > selected, cx))
-                        .child(self.button("取消", Cmd::Clear, selected > 0, cx))
-                        .child(self.button("删除", Cmd::Remove, selected > 0, cx).tooltip(|w,cx|Tooltip::new("仅移除选中的最近打开记录，保留磁盘上的文件").build(w,cx))),
+                        .child(self.button("全选", Cmd::SelectAll, count > selected, cx).a11y_disabled(count <= selected))
+                        .child(self.button("取消", Cmd::Clear, selected > 0, cx).a11y_disabled(selected == 0))
+                        .child(self.button("删除", Cmd::Remove, selected > 0, cx).tooltip(|w,cx|Tooltip::new("仅移除选中的最近打开记录，保留磁盘上的文件").build(w,cx)).a11y_disabled(selected == 0)),
                 )
                 .when(!short, |d| {
                     d.child(
@@ -267,7 +273,8 @@ impl Workspace {
                         .border_color(p.line)
                         .child(
                             self.button("← 最近打开", Cmd::Page(false), self.tutorial, cx)
-                                .when(self.tutorial, |d| d.track_focus(&self.prev)),
+                                .when(self.tutorial, |d| d.track_focus(&self.prev))
+                                .a11y_disabled(!self.tutorial),
                         )
                         .when(layout.number, |d| {
                             d.child(
@@ -279,7 +286,8 @@ impl Workspace {
                         })
                         .child(
                             self.button("LaTeX 教程 →", Cmd::Page(true), !self.tutorial, cx)
-                                .when(!self.tutorial, |d| d.track_focus(&self.next)),
+                                .when(!self.tutorial, |d| d.track_focus(&self.next))
+                                .a11y_disabled(self.tutorial),
                         ),
                 )
             })

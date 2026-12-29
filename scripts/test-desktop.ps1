@@ -20,11 +20,18 @@ public static class TestDesktop {
     [DllImport("user32")] public static extern bool CloseDesktop(IntPtr d);
     [DllImport("kernel32",CharSet=CharSet.Unicode,SetLastError=true)] static extern bool CreateProcess(string path,StringBuilder cmd,IntPtr ps, IntPtr ts,bool inherit,int flags,IntPtr env,string dir,ref Startup s,out Info info);
     [DllImport("kernel32")] static extern bool CloseHandle(IntPtr h);
-    public static int Start(string desktop,string path,string dir,string code){
+    [DllImport("kernel32",SetLastError=true)] static extern uint WaitForSingleObject(IntPtr h,uint timeout);
+    [DllImport("kernel32",SetLastError=true)] static extern bool GetExitCodeProcess(IntPtr h,out uint code);
+    public static uint Run(string desktop,string path,string dir,string code){
         Startup s=new Startup();s.cb=Marshal.SizeOf(s);s.desktop=desktop;
         Info i;
         if(!CreateProcess(path,new StringBuilder("\""+path+"\""+" -NoProfile -NonInteractive -EncodedCommand "+code),IntPtr.Zero,IntPtr.Zero,false,0x08000000,IntPtr.Zero,dir,ref s,out i))throw new System.ComponentModel.Win32Exception();
-        CloseHandle(i.process);CloseHandle(i.thread);return i.id;
+        CloseHandle(i.thread);
+        try {
+            if(WaitForSingleObject(i.process,uint.MaxValue)!=0 || !GetExitCodeProcess(i.process,out uint status))
+                throw new System.ComponentModel.Win32Exception();
+            return status;
+        } finally { CloseHandle(i.process); }
     }
 }
 "@
@@ -50,10 +57,9 @@ $name="TeXeedTest$id"
 $desk=[TestDesktop]::CreateDesktop($name,0,0,0,0x10000000,0)
 if(!$desk){throw 'Cannot create test desktop'}
 try{
-    $child=Get-Process -Id ([TestDesktop]::Start($name,"$PSHOME/pwsh.exe",$root,$command))
-    $child.WaitForExit()
+    $status=[TestDesktop]::Run($name,"$PSHOME/pwsh.exe",$root,$command)
     Get-Content "$root/$log"
-    if($child.ExitCode){throw "Desktop test failed. See $log"}
+    if($status -ne 0){throw "Desktop test failed ($status). See $log"}
 }finally{
     [void][TestDesktop]::CloseDesktop($desk)
 }

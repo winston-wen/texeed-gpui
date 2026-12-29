@@ -542,6 +542,7 @@ impl Workspace {
                 })
                 .child(div().flex_1())
                 .when(md, |d| {
+                    use gpui_base::A11yDisabledExt as _;
                     let action = if readonly {
                         "只读预览"
                     } else if tab.instant() {
@@ -570,7 +571,8 @@ impl Workspace {
                                     format!("{action}（Ctrl+/）")
                                 })
                                 .build(w, cx)
-                            }),
+                            })
+                            .a11y_disabled(readonly),
                     )
                 })
                 .child(format!("行 {}，列 {}", pos.line + 1, pos.character + 1)),

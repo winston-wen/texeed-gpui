@@ -940,26 +940,39 @@ impl Workspace {
                                     Cmd::Panel(sub) if !narrow && sub.sub() => Some(*sub),
                                     _ => None,
                                 };
-                                d.on_hover(cx.listener(move |this, over, _, cx| {
-                                    if !*over {
-                                        return;
-                                    }
-                                    if let Some(sub) = submenu {
-                                        if this.nav.panel != Some(sub) {
-                                            this.nav.row = Some(i);
-                                            this.nav.show(sub);
-                                            cx.notify()
-                                        }
-                                    } else {
-                                        if placement.parent {
-                                            this.nav.back(false)
-                                        }
-                                        if placement.parent || this.nav.row != Some(i) {
+                                // A compact menu replaces its parent at the same position.
+                                // Repainting a new row under a stationary pointer must not
+                                // steal the initial or restored keyboard selection.
+                                d.when(narrow, |d| {
+                                    d.on_mouse_move(cx.listener(move |this, _, _, cx| {
+                                        if this.nav.row != Some(i) {
                                             this.nav.row = Some(i);
                                             cx.notify()
                                         }
-                                    }
-                                }))
+                                    }))
+                                })
+                                .when(!narrow, |d| {
+                                    d.on_hover(cx.listener(move |this, over, _, cx| {
+                                        if !*over {
+                                            return;
+                                        }
+                                        if let Some(sub) = submenu {
+                                            if this.nav.panel != Some(sub) {
+                                                this.nav.row = Some(i);
+                                                this.nav.show(sub);
+                                                cx.notify()
+                                            }
+                                        } else {
+                                            if placement.parent {
+                                                this.nav.back(false)
+                                            }
+                                            if placement.parent || this.nav.row != Some(i) {
+                                                this.nav.row = Some(i);
+                                                cx.notify()
+                                            }
+                                        }
+                                    }))
+                                })
                                 .on_click(
                                     cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)),
                                 )

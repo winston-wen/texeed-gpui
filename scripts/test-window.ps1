@@ -602,6 +602,14 @@ v=\frac{s}{t}\label{speed}\tag{1}$$
     $startArgs.ArgumentList='"'+$file+'"'
 }elseif($Scene -notin 'welcome','menumap'){
     $config.RecentProjects=@("$fixture/main.tex","$fixture/notes/note.md")
+    if($Scene -eq 'narrow' -and $Probe -eq 'recents'){
+        $config.RecentProjects=@(1..10|ForEach-Object {
+            $name=Join-Path $fixture ('group_{0:D2}_&_/record.md' -f $_)
+            New-Item (Split-Path $name) -ItemType Directory -Force|Out-Null
+            Set-Content -LiteralPath $name "# 样本 $_"
+            $name
+        })
+    }
 }
 $state=if($Restore){$Restore}else{Join-Path $fixture ("state-"+[Guid]::NewGuid().ToString('N'))}
 if(!$Restore){
@@ -836,7 +844,11 @@ function Save-TestFields([string]$Name){
     $fields=$window.FindAll([System.Windows.Automation.TreeScope]::Descendants,[System.Windows.Automation.Condition]::TrueCondition)
     $fields|ForEach-Object {
         $a=$_.Current
-        [pscustomobject]@{Name=$a.Name;Role=$a.ControlType.ProgrammaticName;Hint=$a.HelpText;Id=$a.AutomationId}
+        $toggle=$null
+        if($_.TryGetCurrentPattern([System.Windows.Automation.TogglePattern]::Pattern,[ref]$toggle)){
+            $toggle=$toggle.Current.ToggleState.ToString()
+        }
+        [pscustomobject]@{Name=$a.Name;Role=$a.ControlType.ProgrammaticName;Hint=$a.HelpText;Id=$a.AutomationId;Enabled=$a.IsEnabled;Checked=$toggle;Focus=$a.HasKeyboardFocus}
     }|ConvertTo-Json -Depth 3|Set-Content "$fixture/$Name.json"
 }
 function Send-ChatText([string]$Text){
@@ -5414,6 +5426,36 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame expanded
         Send-WindowKey 27
         Save-Frame afterEscape
+    }elseif($Scene -eq 'narrow' -and $Probe -eq 'recents'){
+        $script:freeBounds=$true
+        [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](480*$scale),18)
+        Start-Sleep -Milliseconds 800
+        Save-Frame first
+        Save-TestFields before
+        foreach($n in 1..22){
+            Send-WindowKey 9
+            Start-Sleep -Milliseconds 65
+        }
+        Send-WindowKey 32
+        Save-Frame checked
+        Save-TestFields active
+        $pt=New-Object WindowCheck+Rect
+        [void][WindowCheck]::ClientToScreen($hwnd,[ref]$pt)
+        $xy=(([int](290*$scale)+$pt.Left) -band 0xffff) -bor (([int](228*$scale)+$pt.Top) -shl 16)
+        Send-Pointer 0x200 0 290 228
+        foreach($step in 1..6){
+            [void][WindowCheck]::PostMessage($hwnd,0x20a,(120 -shl 16),$xy)
+            Start-Sleep -Milliseconds 35
+        }
+        Start-Sleep -Milliseconds 650
+        Save-Frame scrolledUp
+        Send-WindowKey 9
+        Save-Frame tenth
+        foreach($step in 1..3){Send-WindowKey 9;Start-Sleep -Milliseconds 100}
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 580
+        Save-Frame removed
+        Save-TestFields after
     }elseif($Scene -eq 'narrow' -and $Probe -eq 'focus'){
         Save-Frame home
         foreach($id in 'open','new','ai','check'){
@@ -5730,6 +5772,41 @@ if($Scene -eq 'narrow' -and $Probe -eq 'levels'){
     Compare-Region root up .05 .06 .38 .12 $false
     Compare-Region initial closed .05 .08 .38 .15
     Compare-Region expanded afterEscape .05 .08 .38 .15
+}elseif($Scene -eq 'narrow' -and $Probe -eq 'recents'){
+    $expected=$config.RecentProjects[0..8]
+    if(($settings.RecentProjects -join '|') -cne ($expected -join '|')){throw "Wrong selection after scrolling"}
+    $before=Get-Content "$fixture/before.json" -Raw|ConvertFrom-Json
+    $active=Get-Content "$fixture/active.json" -Raw|ConvertFrom-Json
+    $after=Get-Content "$fixture/after.json" -Raw|ConvertFrom-Json
+    foreach($frame in $before,$active,$after){
+        $paths=if([object]::ReferenceEquals($frame,$after)){$expected}else{$config.RecentProjects}
+        $toggles=@($frame|Where-Object Role -eq 'ControlType.CheckBox')
+        $links=@($frame|Where-Object {$_.Role -eq 'ControlType.Button' -and $_.Name.StartsWith('打开项目：')})
+        if($toggles.Count -ne $paths.Count -or $links.Count -ne $paths.Count){throw 'Missing recent project controls'}
+        $hasSelection=[object]::ReferenceEquals($frame,$active)
+        foreach($i in 0..($paths.Count-1)){
+            $checked=if($hasSelection -and $i -eq 9){'On'}else{'Off'}
+            if($toggles[$i].Name -cne "选择记录：$($paths[$i])" -or $links[$i].Name -cne "打开项目：$($paths[$i])" -or
+               $toggles[$i].Checked -ne $checked){throw "Wrong accessible name or state at row $i"}
+        }
+        foreach($name in '打开文档','新建文档','AI 设置','全选','取消','删除'){
+            $button=@($frame|Where-Object {$_.Name -eq $name -and $_.Role -eq 'ControlType.Button'})
+            if($button.Count -ne 1 -or $button[0].Enabled -ne ($hasSelection -or $name -notin '取消','删除')){
+                throw "Wrong welcome action state $name"
+            }
+        }
+    }
+    foreach($i in 1..10){
+        if((Get-Content -LiteralPath $config.RecentProjects[$i-1] -Raw).Trim() -cne "# 样本 $i"){throw 'Recent document changed'}
+    }
+    Compare-Region first scrolledUp .036 .39 .025 .055
+    Compare-Region first checked .039 .664 .022 .036 $false
+    # The mouse still hovers over row two after scrolling. Compare the
+    # thumb above that row and the check itself inside the focus area.
+    Compare-Region first scrolledUp .941 .383 .018 .058
+    Compare-Region first checked .941 .383 .018 .31 $false
+    Compare-Region checked tenth .044 .675 .016 .020
+    Compare-Region checked tenth .125 .66 .54 .042 $false
 }elseif($Scene -eq 'narrow' -and $Probe -eq 'focus'){
     Compare-Region home open 0.022 0.072 0.136 0.05 $false
     Compare-Region open new 0.165 0.072 0.13 0.05 $false

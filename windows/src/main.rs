@@ -688,6 +688,8 @@ impl Workspace {
         let primary = cmd == Cmd::Open;
         div()
             .id(label)
+            .role(Role::Button)
+            .aria_label(label)
             .flex()
             .flex_shrink_0()
             .items_center()
