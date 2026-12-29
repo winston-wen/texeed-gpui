@@ -1411,6 +1411,80 @@ try{
         $fresh=Wait-Previews 2 $both.entries[0].generation 0
         if($fresh.entries[0].pdf -ne $fresh.entries[0].revision -or $fresh.entries[0].export -match '上次成功版本' -or $fresh.entries[1].generation -ne $after.entries[1].generation){throw 'Wrong manual target'}
         Save-Frame fresh
+        if($Probe -eq 'target'){
+            Set-Content "$fixture/hold-preview" 'busy'
+            try{
+                Send-WindowClick 279 20
+                Send-WindowClick 279 57
+                if(!(Read-Previews).building){throw 'Expected a running compile'}
+                Send-WindowClick 944 57
+                Save-Frame busySelect
+                $busy=Read-Previews
+                if(!$busy.building -or $busy.active -ne 0 -or $busy.focused.Preview -ne 0 -or $busy.status -notmatch '完成后切换到所选预览'){throw "Switched during build $($busy|ConvertTo-Json -Compress)"}
+                Send-Pointer 0x207 16 812 57
+                Send-Pointer 0x208 0 812 57
+                Start-Sleep -Milliseconds 400
+                $busy=Read-Previews
+                if(!$busy.open[0] -or $busy.status -notmatch '请等待编译'){throw "Closed during build $($busy|ConvertTo-Json -Compress)"}
+            }finally{Remove-Item -LiteralPath "$fixture/hold-preview"}
+            $built=Wait-Previews 2 $fresh.entries[0].generation 0
+            if($built.active -ne 1 -or $built.focused.Preview -ne 1 -or $built.status -match '正在编译|请等待编译'){
+                throw "Did not resume the queued target $($built|ConvertTo-Json -Compress)"
+            }
+            Save-Frame switched
+            Send-WindowClick 812 57
+            Set-Content "$fixture/hold-preview" 'busy'
+            try{
+                Send-WindowClick 279 20
+                Send-WindowClick 279 57
+                Send-WindowClick 944 57
+                Send-WindowClick 944 57
+                if((Read-Previews).status -notmatch '完成后切换'){throw 'Duplicate click lost the request'}
+                Send-WindowClick 812 57
+                $cancel=Read-Previews
+                if(!$cancel.building -or $cancel.status -match '完成后切换'){throw 'Active entry did not cancel the request'}
+            }finally{Remove-Item -LiteralPath "$fixture/hold-preview"}
+            $built=Wait-Previews 2 $built.entries[0].generation 0
+            if($built.active -ne 0 -or $built.focused.Preview -ne 0){throw 'Canceled switch was resumed'}
+            Send-WindowKey 113
+            $chapter=Read-Previews
+            if($chapter.current -ne 'piece.tex' -or $chapter.target -ne 0){throw 'The shared source should initially target first.tex'}
+            Send-Pointer 0x204 2 950 56
+            Send-Pointer 0x205 0 950 56
+            Save-Frame inactiveMenu
+            $context=Read-Previews
+            if($context.active -ne 0 -or $context.current -ne 'piece.tex'){throw 'Right-click stole the active preview'}
+            Send-WindowClick 1010 159
+            Save-Frame closeLeft
+            $remaining=Read-Previews
+            if($remaining.open[0] -or !$remaining.open[1] -or $remaining.active -ne 1 -or $remaining.target -ne 1 -or $remaining.current -ne 'piece.tex' -or $remaining.focused.Source -ne $chapter.focused.Source){
+                throw "Wrong scope or active target $($remaining|ConvertTo-Json -Compress)"
+            }
+            Send-ChatText 'Updated'
+            $latest=Wait-Previews 2 $built.entries[1].generation 1
+            if($latest.entries[0].generation -ne $built.entries[0].generation -or $latest.entries[1].pdf -ne $latest.entries[1].revision){throw 'The shared source was sent to a closed entry'}
+            Save-Frame secondFresh
+            Send-Pointer 0x207 16 812 57
+            Send-Pointer 0x208 0 812 57
+            Start-Sleep -Milliseconds 420
+            $none=Read-Previews
+            if($none.open -contains $true -or $none.target -ne 1){throw 'Closing the final preview lost its compile target'}
+            Save-Frame closedAll
+            Send-WindowClick 730 57
+            Save-Frame eyeOpen
+            $eye=Read-Previews
+            if($eye.open[0] -or !$eye.open[1] -or $eye.focused.Preview -ne 1 -or $eye.entries[1].generation -ne $latest.entries[1].generation){
+                throw "The closed eye did not restore the remaining PDF $($eye|ConvertTo-Json -Compress)"
+            }
+            Send-WindowClick 685 56
+            Save-Frame pieceActive
+            $piece=Read-Previews
+            if ($piece.current -ne 'piece.tex' -or $null -eq $piece.focused.Source){throw 'Shared source did not regain focus'}
+            Send-WindowClick 703 56
+            Save-Frame eyeExisting
+            $again=Read-Previews
+            if($again.open[0] -or $again.focused.Preview -ne 1 -or $again.building -or $again.entries[1].generation -ne $eye.entries[1].generation){throw "The open eye failed to select the same preview $($again|ConvertTo-Json -Compress)"}
+        }
     }
     if($Scene -eq 'replace'){
         function Check-Edit([string]$frame,[string]$text,[int]$start=-1,[int]$end=-1){

@@ -19,6 +19,14 @@ try {
         $key='    fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {'
         if($code.Split($key).Length -ne 2){throw 'Could not find command dispatcher'}
         $code.Replace($key,$key+'if cmd==Cmd::Build && std::path::Path::new("answers-test").is_file(){std::fs::write("answers-build","unexpected").unwrap();}')|Set-Content $path -NoNewline
+        # Hold a real compile before input scanning so that a preview click
+        # and a close operation can be checked at the same stage on fast PCs.
+        $path=Join-Path $folder 'windows/src/typeset.rs'
+        $code=Get-Content $path -Raw
+        $key='let mut inputs = latex::Inputs::scan(&root, &path, &source);'
+        if($code.Split($key).Length -ne 2){throw 'Could not locate typeset worker'}
+        $hold='for _ in 0..300 {if !std::path::Path::new("hold-preview").exists(){break}std::thread::sleep(std::time::Duration::from_millis(50));}'
+        $code.Replace($key,($hold+$key))|Set-Content $path -NoNewline
         $path=Join-Path $folder 'windows/src/menu.rs'
         $code=Get-Content $path -Raw
         $key='        let k = event.keystroke.key.as_str();'
@@ -72,7 +80,7 @@ try {
     & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1700 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene exports -WaitMs 5500 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene replace -WaitMs 2600 -Probe keys -LightTheme:$LightTheme
-    & "$PSScriptRoot/test-window.ps1" -Scene sharedinput -WaitMs 3900 -Probe keys -LightTheme:$LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene sharedinput -WaitMs 3900 -Probe target -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene popupkeys -WaitMs 2900 -Probe keys -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene tabbar -WaitMs 2400 -Probe keys -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene mixpaste -WaitMs 2400 -Probe keys -LightTheme:$LightTheme

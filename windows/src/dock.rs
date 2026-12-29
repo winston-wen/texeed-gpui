@@ -377,6 +377,17 @@ impl Layout {
                 .map(|(_, g)| g.active)
         }
     }
+    /// Preview selection follows tab order, independently of keyboard focus.
+    pub fn first_preview(&self) -> Option<usize> {
+        let (_, group) = self
+            .root
+            .as_ref()?
+            .find(&|g| g.keys.iter().any(|k| k.preview()))?;
+        group.keys.iter().find_map(|k| match k {
+            Key::Preview(i) => Some(*i),
+            _ => None,
+        })
+    }
     pub fn close(&mut self, key: Key, scope: Scope) -> Vec<Key> {
         let Some((r, g)) = self.owner(key) else {
             return vec![];
@@ -579,6 +590,20 @@ mod tests {
         assert_eq!(restored.focused, Some(Source(0)));
         restored.close(Source(0), Scope::All);
         assert!(restored.root.is_none() && restored.focused.is_none())
+    }
+    #[test]
+    fn remaining_preview_uses_tab_order_and_preserves_source_focus() {
+        let mut t = pair();
+        t.open(Preview(2));
+        t.select(Source(1));
+        assert_eq!(t.close(Preview(1), Scope::Left), [Preview(0)]);
+        assert_eq!(t.first_preview(), Some(1));
+        assert_eq!(t.focused, Some(Source(1)));
+        assert_eq!(t.close(Preview(2), Scope::Others), [Preview(1)]);
+        assert_eq!(t.first_preview(), Some(2));
+        t.close(Preview(2), Scope::All);
+        assert_eq!(t.first_preview(), None);
+        assert_eq!(t.focused, Some(Source(1)));
     }
     #[test]
     fn close_ranges_apply_only_within_one_group() {

@@ -599,7 +599,9 @@ impl Workspace {
             }
             Cmd::Save | Cmd::Build => self.save_or_compile(cmd == Cmd::Save, w, cx)?,
             Cmd::Stop => {
+                let preview = self.building.as_mut().and_then(|task| task.preview.take());
                 self.stop_build();
+                self.finish_preview(preview, w, cx);
                 self.message = "编译已取消".into()
             }
             Cmd::Export(i, version) => {

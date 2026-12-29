@@ -4,6 +4,13 @@ use dock::{Drop, Edge, Group, Kind, Node};
 use editor::icon;
 use gpui_kit_assets::IconName;
 type Pos = Point<Pixels>;
+const QUEUED: &str = "正在编译；完成后切换到所选预览。";
+const CLOSING_BUSY: &str = "请等待编译或预览切换完成。";
+
+pub struct QueuedPreview {
+    index: usize,
+    owner: Option<usize>,
+}
 type Rect = Bounds<Pixels>;
 #[derive(Clone, Copy)]
 pub enum Gesture {
@@ -430,7 +437,9 @@ impl Workspace {
                         }
                     }
                     self.layout.relocate(key, target.id, target.action);
-                    self.focus_view(w, cx);
+                    if !self.preview_busy(key) {
+                        self.focus_view(w, cx);
+                    }
                 }
                 cx.stop_propagation()
             }
@@ -510,8 +519,59 @@ impl Workspace {
             ),
         )
     }
-    fn select_preview(&mut self) {
-        let i = self.active;
+    fn preview_busy(&mut self, key: Key) -> bool {
+        let Some(task) = &mut self.building else {
+            return false;
+        };
+        task.preview = None;
+        if self.message == QUEUED {
+            self.message.clear();
+        }
+        let Key::Preview(index) = key else {
+            return false;
+        };
+        if self.project.active_entry == Some(index) {
+            return false;
+        }
+        // A tab request focuses its pane immediately. Keep the current PDF
+        // visible until the worker exits. An eye may also open a closed tab.
+        let owner = self.layout.owner(key).map(|(r, g)| (r.id, g.active));
+        if let Some((_, active)) = owner {
+            self.layout.focused = Some(active);
+        }
+        task.preview = Some(QueuedPreview {
+            index,
+            owner: owner.map(|(id, _)| id),
+        });
+        self.message = QUEUED.into();
+        true
+    }
+    pub(crate) fn finish_preview(
+        &mut self,
+        queued: Option<QueuedPreview>,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if matches!(self.message.as_str(), QUEUED | CLOSING_BUSY) {
+            self.message.clear();
+        }
+        let Some(queued) = queued else { return };
+        let key = Key::Preview(queued.index);
+        if self.layout.owner(key).map(|(r, _)| r.id) != queued.owner {
+            return;
+        }
+        if let Some(id) = queued.owner
+            && self
+                .layout
+                .focused
+                .and_then(|k| self.layout.owner(k))
+                .is_none_or(|(r, _)| r.id != id)
+        {
+            return;
+        }
+        self.activate(key, w, cx);
+    }
+    fn select_preview(&mut self, i: usize) {
         if self.project.active_entry.replace(i) == Some(i) {
             return;
         }
@@ -544,6 +604,10 @@ impl Workspace {
         Some(format!("当前预览：{}{suffix}", name.display()))
     }
     pub fn activate(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
+        if self.preview_busy(key) {
+            cx.notify();
+            return;
+        }
         self.layout.open(key);
         self.focus_view(w, cx)
     }
@@ -570,7 +634,7 @@ impl Workspace {
         } else if let Some(key) = self.layout.focused {
             self.active = key.index();
             if key.preview() {
-                self.select_preview()
+                self.select_preview(self.active)
             }
             let t = &self.tabs[self.active];
             if key.preview() {
@@ -585,14 +649,27 @@ impl Workspace {
         cx.notify()
     }
     pub fn close_views(&mut self, key: Key, scope: Scope, w: &mut Window, cx: &mut Context<Self>) {
-        if self.building.is_some() && self.tabs.iter().any(|t| t.pdf.is_some()) {
-            self.message = "请等待编译或预览切换完成。".into();
+        if self.building.is_some() {
+            self.message = CLOSING_BUSY.into();
             return;
         }
         if !self.finish_history_rename(cx) {
             return;
         }
-        for k in self.layout.close(key, scope) {
+        let closed = self.layout.close(key, scope);
+        if self
+            .project
+            .active_entry
+            .is_some_and(|i| closed.contains(&Key::Preview(i)))
+        {
+            self.follow.cancel();
+            // If all previews close the last entry still owns the compile
+            // command. Its position and PDF are kept for reopening.
+            if let Some(entry) = self.layout.first_preview() {
+                self.select_preview(entry)
+            }
+        }
+        for k in closed {
             if k == Key::Settings {
                 self.close_profiles();
                 continue;
@@ -846,7 +923,13 @@ impl Workspace {
                             ),
                     )
                     .child(
-                        body.capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
+                        body.capture_any_mouse_down(cx.listener(move |this, _, w, cx| {
+                            if this.preview_busy(key) {
+                                w.prevent_default();
+                                cx.stop_propagation();
+                                cx.notify();
+                                return;
+                            }
                             if this.layout.focused != Some(key) {
                                 this.layout.focused = Some(key);
                                 if let Key::Chat(i) = key {
@@ -858,7 +941,7 @@ impl Workspace {
                                     this.active = key.index();
                                 }
                                 if key.preview() {
-                                    this.select_preview()
+                                    this.select_preview(key.index())
                                 }
                                 cx.notify()
                             }
@@ -1060,6 +1143,9 @@ impl Workspace {
                             .rounded_sm()
                             .px_2()
                             .text_size(px(13.))
+                            .when(matches!(cmd, Cmd::Export(..)), |d| {
+                                d.border_b_1().border_color(p.line)
+                            })
                             .child(name)
                             .when(!enabled, |d| d.text_color(p.disabled))
                             .when(enabled, |d| {

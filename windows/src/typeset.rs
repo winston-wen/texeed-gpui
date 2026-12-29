@@ -118,6 +118,7 @@ pub struct Running {
     pub path: PathBuf,
     pub stop: StopSignal,
     pub completion: Option<futures_channel::oneshot::Sender<()>>,
+    pub preview: Option<panes::QueuedPreview>,
 }
 
 // TeX Live on Windows can emit paths in the system ANSI code page, including
@@ -474,6 +475,7 @@ impl Workspace {
             path: path.clone(),
             stop: stop.clone(),
             completion: None,
+            preview: None,
         });
         let engine = self.settings.engine;
         let custom = self.settings.engine_path.clone();
@@ -551,6 +553,7 @@ impl Workspace {
                 if let Some(tx) = finished.completion {
                     let _ = tx.send(());
                 }
+                this.finish_preview(finished.preview, w, cx);
                 this.resume_source(w, cx);
                 while let Some((next, manual)) = this.pending.next() {
                     if (this.settings.live_preview || manual)
