@@ -94,15 +94,24 @@ pub struct Row {
     pub path: Arc<PathBuf>,
     pub line: u32,
     pub title: Arc<str>,
+    pub rich: Option<Arc<[super::title::Span]>>,
     pub detail: Arc<str>,
     pub level: i32,
 }
 impl Row {
+    fn heading(path: &Arc<PathBuf>, line: u32, source: &str, detail: &str) -> Self {
+        let (plain, rich) = super::title::Title::parse(source);
+        Self {
+            rich,
+            ..Self::new(path, line, &plain, detail)
+        }
+    }
     fn new(path: &Arc<PathBuf>, line: u32, title: &str, detail: &str) -> Self {
         Self {
             path: path.clone(),
             line,
             title: title.trim().into(),
+            rich: None,
             detail: detail.into(),
             level: 0,
         }
@@ -175,10 +184,8 @@ fn parse(file: &Arc<PathBuf>, relative: &str, text: &str) -> Parsed {
             "pdfbookmark" | "currentpdfbookmark" | "subpdfbookmark" | "belowpdfbookmark"
             | "bookmark" => {
                 let (level, detail) = bookmark(cmd, &options, args);
-                out.events.push(Event::Mark(
-                    Row::new(file, n, &readable(value), &detail),
-                    level,
-                ))
+                out.events
+                    .push(Event::Mark(Row::heading(file, n, value, &detail), level))
             }
             "input" | "include" | "subfile" => out.events.push(Event::Input(value.into())),
             "import" | "subimport" | "inputfrom" | "subinputfrom" | "includefrom"
@@ -192,8 +199,8 @@ fn parse(file: &Arc<PathBuf>, relative: &str, text: &str) -> Parsed {
             }
             _ => {
                 if let Some(i) = SECTIONS.iter().position(|&k| k == cmd) {
-                    heading = readable(value);
-                    let mut row = Row::new(file, n, &heading, cmd);
+                    let mut row = Row::heading(file, n, value, cmd);
+                    heading = row.title.to_string();
                     row.level = i as i32;
                     out.headings.push(row)
                 }

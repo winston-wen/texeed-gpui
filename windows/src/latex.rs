@@ -8,6 +8,7 @@ use std::{
 
 pub mod catalog;
 pub mod format;
+pub mod title;
 
 const LITERAL: &[&str] = &[
     "verbatim",

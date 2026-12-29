@@ -1,5 +1,6 @@
 //! Keep the text search shared with labels. Bookmark filtering has its own
 //! expansion state, discarded on clearing the query.
+mod heading;
 use super::*;
 use gpui_component::{
     Sizable,
@@ -41,7 +42,8 @@ pub struct Index {
     focus: Option<FocusHandle>,
     selected: Option<usize>,
     last_click: Option<(usize, bool)>,
-    down: Option<(usize, Instant)>,
+    hold: Option<heading::Hold>,
+    suppress: Option<usize>,
 }
 type NodeId = (Arc<PathBuf>, u32, Arc<str>);
 #[derive(Default)]
@@ -296,6 +298,7 @@ impl Workspace {
                 let index = &mut ws.project.index;
                 index.data = data;
                 index.tree.todos = todos;
+                index.stop_title();
                 index.tree.load(side, rows, &query);
                 index.selected = None;
                 index.last_click = None;
@@ -416,7 +419,8 @@ impl Workspace {
         }
         let selected =
             state.selected == Some(i) && state.focus.as_ref().is_some_and(|h| h.is_focused(w));
-        let title = r.title.to_string();
+        let clipped = std::rc::Rc::new(std::cell::Cell::new(false));
+        let right = clipped.clone();
         let position = format!(
             "{}:{}",
             r.path.file_name().unwrap_or_default().to_string_lossy(),
@@ -439,16 +443,43 @@ impl Workspace {
             .when(outline, |d| {
                 d.items_center()
                     .pl(px(5. + depth.min(9) as f32 * 14.))
-                    .child(div().flex_none().w(px(18.)).when(tree.branch(i), |d| {
-                        d.child(
-                            editor::icon(if tree.collapsed(i) {
-                                IconName::ChevronRight
-                            } else {
-                                IconName::ChevronDown
-                            })
-                            .text_color(p.muted),
-                        )
-                    }))
+                    .child(
+                        div()
+                            .id(("heading-fold", i))
+                            .flex_none()
+                            .w(px(18.))
+                            .h_full()
+                            .flex()
+                            .items_center()
+                            .when(tree.branch(i), |d| {
+                                let collapsed = tree.collapsed(i);
+                                d.tooltip(move |w, cx| {
+                                    Tooltip::new(if collapsed {
+                                        "展开子标题"
+                                    } else {
+                                        "折叠子标题"
+                                    })
+                                    .build(w, cx)
+                                })
+                                .on_mouse_down(MouseButton::Left, |_, _, cx| cx.stop_propagation())
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    cx.stop_propagation();
+                                    let index = &mut this.project.index;
+                                    if index.tree.branch(i) {
+                                        index.tree.set(i, !collapsed);
+                                        cx.notify();
+                                    }
+                                }))
+                                .child(
+                                    editor::icon(if tree.collapsed(i) {
+                                        IconName::ChevronRight
+                                    } else {
+                                        IconName::ChevronDown
+                                    })
+                                    .text_color(p.muted),
+                                )
+                            }),
+                    )
             })
             .when(!outline, |d| d.flex_col().justify_center().gap(px(2.)))
             .hover(move |d| d.bg(p.hover))
@@ -463,6 +494,8 @@ impl Workspace {
                 };
                 d.child(
                     div()
+                        .id(("level-badge", i))
+                        .tooltip(|w, cx| Tooltip::new("标题层级").build(w, cx))
                         .w(px(21.))
                         .h(px(16.))
                         .flex_none()
@@ -479,18 +512,33 @@ impl Workspace {
                 )
             })
             .when(tree.marked.contains(&i), |d| {
-                d.child(div().size(px(5.)).rounded_full().bg(p.heading).mr_1())
+                d.child(
+                    div()
+                        .id(("todo-dot", i))
+                        .tooltip(|w, cx| Tooltip::new("此章节有待办事项").build(w, cx))
+                        .size(px(5.))
+                        .rounded_full()
+                        .bg(p.heading)
+                        .mr_1(),
+                )
             })
             .when(current, |d| {
                 d.child(
                     div()
+                        .id(("active-heading", i))
+                        .tooltip(|w, cx| Tooltip::new("光标所在章节").build(w, cx))
                         .text_color(p.accent)
                         .text_size(px(12.))
                         .mr_1()
                         .child("✎"),
                 )
             })
-            .child(div().min_w_0().truncate().child(title))
+            .when(outline, |d| {
+                d.child(state.title(i, clipped.clone(), p.muted))
+            })
+            .when(!outline, |d| {
+                d.child(div().min_w_0().truncate().child(r.title.to_string()))
+            })
             .when(!outline, |d| {
                 d.child(
                     div()
@@ -500,14 +548,14 @@ impl Workspace {
                         .child(position),
                 )
             })
-            .when(!tip.is_empty(), |d| {
+            .when(!tip.is_empty() && !state.held(i), |d| {
                 d.tooltip(move |w, cx| Tooltip::new(tip.clone()).build(w, cx))
             })
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(move |this, _, w, cx| {
                     let index = &mut this.project.index;
-                    index.down = Some((i, Instant::now()));
+                    index.begin(i, MouseButton::Left, clipped.get(), cx);
                     index.selected = Some(i);
                     if let Some(f) = &index.focus {
                         f.focus(w, cx)
@@ -515,6 +563,16 @@ impl Workspace {
                     cx.notify()
                 }),
             )
+            .when(outline, |d| {
+                d.on_mouse_down(
+                    MouseButton::Right,
+                    cx.listener(move |this, _, _, cx| {
+                        this.project
+                            .index
+                            .begin(i, MouseButton::Right, right.get(), cx);
+                    }),
+                )
+            })
             .on_click(cx.listener(move |this, e: &ClickEvent, w, cx| {
                 let state = &mut this.project.index;
                 if i >= state.tree.rows.len() {
@@ -528,9 +586,7 @@ impl Workspace {
                             state.tree.set(i, old)
                         }
                     } else {
-                        if state.down.take().is_some_and(|(id, t)| {
-                            id == i && t.elapsed() >= Duration::from_millis(400)
-                        }) {
+                        if state.suppress.take() == Some(i) {
                             return;
                         }
                         if state.tree.branch(i) {
@@ -733,6 +789,7 @@ mod tests {
             line,
             level,
             title: title.into(),
+            rich: None,
             detail: detail.into(),
         };
         let mut tree = Tree::default();

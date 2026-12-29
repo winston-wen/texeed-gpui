@@ -243,6 +243,7 @@ impl Workspace {
         })
     }
     pub fn cancel_pointer(&mut self) {
+        self.project.index.stop_title();
         self.ai.end_press();
         self.pan = Default::default();
         if let Some(Gesture::Sidebar(drag)) = self.gesture {
@@ -327,6 +328,9 @@ impl Workspace {
     }
     pub fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
+        if self.project.index.release_title(e.button) {
+            cx.notify();
+        }
         if self.pan.release(e.button) {
             cx.stop_propagation();
             w.prevent_default();

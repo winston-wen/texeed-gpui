@@ -1,4 +1,4 @@
-param([ValidateSet('exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -170,7 +170,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -210,6 +210,28 @@ if($Scene -in @('document','editing','pages','print','markdown','celltools','cel
         Set-Content $file @('\documentclass{article}','\begin{document}','  ','\input{child}','\bibliography{src}','\label{main:key}','% comment','\end{document}')
         Set-Content "$project/child.tex" '\label{other:key}'
         Set-Content "$project/src.bib" @('@book{foo,title={First book}}','@article{bar,title={Second}}')
+    }
+    if($Scene -eq 'outline'){
+        $config.LivePreview=$false
+        Set-Content $file @"
+\documentclass{article}
+\begin{document}
+\section{总结}
+\subsection{核对安全承诺}
+% TODO: 检查承诺
+\subsection{盘点通信和计算成本 ～ 长标题请按住横向滚动阅读}
+\todo{核对求和公式}
+\subsubsection{长标题用于验证横向滚动后仍能完整查看每个字}
+% FIXME: 核对细节
+\section{公式边界}
+\subsection{高公式 `$\frac{\frac{a}{b}}{\frac{c}{\frac{d}{e}}}`$}
+\subsection{矩阵 `$\begin{pmatrix}a&b\\c&d\end{pmatrix}`$ 和根号 `$\sqrt{x^2+1}`$}
+\subsection{圆括号 \(x_i^2\) 方括号 \[\frac{1}{2}\]}
+\subsection{未知 `$\unknownCommand{x}`$}
+\subsection{求和 `$\sum_{k=0}^{114}\frac{(-1)^{2k+1}}{(2k+1)!}`$}
+\subsection{\textbf{粗体} \underline{下划线} \emph{italic}}
+\end{document}
+"@
     }
     if($Scene -eq 'index'){
         $config.LivePreview=$false
@@ -814,6 +836,44 @@ try{
         if(!$undo.text.Contains('\itemiz') -or $undo.text.Contains('\begin{itemize}') -or $redo.text -cne $envText.text){throw 'Undo/redo crossed the completion boundary'}
         $lines=Get-Content $file
         if($lines[2] -cne '  \ref{other:key} \cite{foo,bar} \begin{itemize}' -or $lines[3] -cne '    \item Example' -or $lines[4] -cne '  \end{itemize}'){throw 'Wrong replacement range, indentation or snippet caret'}
+    }
+    if($Scene -eq 'outline' -and !$Restore){
+        # Establish the same selection for both holds and keep hover color identical.
+        Send-WindowClick 185 145
+        Start-Sleep -Milliseconds 850
+        Send-WindowClick 185 145
+        Send-Pointer 0x200 0 185 145
+        Start-Sleep -Milliseconds 700
+        Save-Frame stationary
+        Send-Pointer 0x204 2 185 145
+        Start-Sleep -Milliseconds 1690
+        Save-Frame right-held
+        Send-Pointer 0x205 0 185 145
+        Send-Pointer 0x200 0 185 145
+        Start-Sleep -Milliseconds 700
+        Save-Frame right-back
+        Send-Pointer 0x201 1 185 145
+        Start-Sleep -Milliseconds 1620
+        Save-Frame left-held
+        Send-Pointer 0x202 0 185 145
+        Send-Pointer 0x200 0 185 145
+        Start-Sleep -Milliseconds 700
+        Save-Frame left-back
+        Send-WindowClick 186 145
+        Start-Sleep -Milliseconds 520
+        Save-Frame folded
+        Send-Pointer 0x201 1 135 90
+        Start-Sleep -Milliseconds 840
+        Send-Pointer 0x202 0 135 90
+        Start-Sleep -Milliseconds 520
+        Save-Frame short
+        Send-WindowClick 57 88
+        Send-Pointer 0x200 0 184 450
+        Start-Sleep -Milliseconds 640
+        Save-Frame chevron
+        Send-Pointer 0x200 0 159 222
+        Start-Sleep -Milliseconds 1400
+        Save-Frame formula-tip
     }
     if($Scene -eq 'index' -and !$Restore){
         function Snapshot-Index([string]$frame){
@@ -3789,6 +3849,18 @@ if($Scene -eq 'mdmath' -and !$Restore -and !$Probe){
     Compare-Region rendered display 0.27 0.28 0.25 0.077 $false
     Compare-Region returned cell 0.28 0.561 0.32 0.04 $false
     Compare-Region rendered restored 0.28 0.20 0.58 0.15
+}
+if($Scene -eq 'outline' -and !$Restore){
+    # The title moves within the third row. Its siblings and the fixed leading markers do not.
+    foreach($hand in 'right','left'){
+        Compare-Region "$hand-held" "$hand-back" .12 .18 .105 .022 $false
+        Compare-Region stationary "$hand-back" .12 .18 .105 .022
+        Compare-Region stationary "$hand-back" .04 .329 .18 .08
+        Compare-Region "$hand-held" "$hand-back" .046 .18 .039 .022
+    }
+    Compare-Region left-back folded .05 .329 .18 .08 $false
+    Compare-Region folded short .05 .329 .18 .08 $false
+    Compare-Region folded chevron .05 .329 .18 .08
 }
 if($Scene -eq 'index' -and !$Restore){
     Compare-Region initial collapsed 0.05 0.143 0.17 0.10 $false
