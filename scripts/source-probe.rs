@@ -346,6 +346,13 @@ if k == "f12" {
         sample["cell"]=self.current().unwrap().editing_cell().into();
     }
     if std::path::Path::new("exit-list-test").is_file(){
+        sample["cell"]=self.current().unwrap().editing_cell().into();
+        sample["focused"]=state.focus_handle(cx).is_focused(w).into();
+        sample["page_focused"]=self.current().unwrap().markdown.as_ref().unwrap().focused.into();
+        if std::path::Path::new("list-block-layout").is_file()
+            && let Some(g)=self.current().unwrap().markdown.as_ref().unwrap().geometry(){
+            sample["layout"]=g.list_block_layout();
+        }
         std::fs::write("source.pending",sample.to_string()).unwrap();
         std::fs::rename("source.pending","source.json").unwrap();
     }else{

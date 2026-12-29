@@ -147,6 +147,7 @@ impl Surface {
             if standalone
                 && matches!(loaded, Some(Some(_)))
                 && self.doc.listed(self.doc.line_at(range.start)).is_none()
+                && self.doc.list_level(self.doc.line_at(range.start)) == 0
             {
                 out = out.justify_center()
             }

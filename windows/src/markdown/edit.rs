@@ -117,6 +117,18 @@ pub(super) fn indent(
         .clamp(r.start, r.end.saturating_add_signed(shift));
     Some(edit)
 }
+fn display_break(
+    doc: &Document,
+    text: &str,
+    n: usize,
+    selection: Range<usize>,
+    close: &str,
+) -> Edit {
+    let pad = " ".repeat(doc.block_column(text, n));
+    let mut e = change(selection, format!("\n{pad}\n{pad}{close}"));
+    e.at = e.range.start + 1 + pad.len();
+    e
+}
 pub(super) fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: bool) -> Edit {
     let n = doc.line_at(selection.start);
     let r = doc.lines[n].clone();
@@ -141,33 +153,30 @@ pub(super) fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: b
     {
         return op;
     }
-    if soft
-        || (matches!(doc.block(n), Some(Block::Equation { .. }))
-            && !(selection.is_empty()
-                && matches!(
-                    (
-                        text[r.start..selection.start].trim(),
-                        text[selection.start..r.end].trim()
-                    ),
-                    ("\\[", "\\]") | ("$$", "$$")
-                )))
-    {
-        return change(selection, "\n");
-    }
-    // An auto-paired display delimiter already owns its closer. Split
-    // the pair in one transaction instead of inserting another closer.
-    if selection.is_empty()
+    let item = flow::Item::parse(s);
+    let prefix = item.as_ref().map_or(0, |m| m.width);
+    let body = &s[prefix..];
+    let before = &text[r.start..selection.start];
+    let paired = selection.is_empty()
         && matches!(
             (
-                text[r.start..selection.start].trim_start(),
+                before.get(prefix..).unwrap_or("").trim_start(),
                 text[selection.start..r.end].trim_end()
             ),
             ("\\[", "\\]") | ("$$", "$$")
-        )
-    {
-        let mut op = change(selection, "\n\n");
-        op.at -= 1;
-        return op;
+        );
+    if !soft && paired {
+        return display_break(doc, text, n, selection, "");
+    }
+    if let Some(Block::Equation { lines, .. }) = doc.block(n) {
+        if selection.is_empty() && (n + 1 < lines.end || !at_end) {
+            let pad = doc.block_column(text, lines.start);
+            return change(selection, format!("\n{}", " ".repeat(pad)));
+        }
+        return change(selection, "\n");
+    }
+    if soft {
+        return change(selection, "\n");
     }
     if selection.is_empty()
         && (at_end || doc.drafts.iter().any(|d| d.row == n))
@@ -178,18 +187,21 @@ pub(super) fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: b
         return e;
     }
     if at_end {
-        if matches!(s.trim(), "$$" | "\\[") {
-            let close = if s.trim() == "$$" { "$$" } else { "\\]" };
-            let mut e = change(selection, format!("\n\n{close}"));
-            e.at = e.range.start + 1;
-            return e;
+        if matches!(body.trim(), "$$" | "\\[") {
+            let close = if body.trim() == "$$" { "$$" } else { "\\]" };
+            return display_break(doc, text, n, selection, close);
         }
-        if s.starts_with('|') && s.ends_with('|') && s.len() > 2 {
-            let count = cells(s, 0).len();
+        let header = body.trim_start_matches(' ');
+        if header.starts_with('|') && header.ends_with('|') && header.len() > 2 {
+            let count = cells(header, 0).len();
             if count > 0 {
-                let divider = format!("\n|{}", " --- |".repeat(count));
-                let mut e = change(selection, format!("{divider}\n|{}", "  |".repeat(count)));
-                e.at = e.range.start + divider.len() + 3;
+                let pad = " ".repeat(doc.block_column(text, n));
+                let divider = format!("\n{pad}|{}", " --- |".repeat(count));
+                let mut e = change(
+                    selection,
+                    format!("{divider}\n{pad}|{}", "  |".repeat(count)),
+                );
+                e.at = e.range.start + divider.len() + pad.len() + 3;
                 e.cell = true;
                 return e;
             }
@@ -583,6 +595,75 @@ mod tests {
         assert!(e.cell);
         let doc = Document::parse(&format!("{s}{}", e.text));
         assert_eq!(doc.table(e.at).unwrap()[1][0].start, e.at);
+    }
+    #[::core::prelude::v1::test]
+    fn literal_dash_heading_stays_inside_the_table() {
+        let src = "- | B\n---|---\n1|2";
+        let doc = Document::parse(src);
+        assert_eq!(doc.list_level(0), 0);
+        let header = &doc.table(0).unwrap()[0];
+        assert_eq!(&src[header[0].clone()], "-");
+    }
+    #[::core::prelude::v1::test]
+    fn listed_blocks_keep_their_column() {
+        for (lead, pad) in [
+            ("- 列表\n\n  ", "  "),
+            ("1. 列表\n\n   ", "   "),
+            ("- 父项\n  1. 子项\n\n     ", "     "),
+            (
+                "- 一级\n  1. 二级\n     - 三级\n       1. 四级\n\n          ",
+                "          ",
+            ),
+            ("- ", "  "),
+            ("10. ", "    "),
+            ("- [ ] ", "  "),
+        ] {
+            for (open, close) in [("$$", "$$"), (r"\[", r"\]")] {
+                let src = format!("Intro\n\n{lead}{open}");
+                let op = append(&src);
+                assert_eq!(op.text, format!("\n{pad}\n{pad}{close}"));
+                assert_eq!(op.at, src.len() + 1 + pad.len());
+                let pair = format!("{src}{close}");
+                let caret = src.len();
+                let split = enter(&Document::parse(&pair), &pair, caret..caret, false);
+                assert_eq!(split.text, format!("\n{pad}\n{pad}"));
+                let mut complete = format!("{src}{}", op.text);
+                complete.insert_str(op.at, r"x\label{item}");
+                let d = Document::parse(&complete);
+                assert!(
+                    matches!(d.block(d.line_at(op.at)), Some(Block::Equation { .. })),
+                    "{complete}"
+                );
+                assert_eq!(d.formulas[0].tag.as_deref(), Some("item"));
+                assert_eq!(
+                    enter(&d, &complete, op.at..op.at, false).text,
+                    format!("\n{pad}")
+                );
+            }
+            let header = format!("Intro\n\n{lead}| A | B |");
+            let op = append(&header);
+            assert!(op.cell);
+            let src = format!("{header}{}", op.text);
+            let d = Document::parse(&src);
+            let cells = d.table(op.at).unwrap();
+            assert_eq!(cells[1][0].start, op.at);
+            assert_eq!(&src[cells[0][0].clone()], "A");
+            for action in [
+                grid::Action::Below,
+                grid::Action::Size(3, 3),
+                grid::Action::Format,
+            ] {
+                let change = grid::restructure(&d, &src, op.at, action).unwrap();
+                assert!(
+                    change
+                        .text
+                        .lines()
+                        .skip(1)
+                        .all(|row| row.starts_with(&format!("{pad}|")))
+                );
+                assert!(change.text.starts_with(lead.lines().last().unwrap()));
+            }
+        }
     }
     #[::core::prelude::v1::test]
     fn four_levels_use_parent_marker_width() {

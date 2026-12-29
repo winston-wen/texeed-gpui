@@ -123,6 +123,7 @@ pub(super) struct Document {
     pub colors: ink::Cache,
     pub live: Option<usize>,
     pub listed: Vec<list_quote::Quote>,
+    levels: Vec<(usize, usize)>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -199,7 +200,11 @@ impl Document {
             if let Some(f) = formulas.get(token)
                 && f.value.display
                 && f.range.start < lines[i].end
-                && text[lines[i].start..f.range.start].trim().is_empty()
+                && {
+                    let head = &text[lines[i].start..f.range.start];
+                    head.trim().is_empty()
+                        || flow::Item::parse(line(i)).is_some_and(|m| m.width == head.len())
+                }
             {
                 let end = lines.partition_point(|l| l.start < f.range.end);
                 if text[f.range.end..lines[end - 1].end].trim().is_empty() {
@@ -212,8 +217,16 @@ impl Document {
                 }
             }
             if i + 1 < len && line(i).contains('|') && line(i + 1).contains('|') {
-                let header = cells(line(i), lines[i].start);
                 let divider = cells(line(i + 1), lines[i + 1].start);
+                let mut header = cells(line(i), lines[i].start);
+                // A leading list marker before the opening pipe isn't a field.
+                // Keep a literal "-" header when the divider counts it as a cell.
+                if header.len() == divider.len() + 1
+                    && let Some(item) = flow::Item::parse(line(i))
+                    && line(i)[item.width..].starts_with('|')
+                {
+                    header.remove(0);
+                }
                 if !header.is_empty()
                     && header.len() == divider.len()
                     && divider.iter().all(|r| rule(&text[r.clone()]))
@@ -239,8 +252,10 @@ impl Document {
             blocks.push(Block::Line(i));
             i += 1
         }
+        let mut levels = Vec::new();
         Self {
-            listed: list_quote::scan(text, &lines, &blocks),
+            listed: list_quote::scan(text, &lines, &blocks, &mut levels),
+            levels,
             lines,
             drafts,
             pending,
@@ -268,6 +283,11 @@ impl Document {
         self.blocks
             .get(self.blocks.partition_point(|b| b.end() <= line))
             .filter(|b| b.start() <= line)
+    }
+    pub fn list_level(&self, n: usize) -> usize {
+        self.levels
+            .binary_search_by_key(&n, |entry| entry.0)
+            .map_or(0, |i| self.levels[i].1)
     }
     pub fn table(&self, offset: usize) -> Option<&[Vec<Range<usize>>]> {
         let Block::Table { cells, .. } = self.block(self.line_at(offset))? else {

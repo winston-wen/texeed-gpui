@@ -27,6 +27,7 @@ try {
         if($code.Split($key).Length -ne 2){throw 'Could not locate typeset worker'}
         $hold='for _ in 0..300 {if !std::path::Path::new("hold-preview").exists(){break}std::thread::sleep(std::time::Duration::from_millis(50));}'
         $code.Replace($key,($hold+$key))|Set-Content $path -NoNewline
+        Add-Content "$folder/windows/src/markdown/view.rs" (Get-Content "$PSScriptRoot/block-probe.rs" -Raw)
         $path=Join-Path $folder 'windows/src/menu.rs'
         $code=Get-Content $path -Raw
         $key='        let k = event.keystroke.key.as_str();'
@@ -113,6 +114,8 @@ try {
     & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2100 -Probe exit -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe listquote -LightTheme:$LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe listblocks -LightTheme:$LightTheme
+    & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe listlayout -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene gaps -WaitMs 5500 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene prose -WaitMs 1800 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene ink -WaitMs 1800 -Probe keys

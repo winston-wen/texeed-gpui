@@ -517,6 +517,9 @@ impl Workspace {
             page.blink = None;
             return;
         }
+        // A restored editor can already own focus when the page subscribes.
+        // Keep cell tools and formula editing in sync with GPUI's actual focus.
+        page.focused = true;
         page.blink = Some(cx.spawn_in(w, async move |this, cx| {
             loop {
                 cx.background_executor()

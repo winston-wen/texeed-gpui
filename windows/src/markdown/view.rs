@@ -451,7 +451,8 @@ impl Surface {
                 .doc
                 .listed(n)
                 .filter(|q| q.first && (!active || self.cursor >= q.content));
-            let indent = px(quote.map_or(item.indent as f32 * 10., |q| 36. * (q.level - 1) as f32));
+            let level = self.doc.list_level(n);
+            let indent = px(36. * level.saturating_sub(1) as f32);
             if active && self.cursor < r.start + item.width {
                 return self.line(r, 18., 27., false, false);
             }
@@ -480,22 +481,23 @@ impl Surface {
                                         .get(offset..offset + 1)
                                         .is_some_and(|s| matches!(s, " " | "x" | "X"))
                                 {
+                                    // A task click changes one ASCII byte. Moving the caret
+                                    // into the marker would turn it into raw Markdown.
+                                    let selections = editor.selections();
                                     editor.end_undo_group();
+                                    editor.begin_undo_group();
                                     editor.replace_ranges(
                                         [(offset..offset + 1, if check { "x" } else { " " })],
                                         w,
                                         cx,
                                     );
+                                    editor.set_selections(selections, cx);
                                     editor.end_undo_group()
                                 }
                             })
                         })
                 })
-                .w(if quote.is_some() {
-                    px(36.)
-                } else {
-                    px(item.left()) - indent
-                })
+                .w(px(36.))
                 .flex_shrink_0()
                 .text_color(self.p.muted)
                 .text_size(px(18.))
@@ -518,10 +520,36 @@ impl Surface {
         {
             r.start += item.column;
             return div()
-                .pl(px(item.left()))
+                .pl(px(36. * self.doc.list_level(n).max(1) as f32))
                 .child(self.line(r, 18., 27., false, false));
         }
         self.line(r, 18., 27., false, false)
+    }
+    fn indent_block(&self, wrap: Div, n: usize, gap: f32) -> Div {
+        let depth = self.doc.list_level(n);
+        if depth == 0 {
+            return wrap;
+        }
+        let left = 32. + 36. * depth as f32;
+        let mut out = wrap.pl(px(left));
+        if let Some(item) = flow::Item::parse(&self.source[self.doc.lines[n].clone()]) {
+            let mark = if item.marker.len() == 1 {
+                "•"
+            } else {
+                item.marker
+            };
+            out = out.relative().child(
+                div()
+                    .absolute()
+                    .left(px(left - 36.))
+                    .top(px(gap))
+                    .text_size(px(18.))
+                    .line_height(px(27.))
+                    .text_color(self.p.muted)
+                    .child(mark.to_owned()),
+            );
+        }
+        out
     }
     fn block(&self, index: usize) -> AnyElement {
         let p = self.p;
@@ -567,6 +595,7 @@ impl Surface {
             }
             Block::Line(n) => wrap = wrap.child(self.prose(*n)),
             Block::Equation { lines, token } => {
+                wrap = self.indent_block(wrap, lines.start, gap);
                 wrap = wrap.child(self.display_math(index, lines.clone(), *token))
             }
             Block::Code(lines) => {
@@ -644,6 +673,7 @@ impl Surface {
                 }
             }
             Block::Table { cells, lines } => {
+                wrap = self.indent_block(wrap, lines.start, gap);
                 let align =
                     grid::Alignment::row(&self.source[self.doc.lines[lines.start + 1].clone()]);
                 let target = self

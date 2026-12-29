@@ -69,7 +69,7 @@ function Invoke-ListExit([string]$item,[string]$tail,[string]$insert,[string]$re
     }
     "Verified list exit $index"
 }
-Send-WindowClick 455 191
+Send-WindowClick 487 191
 $index=0
 foreach($marker in '- ','10. ','- [x] ','- [ ] '){
     Invoke-ListExit ($marker+'事项') "`n`n后文" "`n`nZ" "`n`n后文";$index++

@@ -175,14 +175,24 @@ pub(in crate::markdown) fn restructure(
     } else {
         None
     };
+    let header = raw(0);
+    let prefix = flow::Item::parse(header)
+        .filter(|m| {
+            header[m.width..].starts_with('|') && cells[0][0].start >= range.start + m.width
+        })
+        .map_or(&header[..header.len() - header.trim_start().len()], |m| {
+            &header[..m.width]
+        });
+    let pad = &raw(1)[..raw(1).len() - raw(1).trim_start().len()];
     let mut out = String::with_capacity(range.len());
     for (i, &r) in rows.iter().enumerate() {
         if i > 0 {
             out.push('\n')
         }
-        if preserve && r != EMPTY && (i != 0 || cells[r].len() == count) {
+        if preserve && r != EMPTY && (i != 0 || r == 0) {
             out.push_str(raw(if r == 0 { 0 } else { r + 1 }))
         } else {
+            out.push_str(if i == 0 { prefix } else { pad });
             out.push('|');
             for (j, alignment) in align.iter().enumerate() {
                 let s = field(i, j);
@@ -203,6 +213,7 @@ pub(in crate::markdown) fn restructure(
             if preserve {
                 out.push_str(raw(1))
             } else {
+                out.push_str(pad);
                 out.push('|');
                 for (j, a) in align.iter().enumerate() {
                     out.push(' ');

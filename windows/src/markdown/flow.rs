@@ -43,9 +43,6 @@ impl<'a> Item<'a> {
             edit::next_number(self.marker)
         )
     }
-    pub fn left(&self) -> f32 {
-        self.indent as f32 * 10. + (self.marker.len() as f32 * 10. + 9.).max(28.)
-    }
 }
 
 fn prefix(raw: &str) -> String {
@@ -66,6 +63,15 @@ pub(super) fn continued_quote(body: &str) -> Option<String> {
 }
 
 impl Document {
+    // A block on the marker line and a subsequent block in the same item
+    // share a content column. The visible marker is never repeated on new rows.
+    pub(super) fn block_column(&self, text: &str, n: usize) -> usize {
+        let raw = &text[self.lines[n].clone()];
+        Item::parse(raw)
+            .or_else(|| self.parent(text, n))
+            .map_or(0, |item| item.column)
+    }
+
     // Find the actual parent marker instead of estimating it from the number
     // of spaces. Task brackets do not count towards the content column.
     pub(super) fn parent<'a>(&self, s: &'a str, n: usize) -> Option<Item<'a>> {

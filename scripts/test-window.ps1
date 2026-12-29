@@ -7,7 +7,7 @@ if($Scene -eq 'unlock' -and $Probe -in 'uploads','upload-return'){
     $fixture+='-uploads'
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
-if($Scene -eq 'flow' -and $Probe -in 'exit','listquote'){
+if($Scene -eq 'flow' -and $Probe -in 'exit','listquote','listblocks','listlayout'){
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
     $fixture+="-$Probe"
 }
@@ -2102,7 +2102,7 @@ try{
         if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $article){throw 'Web paste changed on save'}
         $sourceSaved=$true
     }
-    if($Scene -eq 'flow' -and $Probe -in 'exit','listquote'){
+    if($Scene -eq 'flow' -and $Probe -in 'exit','listquote','listblocks','listlayout'){
         function Read-ListState {
             $response=Join-Path $fixture 'source.json'
             if(Test-Path -LiteralPath $response){Remove-Item -LiteralPath $response}
@@ -2116,6 +2116,8 @@ try{
             Get-Content -LiteralPath $response -Raw | ConvertFrom-Json
         }
         if($Probe -eq 'exit'){. "$PSScriptRoot/list-exit-test.ps1"}
+        elseif($Probe -eq 'listlayout'){. "$PSScriptRoot/list-layout-test.ps1"}
+        elseif($Probe -eq 'listblocks'){. "$PSScriptRoot/list-block-test.ps1"}
         else{. "$PSScriptRoot/list-quote-test.ps1"}
     }elseif($Scene -eq 'flow'){
         function Test-Flow([string]$name,[string]$start,[string]$end){
@@ -2127,7 +2129,7 @@ try{
             if($v.text -cne ($start+$end) -or $v.cursor -ne $want -or !$v.caret){throw "Flow $name at $($v.cursor) expected $want in $($v.text)"}
             if($name -in 'home','split'){return $v.caret[0]}
         }
-        Send-WindowClick 455 191
+        Send-WindowClick 487 191
         Send-WindowKey 35
         Send-WindowKey 36
         $left=Test-Flow home $head ($last+$tail)

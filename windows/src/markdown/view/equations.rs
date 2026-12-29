@@ -40,7 +40,14 @@ impl Page {
         let (anchor, end) = if f.value.display {
             let first = self.doc.line_at(f.range.start);
             let pos = if self.doc.line_at(f.range.end) > first {
-                self.doc.lines[first + 1].start
+                let line = &self.doc.lines[first + 1];
+                let pad = self.doc.block_column(&self.text, first);
+                line.start
+                    + self.text[line.clone()]
+                        .bytes()
+                        .take(pad)
+                        .take_while(|b| *b == b' ')
+                        .count()
             } else {
                 f.body.start
             };
@@ -148,12 +155,28 @@ impl Surface {
     }
     pub(super) fn display_math(&self, index: usize, lines: Range<usize>, j: usize) -> Div {
         let f = &self.doc.formulas[j];
+        let nested = self.doc.list_level(lines.start) > 0;
         let mut out = v_flex().w_full().min_w_0();
         let active = self.active_math(j);
         let asset = self.asset(j);
         if active || !matches!(asset, Some(Ok(_))) {
+            let first = lines.start;
+            let pad = self.doc.block_column(&self.source, first);
             for n in lines {
-                out = out.child(self.plain(self.doc.lines[n].clone(), 17., 27., false, true))
+                let mut r = self.doc.lines[n].clone();
+                if pad > 0 {
+                    let raw = &self.source[r.clone()];
+                    let skip = if n == first {
+                        flow::Item::parse(raw).map(|m| m.width)
+                    } else {
+                        None
+                    }
+                    .unwrap_or_else(|| raw.bytes().take(pad).take_while(|b| *b == b' ').count());
+                    if !active || self.cursor < r.start || self.cursor >= r.start + skip {
+                        r.start += skip;
+                    }
+                }
+                out = out.child(self.plain(r, 17., 27., false, true))
             }
         }
         let p = self.p;
@@ -189,7 +212,7 @@ impl Surface {
                         .child(
                             div()
                                 .flex()
-                                .justify_center()
+                                .when(!nested, |d| d.justify_center())
                                 .w_full()
                                 .min_w(px(20.7 * a.width + 2.))
                                 .child(picture),

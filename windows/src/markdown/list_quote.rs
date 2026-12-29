@@ -30,25 +30,36 @@ impl Quote {
     }
 }
 
-pub(super) fn scan(text: &str, lines: &[Range<usize>], blocks: &[Block]) -> Vec<Quote> {
+pub(super) fn scan(
+    text: &str,
+    lines: &[Range<usize>],
+    blocks: &[Block],
+    levels: &mut Vec<(usize, usize)>,
+) -> Vec<Quote> {
     let mut result = Vec::<Quote>::new();
-    if !text.contains('>') {
-        return result;
-    }
     let mut columns = Vec::<usize>::new();
     for b in blocks {
-        let Block::Line(n) = *b else {
+        if matches!(b, Block::Code(_)) {
             columns.clear();
             continue;
         };
+        let n = b.start();
         let raw = &text[lines[n].clone()];
         let (depth, body) = quoted(raw);
         let prior = result.last().filter(|p| p.row + 1 == n);
-        if let Some(item) = Item::parse(body) {
+        let trimmed = body.trim_start_matches(' ');
+        let spaces = body.len() - trimmed.len();
+        if matches!(
+            trimmed.as_bytes().first(),
+            Some(b'-' | b'+' | b'*' | b'0'..=b'9')
+        ) && let Some(item) = Item::parse(body)
+            && !matches!(b,Block::Table{cells,..} if cells[0][0].start < lines[n].start + item.width)
+        {
             while columns.last().is_some_and(|col| *col > item.indent) {
                 columns.pop();
             }
             columns.push(item.column);
+            levels.push((n, columns.len()));
             let (inner, tail) = quoted(&body[item.width..]);
             if inner > 0 {
                 result.push(Quote {
@@ -62,6 +73,12 @@ pub(super) fn scan(text: &str, lines: &[Range<usize>], blocks: &[Block]) -> Vec<
                 });
             }
             continue;
+        }
+        if spaces != 0
+            && let Ok(index) = columns.binary_search(&spaces)
+        {
+            levels.push((n, index + 1));
+            columns.truncate(index + 1);
         }
         let consumed = raw.len() - body.len();
         if depth > 0 {

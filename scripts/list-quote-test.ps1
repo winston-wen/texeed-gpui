@@ -1,6 +1,6 @@
 # Mirror the two paste paths in the isolated keyboard driver.
 [IO.File]::WriteAllText("$fixture/grid.txt","甲`r`n乙")
-Send-WindowClick 455 191
+Send-WindowClick 487 191
 $failures=0
 $number=0
 $cases=@(
