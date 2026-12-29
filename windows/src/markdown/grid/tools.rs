@@ -47,14 +47,19 @@ impl Target {
     pub(crate) fn at(
         ws: &mut Workspace,
         slot: usize,
-        pt: Point<Pixels>,
+        pointer: Option<Point<Pixels>>,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Option<Self> {
         let tab = &mut ws.tabs[slot];
         let page = tab.markdown.as_mut().filter(|p| p.instant)?;
-        let (mut at, true) = page.geometry.nearest(pt)? else {
-            return None;
+        let mut at = if let Some(pt) = pointer {
+            let (at, true) = page.geometry.nearest(pt)? else {
+                return None;
+            };
+            at
+        } else {
+            tab.editor.read(cx).cursor()
         };
         let cells = page.doc.table(at)?;
         let selection = tab.editor.read(cx).selected_range();
@@ -62,13 +67,13 @@ impl Target {
             && at <= selection.end
             && address(cells, selection.start).is_some()
             && address(cells, selection.end).is_some();
-        if keep {
+        if keep && pointer.is_some() {
             at = selection.start
         }
         let target = Self::new(slot, tab.editor.entity_id(), tab.revision, cells, at)?;
         if tab.editor.read(cx).is_editable() {
             page.cell = Some(at);
-            if !keep {
+            if !keep && pointer.is_some() {
                 page.select(&tab.editor, at, at, w, cx)
             }
         }
@@ -101,7 +106,7 @@ impl Target {
         tab.sequence.stop(&tab.editor, cx);
         match tool {
             Tool::Resize => ws.pick_table(self.at, Some((self.rows, self.cols)), w, cx),
-            Tool::More => ws.source_popup_at(i, pt, Some(self), w, cx),
+            Tool::More => ws.source_popup_at(i, Some(pt), Some(self), w, cx),
             Tool::Copy | Tool::Cut => {
                 let Some((raw, cut)) = transfer::bounds(&page.doc, self.at) else {
                     return;

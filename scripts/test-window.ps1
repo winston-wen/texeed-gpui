@@ -1,4 +1,4 @@
-param([ValidateSet('caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -174,7 +174,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -373,6 +373,11 @@ Next paragraph
         $file=Join-Path $project 'caret.tex'
         $config.LivePreview=$false
         [IO.File]::WriteAllText($file,'')
+    }
+    if($Scene -eq 'popupkeys'){
+        $file=Join-Path $project 'keys.md'
+        Set-Content $file @('第一段，请检查选区。','','~~~js','let x = 1;','~~~','','| 名称 | 数量 |','| --- | --- |','| 书 | 2 |','','正文。') -Encoding utf8NoBOM
+        Set-Content "$fixture/popupkeys-test" 'menu'
     }
     if($Scene -eq 'tabbar'){
         $file=Join-Path $project 'first.md'
@@ -943,7 +948,7 @@ try{
             Start-Sleep -Milliseconds 430
             Send-WindowKey 123
             Start-Sleep -Milliseconds 450
-            Copy-Item "$fixture/source.json" "$fixture/$name.json" -Force
+            Copy-Item "$fixture/source.json" "$fixture/before-$name.json" -Force
             Get-Content "$fixture/source.json" -Raw |ConvertFrom-Json
         }
         $base=Measure-Selection original
@@ -1248,6 +1253,36 @@ try{
         Show-CodePopup 'afterRedo'
         Send-WindowClick 502 202
         $sourceSaved=$true
+    }
+    if($Scene -eq 'popupkeys'){
+        function Check-Popup([string]$name){
+            Send-WindowKey 123
+            $before=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            if($name -eq 'para' -and $before.selection.start -eq $before.selection.end){throw 'Missing selection'}
+            Copy-Item "$fixture/source.json" "$fixture/before-$name.json" -Force
+            foreach($key in 93,119){
+                Send-WindowKey $key
+                Start-Sleep -Milliseconds 390
+                Save-Frame "$name-$key"
+                Send-WindowKey 27
+                Start-Sleep -Milliseconds 240
+                Send-WindowKey 123
+                $after=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+                if($before.cursor -ne $after.cursor -or $before.selection.start -ne $after.selection.start -or $before.selection.end -ne $after.selection.end -or $before.text -cne $after.text){throw "Popup $name, key $key changed selection or buffer"}
+            }
+        }
+        Send-Drag 333 108 425 108 para
+        Check-Popup 'para'
+        Send-WindowClick 416 188
+        Save-Frame code
+        Check-Popup 'code'
+        Send-WindowClick 350 308
+        Save-Frame cell
+        Check-Popup 'cell'
+        Send-WindowKey 118
+        Send-WindowClick 438 167
+        Save-Frame source
+        Check-Popup 'source'
     }
     if($Scene -eq 'tabbar'){
         function Read-Strip([string]$name){
@@ -4111,6 +4146,13 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
+}
+if($Scene -eq 'popupkeys'){
+    foreach($entry in @(@('para',.362,.164),@('code',.362,.267),@('cell',.294,.151),@('source',.369,.241))){
+        $n=$entry[0]
+        Compare-Region $n "$n-93" $entry[1] $entry[2] .090 .20 $false
+        Compare-Region "$n-93" "$n-119" $entry[1] $entry[2] .090 .20
+    }
 }
 if($Scene -eq 'caret'){
     # Each operation must change just the enabled entries and leave geometry stable.

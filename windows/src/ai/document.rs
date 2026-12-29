@@ -293,19 +293,21 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        self.source_popup_at(i, pos, None, w, cx)
+        self.source_popup_at(i, Some(pos), None, w, cx)
     }
     pub(crate) fn source_popup_at(
         &mut self,
         i: usize,
-        pos: Point<Pixels>,
+        pointer: Option<Point<Pixels>>,
         more: Option<crate::markdown::GridTarget>,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let target = more.or_else(|| crate::markdown::GridTarget::at(self, i, pos, w, cx));
+        let tab = &self.tabs[i];
+        let pos = pointer.unwrap_or_else(|| tab.context_anchor(cx));
+        let target = more.or_else(|| crate::markdown::GridTarget::at(self, i, pointer, w, cx));
         let code = if target.is_none() {
-            crate::markdown::CodeTarget::at(self, i, pos, w, cx)
+            crate::markdown::CodeTarget::at(self, i, pointer, w, cx)
         } else {
             None
         };
@@ -318,7 +320,7 @@ impl Workspace {
         let mut ranges = selections(tab, cx);
         let cells = target
             .and_then(|t| t.ranges(tab))
-            .or_else(|| tab.annotation_cells(pos));
+            .or_else(|| pointer.and_then(|pt| tab.annotation_cells(pt)));
         let selection = tab.editor.read(cx).selected_range();
         let across = cells
             .as_ref()

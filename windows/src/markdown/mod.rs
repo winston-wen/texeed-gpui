@@ -340,6 +340,29 @@ pub(crate) fn current_match(e: &EditorState) -> Option<Range<usize>> {
         .cloned()
 }
 impl Tab {
+    /// Anchor keyboard menus to the rendered caret. Infer the target from
+    /// the document cursor, never by hit-testing the line below it.
+    pub(crate) fn context_anchor(&self, cx: &App) -> Point<Pixels> {
+        let state = self.editor.read(cx);
+        if let Some(page) = self.markdown.as_ref().filter(|p| p.instant) {
+            if let Some(caret) = page.geometry.caret.get() {
+                return caret.bottom_left();
+            }
+            if let Some(pos) = self.annotation_point(state.cursor(), cx) {
+                return pos + point(px(0.), px(22.));
+            }
+        } else if let Some(caret) = state.prepaint_caret_geometry() {
+            let viewport = caret.input_bounds();
+            let pos = caret.cursor_bounds().origin;
+            return point(
+                pos.x
+                    .clamp(viewport.left(), viewport.right().max(viewport.left())),
+                (pos.y + caret.scroll_offset().y + caret.line_height())
+                    .clamp(viewport.top(), viewport.bottom().max(viewport.top())),
+            );
+        }
+        state.input_bounds().origin
+    }
     pub(crate) fn annotation_point(&self, at: usize, cx: &App) -> Option<Point<Pixels>> {
         if let Some(page) = self.markdown.as_ref().filter(|p| p.instant) {
             let lines = page.geometry.runs.borrow();

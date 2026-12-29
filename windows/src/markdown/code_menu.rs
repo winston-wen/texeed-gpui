@@ -30,14 +30,19 @@ impl CodeTarget {
     pub(crate) fn at(
         ws: &mut Workspace,
         slot: usize,
-        pt: Point<Pixels>,
+        pointer: Option<Point<Pixels>>,
         w: &mut Window,
         cx: &mut Context<Workspace>,
     ) -> Option<Self> {
         let tab = &mut ws.tabs[slot];
         let page = tab.markdown.as_mut().filter(|p| p.instant)?;
-        let (at, false) = page.geometry.nearest(pt)? else {
-            return None;
+        let at = if let Some(pt) = pointer {
+            let (at, false) = page.geometry.nearest(pt)? else {
+                return None;
+            };
+            at
+        } else {
+            tab.editor.read(cx).cursor()
         };
         let Block::Code(lines) = page.doc.block(page.doc.line_at(at))? else {
             return None;

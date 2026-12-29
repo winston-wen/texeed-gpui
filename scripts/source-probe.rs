@@ -229,6 +229,7 @@ if let Some(shortcut) = match k {
     "f4" if std::path::Path::new("multi-test").is_file()=>Some("ctrl-x"),
     "f8" if std::path::Path::new("multi-test").is_file() || std::path::Path::new("mixpaste-test").is_file()=>Some("ctrl-v"),
     "f3"=>Some("ctrl-j"),
+    "f8" if std::path::Path::new("popupkeys-test").is_file()=>Some("shift-f10"),
     "f8" if std::path::Path::new("command-test").is_file()=>Some("ctrl-space"),
     "f5" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-home"),
     "f6" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-end"),
