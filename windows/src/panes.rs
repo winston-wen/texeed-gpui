@@ -15,6 +15,7 @@ pub enum Gesture {
     },
     Middle(Key),
     Resize(usize),
+    Composer(usize, Pixels),
     Sidebar(sidebar::Drag),
 }
 #[derive(Clone, Copy)]
@@ -309,6 +310,10 @@ impl Workspace {
                     self.cancel_pointer()
                 }
             }
+            Some(Gesture::Composer(i, bottom)) if e.pressed_button == Some(MouseButton::Left) => {
+                self.resize_composer(i, bottom - pos.y);
+                cx.stop_propagation();
+            }
             Some(Gesture::Middle(k)) if self.over_tab(k, pos) => return,
             Some(Gesture::Resize(id)) if e.pressed_button == Some(MouseButton::Left) => {
                 self.resize(id, pos)
@@ -383,6 +388,11 @@ impl Workspace {
                 }
             }
             Gesture::Resize(id) => self.resize(id, e.position),
+            Gesture::Composer(i, bottom) => {
+                self.resize_composer(i, bottom - e.position.y);
+                cx.stop_propagation();
+                w.prevent_default();
+            }
             Gesture::Sidebar(drag) => self.project.sidebar_width = drag.width(e.position.x),
             Gesture::Middle(k) => {
                 if self.over_tab(k, e.position) {

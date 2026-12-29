@@ -58,7 +58,37 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(await offset(),released);
             await page.waitForFunction(()=>!document.querySelector('#reading[data-scrolling]'));
             assert.equal(await thumb(),idle);
-            console.log(colorScheme,{before,stop,released});
+            const composer=page.locator('#chat textarea');
+            const grip=page.locator('#composer-resize');
+            const height=async()=>(await composer.boundingBox()).height;
+            const stretch=async delta=>{
+                const g=await grip.boundingBox();
+                await page.mouse.move(g.x+82,g.y+2);
+                await page.mouse.down();
+                await page.mouse.move(g.x+82,g.y+2-delta,{steps:3});
+                await page.mouse.up();
+            };
+            assert.equal(await height(),81);
+            const draft='one\ntwo\nthree\nfour\nfive';
+            await composer.fill(draft);
+            assert.equal(await height(),81);
+            assert(await composer.evaluate(el=>el.scrollHeight>el.clientHeight));
+            await stretch(125);
+            assert.equal(await height(),206);
+            assert(await composer.evaluate(el=>document.activeElement===el));
+            await page.screenshot({path:resolve(out,colorScheme+'-expanded.png')});
+            await stretch(395);
+            const max=await page.evaluate(()=>(document.body.clientHeight-document.querySelector('header').offsetHeight)*.65);
+            assert(Math.abs(await height()-max)<1);
+            await page.setViewportSize({width:990,height:460});
+            await page.waitForFunction(()=>document.querySelector('#chat textarea').offsetHeight<=299);
+            await stretch(-280);
+            assert.equal(await height(),41);
+            assert.equal(await composer.inputValue(),draft);
+            await page.reload();
+            assert.equal(await composer.inputValue(),draft);
+            assert.equal(await height(),81);
+            console.log(colorScheme,{before,stop,released,max});
             await context.close()
         }
     }finally{await browser.close()}

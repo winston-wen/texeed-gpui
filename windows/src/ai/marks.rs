@@ -35,7 +35,6 @@ struct Entry {
 pub(super) struct Shelf {
     entries: Vec<Entry>,
     surface: Option<panel::Surface>,
-    bounds: Rc<Cell<Bounds<Pixels>>>,
     drag: Option<panel::Drag>,
     pub(super) jump: Option<(Region, usize, u64)>,
     sequence: u64,

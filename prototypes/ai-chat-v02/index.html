@@ -45,6 +45,10 @@ textarea,input{caret-color:#62e5ff}
 .numbered pre{margin:0;position:absolute;inset:0 auto 0 0;width:42px;color:var(--muted);font:inherit;padding:4px 8px 4px 0;text-align:right;overflow:hidden}
 .numbered:focus-within pre{background:var(--code)}
 .numbered i{display:block;font:inherit}
+#chat .numbered{line-height:20px;border:0;border-top:1px solid var(--line);border-radius:0}
+#chat .numbered textarea{line-height:20px;field-sizing:fixed;padding:12px 9px 9px;min-height:41px;max-height:none;height:81px}
+#chat .numbered pre{padding-top:12px;padding-bottom:9px}
+#composer-resize{position:absolute;inset:0 0 auto;height:4px;cursor:ns-resize;touch-action:none}
 .numbered .measure{position:absolute;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;tab-size:8}
 .unlock{margin:0;padding:5px 7px;position:fixed;inset:auto;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:13px;border-radius:4px;box-shadow:0 3px 10px #0003}
 .unlock button{padding:2px 7px;margin-left:8px;color:var(--ink);font-size:13px}
@@ -144,9 +148,10 @@ function numberRows(field){
     measure.replaceChildren(...fragments.map(fragment=>{
       const row=document.createElement('i');row.append(fragment);return row
     }));
-    const heights=Array.from(measure.children,row=>Math.max(22,row.offsetHeight));
-    const rows=heights.reduce((a,b)=>a+b,0)/22;
-    for(let i=rows;i<3;i++)heights.push(22);
+    const line=parseFloat(getComputedStyle(field).lineHeight);
+    const heights=Array.from(measure.children,row=>Math.max(line,row.offsetHeight));
+    const rows=heights.reduce((a,b)=>a+b,0)/line;
+    for(let i=rows;i<3;i++)heights.push(line);
     numbers.replaceChildren(...heights.map((height,i)=>{
       const row=document.createElement('i');row.textContent=String(i+1);row.style.height=height+'px';return row
     }));
@@ -161,6 +166,29 @@ function numberRows(field){
 }
 draft.value=state.draft;
 const numberDraft=numberRows(draft);
+{
+  const grip=make('div','',draft.parentElement);
+  grip.id='composer-resize';
+  grip.setAttribute('role','separator');
+  grip.ariaLabel='调整编辑栏高度';
+  const head=document.querySelector('header');
+  const fit=height=>{
+    const limit=Math.max(41,(document.body.clientHeight-head.offsetHeight)*.65);
+    draft.style.height=Math.min(limit,Math.max(41,height))+'px';
+  };
+  let bottom;
+  grip.onpointerdown=e=>{
+    if(e.button!==0)return;
+    e.preventDefault();
+    bottom=draft.offsetHeight+e.clientY;
+    grip.setPointerCapture(e.pointerId);
+  };
+  grip.onpointermove=grip.onpointerup=e=>{
+    if(grip.hasPointerCapture(e.pointerId))fit(bottom-e.clientY)
+  };
+  const resize=new ResizeObserver(()=>fit(draft.getBoundingClientRect().height));
+  resize.observe(document.body);resize.observe(head);
+}
 const notice=document.querySelector('#notice');
 function waiting(){return !state.ended&&scenarios[state.step]?.wait&&!state.draft.trim()}
 function status(){

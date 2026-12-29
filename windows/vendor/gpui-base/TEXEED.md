@@ -3,7 +3,7 @@
 上游 gpui-base 1.2.0，Apache-2.0，来源为 Cargo 的 crates.io 归档，SHA-256 为 96bcda5abf2e0b2489220531f5b7be364809393f5a32f2303facb7fd036c02c2。保留 src、README.md 和 LICENSE-APACHE。Cargo.toml 只保留库目标，使用本地版本标识并禁用发布。更新时对照 src/input/base 下四个文件、src/input/editor/search.rs、src/lib.rs 和 src/scrollbar.rs。
 
 - undo_manager.rs 和 state.rs 提供只读的撤销、重做可用性，包含还未提交的非空输入组。
-- state.rs 和 element.rs 为多行练习及主输入预留行号，按实际折行占用空间计算。预留行没有文档位置。只有可编辑控件获得焦点时才画整列底色。
+- state.rs 和 element.rs 为多行练习及主输入预留行号，按实际折行占用空间计算。预留行没有文档位置。minimum_editor_rows 调整可见编辑区域下限。主输入框可缩到一行，默认仍有三个行号。只有可编辑控件获得焦点时才画整列底色。
 - blink_cursor.rs 将光标调为 3 DIP，输入后亮起的首个周期为 250 ms。应用通过主题设置后续周期。
 
 src/input/editor/search.rs 与应用的查找栏共用 SearchSession，导航和替换使用编辑器真实选区。零宽匹配可以插入文字。fancy-regex 支持有前后文条件的文稿搜索，回溯上限为 100000，求值失败放弃本次匹配。替换前展开全部捕获，按一次操作分组并发出状态，成功后编辑器取回焦点。

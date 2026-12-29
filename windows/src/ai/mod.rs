@@ -4,6 +4,7 @@ mod attachments;
 mod branch;
 mod branch_links;
 mod budget;
+mod composer;
 mod context;
 mod decision;
 mod document;
@@ -77,6 +78,8 @@ struct Chat {
     revisions: HashMap<usize, revision::Editing>,
     marks: marks::Shelf,
     links: Option<std::sync::Arc<branch_links::Links>>,
+    panel_bounds: std::rc::Rc<std::cell::Cell<Bounds<Pixels>>>,
+    height: composer::Height,
     composer: Entity<EditorState>,
     _subscription: Subscription,
     rows: Vec<Row>,
@@ -280,6 +283,7 @@ impl Row {
                         EditorState::new(w, cx)
                             .line_number(true)
                             .reserve_gutter_rows(3)
+                            .scroll_beyond_last_line(Some(0))
                             .soft_wrap(true)
                             .default_value(initial)
                     });
@@ -407,9 +411,11 @@ impl Workspace {
         queue::restore(b, i);
         let composer = cx.new(|cx| {
             EditorState::new(w, cx)
+                .minimum_editor_rows(1)
                 .auto_close(false)
                 .line_number(true)
                 .reserve_gutter_rows(3)
+                .scroll_beyond_last_line(Some(0))
                 .soft_wrap(true)
                 .default_value(text(&b.header(i)["Draft"]).to_string())
         });
@@ -451,6 +457,8 @@ impl Workspace {
                 marks: marks::Shelf::new(b, i, &rows),
                 links: branch_links::Links::build(b, i, &rows),
                 composer,
+                panel_bounds: Default::default(),
+                height: Default::default(),
                 _subscription: sub,
                 traversal: Default::default(),
                 viewport: reading::Reading::new(b, i, &rows, cx)?,

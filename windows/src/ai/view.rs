@@ -843,7 +843,32 @@ impl Workspace {
                 .unwrap_or_else(|_| Empty.into_any_element())
         })
         .size_full();
+        let bounds = chat.panel_bounds.clone();
+        let owner = cx.weak_entity();
         let mut panel = v_flex()
+            .child(
+                canvas(
+                    |_, _, _| (),
+                    move |b, _, _, cx| {
+                        if b != bounds.replace(b) {
+                            let weak = owner.clone();
+                            let bounds = bounds.clone();
+                            cx.defer(move |cx| {
+                                let _ = weak.update(cx, |ws, cx| {
+                                    if ws.ai.chats.get(&i).is_some_and(|chat| {
+                                        std::rc::Rc::ptr_eq(&chat.panel_bounds, &bounds)
+                                    }) {
+                                        ws.fit_composer(i, bounds.get().size.height);
+                                        cx.notify();
+                                    }
+                                });
+                            })
+                        }
+                    },
+                )
+                .absolute()
+                .inset_0(),
+            )
             .track_focus(&chat.panel_focus)
             .min_w_0()
             .flex_1()
@@ -951,7 +976,8 @@ impl Workspace {
                     .line_height(px(22.))
                     .child(
                         h_flex()
-                            .items_end()
+                            .relative()
+                            .items_start()
                             .child(
                                 div()
                                     .relative()
@@ -965,7 +991,13 @@ impl Workspace {
                                     ))
                                     .children(self.mention_menu(i, cx))
                                     .child({
-                                        let input = editor(&chat.composer, cx)
+                                        let input = Editor::new(&chat.composer)
+                                            .h(chat.height.editor)
+                                            .text_size(px(15.))
+                                            .line_height(px(20.))
+                                            // Medium Editor already insets by 8 DIP per side.
+                                            .pt(px(4.))
+                                            .pb(px(1.))
                                             .appearance(false)
                                             .bordered(false)
                                             .aria_label("AI 对话输入");
@@ -987,7 +1019,7 @@ impl Workspace {
                                     .w(px(56.))
                                     .items_center()
                                     .gap(px(7.))
-                                    .pb(px(6.))
+                                    .pt(px(8.))
                                     .children(
                                         [
                                             (
@@ -1023,7 +1055,8 @@ impl Workspace {
                                             },
                                         ),
                                     ),
-                            ),
+                            )
+                            .child(self.composer_handle(i, cx)),
                     )
                     .child(
                         h_flex()

@@ -48,8 +48,8 @@ fn span(bounds: Bounds<Pixels>) -> Point<Pixels> {
         (bounds.size.height - px(BALL)).max(px(0.)),
     )
 }
-fn position(s: &Shelf, h: &Value) -> Point<Pixels> {
-    let dim = span(s.bounds.get());
+fn position(s: &Shelf, h: &Value, rect: Bounds<Pixels>) -> Point<Pixels> {
+    let dim = span(rect);
     s.drag.map(|d| d.pos).unwrap_or_else(|| {
         point(
             dim.x * (h["BookmarkBallX"].as_f64().unwrap_or(0.98).clamp(0., 1.) as f32),
@@ -199,7 +199,7 @@ impl Workspace {
         };
         let Some(mut d) = chat.marks.drag else { return };
         let delta = p - d.point;
-        let dim = span(chat.marks.bounds.get());
+        let dim = span(chat.panel_bounds.get());
         d.moved |= delta.x.abs() >= px(4.) || delta.y.abs() >= px(4.);
         if d.moved {
             d.pos = point(
@@ -222,21 +222,14 @@ impl Workspace {
         let s = &self.ai.chats[&i].marks;
         let h = self.ai.book.as_ref().unwrap().header(i);
         let p = self.p;
-        let bounds = s.bounds.clone();
-        let rect = bounds.get();
-        let pos = position(s, h);
+        let rect = self.ai.chats[&i].panel_bounds.get();
+        let pos = position(s, h, rect);
         let owner = cx.weak_entity();
         let dragging = s.drag.is_some();
         let layer = div().absolute().inset_0().child(
             canvas(
                 |_, _, _| (),
-                move |b, _, w, cx| {
-                    if b != bounds.replace(b) {
-                        let weak = owner.clone();
-                        cx.defer(move |cx| {
-                            let _ = weak.update(cx, |_, cx| cx.notify());
-                        })
-                    }
+                move |_, _, w, _| {
                     if dragging {
                         let weak = owner.clone();
                         w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
@@ -297,7 +290,7 @@ impl Workspace {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |ws, e: &MouseDownEvent, w, cx| {
-                            let dim = span(ws.ai.chats[&i].marks.bounds.get());
+                            let dim = span(ws.ai.chats[&i].panel_bounds.get());
                             let pos = point(dim.x * x, dim.y * y);
                             ws.ai.chats.get_mut(&i).unwrap().marks.drag = Some(Drag {
                                 point: e.position,

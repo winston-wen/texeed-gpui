@@ -4046,6 +4046,35 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowClick 418 57
         Send-ChatText 'explain'
         Save-Frame 'composed'
+        if($Probe -eq 'resize'){
+            function Find-ComposerEdge([string]$frame){
+                $img=[Drawing.Bitmap]::new("$fixture/$frame.png")
+                try{
+                    $sample=[Drawing.Bitmap]::new("$fixture/composed.png")
+                    try{$border=$sample.GetPixel([int](680*$scale),[int](644*$scale)).Name}finally{$sample.Dispose()}
+                    foreach($y in 707..162){
+                        if($img.GetPixel([int](680*$scale),[int]($y*$scale)).Name -eq $border){return $y}
+                    }
+                    throw "Editor edge missing in $frame"
+                }finally{$img.Dispose()}
+            }
+            1..4|ForEach-Object{Send-WindowKey 13}
+            Send-ChatText 'Z'
+            Save-Frame overflowDraft
+            if((Find-ComposerEdge overflowDraft) -ne 644){throw 'Typing grew the composer'}
+            Send-Drag 680 647 680 513 taller
+            if((Find-ComposerEdge taller) -ne 510){throw 'Expected a 134 DIP expansion'}
+            Send-Drag 680 513 680 111 maximum
+            $upper=Find-ComposerEdge maximum
+            if($upper -lt 274 -or $upper -gt 290){throw "Editor limit mismatch $upper"}
+            Send-Drag 680 ($upper+3) 680 731 minimum
+            $lower=Find-ComposerEdge minimum
+            if($lower -lt 654 -or $lower -gt 685){throw "Editor minimum mismatch $lower"}
+            Send-Drag 680 ($lower+3) 680 ($lower+3-40) normal
+            if((Find-ComposerEdge normal) -ne 644){throw 'Editor did not return to three rows'}
+            1..5|ForEach-Object{Send-WindowKey 8}
+            Save-Frame resumedDraft
+        }
         if($Probe -eq 'answers'){
             if(Test-Path "$fixture/answers-build"){Remove-Item -LiteralPath "$fixture/answers-build"}
             Set-Content "$fixture/answers-test" 'answers'
@@ -5021,6 +5050,14 @@ if($Scene -eq 'host'){
     if($LASTEXITCODE){throw "Project tool request mismatch"}
 }
 if($Scene -eq 'ai' -and !$Restore){
+    if($Probe -eq 'resize'){
+        $letters=Get-PreviewPixels taller (320/1200) (604/760) (22/1200) (17/760)
+        if($letters -ne (Get-PreviewPixels minimum (320/1200) (676/760) (22/1200) (17/760)) -or
+           $letters -ne (Get-PreviewPixels overflowDraft (320/1200) (698/760) (22/1200) (17/760))){
+            throw 'Fifth line was clipped after a height change'
+        }
+        Compare-Region composed resumedDraft (320/1200) (657/760) (94/1200) (60/760)
+    }
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI request or database mismatch"}
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false

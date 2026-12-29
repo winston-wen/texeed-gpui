@@ -19120,6 +19120,14 @@ impl InputBaseState<crate::input::TextareaMode> {
 
 /// Methods that only a source-code editor offers.
 impl InputBaseState<crate::input::EditorMode> {
+    /// Minimum viewport height, independent of the gutter's placeholder rows.
+    pub fn minimum_editor_rows(mut self, rows: usize) -> Self {
+        if let LayoutMode::CodeEditor { rows: min, .. } = &mut self.mode {
+            *min = rows.max(1);
+        }
+        self
+    }
+
     /// Create a source-code editor state.
     ///
     /// Default options: line numbers on, tab size 2 with soft tabs, indent
