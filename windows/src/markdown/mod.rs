@@ -331,7 +331,7 @@ impl Page {
 }
 pub(crate) fn current_match(e: &EditorState) -> Option<Range<usize>> {
     let s = e.search_session();
-    if !s.open {
+    if !s.is_active() {
         return None;
     }
     s.matcher

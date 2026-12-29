@@ -723,7 +723,7 @@ impl Workspace {
             geometry,
             cursor: editor.cursor(),
             destination: page.destination(),
-            selection: current_match(editor).unwrap_or_else(|| editor.selected_range()),
+            selection: editor.selected_range(),
             focused: page.focused,
             caret: page.show_caret && editor.is_editable() && editor.selected_range().is_empty(),
             cell: page.cell,
@@ -742,26 +742,16 @@ impl Workspace {
         };
         let state = page.list.clone();
         let t = tab.editor.clone();
-        let search = editor.search_session();
-        // gpui-component's small inputs are 24 DIP, with 8 DIP vertical
-        // padding on both sides, a 1 DIP rule and a 4 DIP gap between rows.
-        let bar = if !search.open {
-            0.
-        } else if search.replace_mode {
-            69.
-        } else {
-            41.
-        };
         v_flex()
             .relative()
             .size_full()
             .overflow_hidden()
             .text_color(self.p.ink)
             .child(
-                // Keep the native editor's search controls, clipping only its source view.
+                // Keep the input handler and undo state mounted while rendering blocks.
                 div()
                     .w_full()
-                    .h(px(bar))
+                    .h(px(0.))
                     .flex_shrink_0()
                     .overflow_hidden()
                     .child(
@@ -940,7 +930,7 @@ impl Workspace {
                 d.child(
                     div()
                         .absolute()
-                        .top(px(bar) + y)
+                        .top(y)
                         .left(px(32.))
                         .right(px(32.))
                         .h(px(2.))

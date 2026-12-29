@@ -27,6 +27,7 @@ mod editor;
 mod encoding;
 mod engine;
 mod export;
+mod find;
 mod menu;
 mod options;
 mod pages;
@@ -242,6 +243,7 @@ struct Tab {
     markdown: Option<markdown::Page>,
     inputs: Option<latex::Inputs>,
     editor: Entity<EditorState>,
+    find: Option<find::Fields>,
     _changes: Subscription,
     _completion: Subscription,
     _watch: Subscription,
@@ -631,8 +633,7 @@ impl Workspace {
                     }
                     t.editor.read(cx).focus_handle(cx).focus(w, cx);
                     match cmd {
-                        Cmd::Find => w.dispatch_action(Box::new(input::Search), cx),
-                        Cmd::Replace => w.dispatch_action(Box::new(input::Replace), cx),
+                        Cmd::Find | Cmd::Replace => self.find_document(cmd == Cmd::Replace, w, cx),
                         Cmd::Format if storage::markdown(&t.doc.path) => (),
                         _ => t
                             .editor

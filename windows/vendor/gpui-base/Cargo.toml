@@ -2,7 +2,7 @@
 [package]
 edition = "2024"
 name = "gpui-base"
-version = "1.2.0+texeed.1"
+version = "1.2.0+texeed.2"
 build = false
 exclude = ["examples/"]
 publish = false
@@ -98,6 +98,11 @@ version = "0.3.0"
 
 [dependencies.num-traits]
 version = "0.2"
+
+[dependencies.fancy-regex]
+version = "=0.22.0"
+default-features = false
+features = ["std", "unicode", "perf"]
 
 [dependencies.regex]
 version = "1.10"

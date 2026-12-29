@@ -1,4 +1,4 @@
-param([ValidateSet('sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -174,7 +174,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -383,6 +383,12 @@ Next paragraph
         Set-Content "$project/notes.md" 'Standalone notes.' -Encoding utf8NoBOM
         Set-Content "$project/piece.tex" 'Common text.' -Encoding utf8NoBOM
         Set-Content "$fixture/sharedinput-test" 'shared'
+    }
+    if($Scene -eq 'replace'){
+        $file=Join-Path $project 'replace.md'
+        $sample="zero one one`na"
+        [IO.File]::WriteAllText($file,$sample)
+        Set-Content "$fixture/replace-test" 'current'
     }
     if($Scene -eq 'popupkeys'){
         $file=Join-Path $project 'keys.md'
@@ -1329,6 +1335,101 @@ try{
         if($fresh.entries[0].pdf -ne $fresh.entries[0].revision -or $fresh.entries[0].export -match '上次成功版本' -or $fresh.entries[1].generation -ne $after.entries[1].generation){throw 'Wrong manual target'}
         Save-Frame fresh
     }
+    if($Scene -eq 'replace'){
+        function Check-Edit([string]$frame,[string]$text,[int]$start=-1,[int]$end=-1){
+            Save-Frame $frame
+            Send-WindowKey 123
+            Copy-Item "$fixture/source.json" "$fixture/$frame.json" -Force
+            $info=Get-Content "$fixture/source.json" -Raw |ConvertFrom-Json
+            if($info.text -cne $text -or ($start -ge 0 -and ($info.selection.start -ne $start -or $info.selection.end -ne $end))){throw "$frame text or selection mismatch $(Get-Content "$fixture/source.json" -Raw)"}
+            return $info.search
+        }
+        Send-WindowClick 366 94
+        Send-WindowKey 119
+        Start-Sleep -Milliseconds 400
+        Send-ChatText 'one'
+        $found=Check-Edit 'found' $sample 5 8
+        if($found.matches -ne 2){throw "Search count $found"}
+        Send-WindowKey 13
+        $next=Check-Edit 'next' $sample 9 12
+        Send-WindowKey 13
+        $next=Check-Edit 'wrapped' $sample 5 8
+        Send-WindowKey 9
+        Send-ChatText 'three'
+        Send-Drag 332 178 366 178 'dragged'
+        Start-Sleep -Milliseconds 350
+        $next=Check-Edit 'other' $sample 0 4
+        Send-WindowClick 1075 120
+        $next=Check-Edit 'selected' $sample 5 8
+        if($next.result.Ok -ne 0){throw "Unexpected modification $next"}
+        Send-WindowClick 1075 120
+        $next=Check-Edit 'changed' "zero three one`na" 11 14
+        if(!$next.focused -or $next.result.Ok -ne 1){throw "Wrong replacement focus $next"}
+        Send-WindowKey 116
+        $next=Check-Edit 'undo' $sample
+        Send-WindowKey 27
+        $next=Check-Edit 'closed' $sample
+        if($next.open){throw 'Panel did not close'}
+        Send-WindowClick 1070 741
+        Send-WindowKey 119
+        Start-Sleep -Milliseconds 390
+        Save-Frame 'regex-entry'
+        Send-WindowClick 990 92
+        Save-Frame 'regex-active'
+        Send-WindowClick 410 93
+        Send-WindowKey 120
+        Send-ChatText '^|$'
+        $next=Check-Edit 'boundaries' $sample
+        if(!$next.regex -or $next.matches -ne 4){throw "Expected four boundaries $next"}
+        Send-WindowClick 410 120
+        Send-WindowKey 120
+        Send-ChatText '|'
+        Send-WindowClick 1155 120
+        $next=Check-Edit 'all' "|zero one one|`n|a|"
+        if(!$next.focused -or $next.result.Ok -ne 4){throw "Wrong replace all result $next"}
+        Send-WindowKey 116
+        $next=Check-Edit 'all-undo' $sample
+        Send-WindowKey 117
+        $next=Check-Edit 'all-redo' "|zero one one|`n|a|"
+        Send-WindowKey 116
+        Send-WindowClick 410 93
+        Send-WindowKey 120
+        Send-ChatText '(?<key>one)'
+        Send-WindowClick 410 120
+        Send-WindowKey 120
+        Send-ChatText '${2147483648}'
+        Send-WindowClick 1155 120
+        $next=Check-Edit 'invalid' $sample
+        if(!$next.result.Err){throw "Invalid expression accepted $next"}
+        Send-WindowClick 410 120
+        Send-WindowKey 120
+        Send-ChatText '\ref{${key}} $$ $1'
+        Send-WindowClick 1155 120
+        $expected='zero \ref{one} $ one \ref{one} $ one'+"`na"
+        $next=Check-Edit 'named' $expected
+        if($next.result.Ok -ne 2){throw "Wrong group expansion $next"}
+        Send-WindowClick 410 93
+        Send-WindowKey 120
+        Send-ChatText '(?<=\\ref\{)([^}]+)(?=\})'
+        $next=Check-Edit 'context' $expected
+        if($next.matches -ne 2){throw "Unexpected context count $next"}
+        Send-WindowKey 9
+        Send-ChatText '$1-new'
+        Send-WindowKey 13
+        $before=Get-Content "$fixture/context.json" -Raw|ConvertFrom-Json
+        $offset=$before.selection.start
+        if($offset -notin @(($expected.IndexOf('{one}')+1),($expected.LastIndexOf('{one}')+1))){throw "Wrong context offset $offset"}
+        $updated=$expected.Insert($offset+3,'-new')
+        if($next.result.Ok -ne $null){throw 'New query retained the previous status'}
+        $next=Check-Edit 'context-one' $updated
+        if(!$next.focused -or $next.result.Ok -ne 1){throw "Enter did not replace current $next"}
+        Send-WindowKey 116
+        $next=Check-Edit 'context-undo' $expected
+        Send-WindowKey 27
+        Send-WindowKey 121
+        if(([IO.File]::ReadAllText($file)).Replace([string][char]13,'') -cne $expected){throw 'Replacement save differs'}
+        $sourceSaved=$true
+    }
     if($Scene -eq 'popupkeys'){
         function Check-Popup([string]$name){
             Send-WindowKey 123
@@ -2039,7 +2140,7 @@ try{
             Save-Frame 'replace'
             Send-WindowClick 410 120
             Send-ChatText '名称'
-            Send-WindowClick 985 120
+            Send-WindowClick 1075 120
             Save-Frame 'replaced'
             Send-WindowKey 123
             $replaced=(Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json).text
@@ -4156,7 +4257,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'replace','sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

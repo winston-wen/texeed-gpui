@@ -577,6 +577,11 @@ impl Workspace {
             cx.stop_propagation();
             return;
         }
+        if self.find_key(&event.keystroke, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if k == "escape" && self.cancel_table_move() {
             w.prevent_default();
             cx.stop_propagation();

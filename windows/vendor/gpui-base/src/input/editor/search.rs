@@ -19,7 +19,7 @@ pub struct SearchMatcher {
     unicode_query: Option<regex::Regex>,
     /// The query of a regular expression search, `None` while it is invalid.
     /// `query` and `unicode_query` are only for a literal search.
-    pattern: Option<Rc<regex::Regex>>,
+    pattern: Option<Rc<fancy_regex::Regex>>,
     /// The query and case mode as they were set, to compile them again when
     /// an option changes.
     source: SharedString,
@@ -44,6 +44,8 @@ pub struct SearchSession {
     pub case_insensitive: bool,
     pub query: String,
     pub replacement: String,
+    /// Outcome of an explicit replacement, cleared on a fresh query.
+    pub replacement_result: Option<Result<usize, &'static str>>,
     pub anchor_offset: Option<usize>,
     pub matcher: SearchMatcher,
     /// A search is in progress and its matches are highlighted: the panel is
@@ -60,6 +62,7 @@ impl Default for SearchSession {
             case_insensitive: true,
             query: String::new(),
             replacement: String::new(),
+            replacement_result: None,
             anchor_offset: None,
             matcher: SearchMatcher::new(),
         }
@@ -131,10 +134,12 @@ impl<M: InputModeKind> InputBaseState<M> {
             return;
         }
         self.search_activation_revision = self.search_activation_revision.wrapping_add(1);
+        let keep_query = replace_mode && self.search_session.open;
+        self.search_session.replacement_result = None;
         self.search_session
             .open(replace_mode, self.is_replaceable());
         let selected = self.selected_text().to_string();
-        let query = if selected.is_empty() {
+        let query = if keep_query || selected.trim().is_empty() || selected.contains(['\r', '\n']) {
             self.search_session.query.clone()
         } else if self.search_session.is_regex() {
             // The selection is the text to find, not a pattern. A one-line
@@ -165,6 +170,7 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     #[doc(hidden)]
     pub fn set_search_replace_mode(&mut self, replace_mode: bool, cx: &mut Context<Self>) {
+        self.search_session.replacement_result = None;
         self.search_session.replace_mode = replace_mode && self.is_replaceable();
         cx.notify();
     }
@@ -211,6 +217,7 @@ impl<M: InputModeKind> InputBaseState<M> {
     /// viewport. The change recomputes the matches, over the current text: a
     /// closed search still has the one it was closed with.
     fn change_search(&mut self, change: impl FnOnce(&mut SearchSession), cx: &mut Context<Self>) {
+        self.search_session.replacement_result = None;
         let anchor = self
             .last_layout
             .as_ref()
@@ -218,7 +225,18 @@ impl<M: InputModeKind> InputBaseState<M> {
         self.search_session.anchor_offset = anchor;
         self.search_session.matcher.set_text(&self.text);
         change(&mut self.search_session);
-        if let Some(anchor) = anchor {
+        if self.search_session.is_active() {
+            let start = self.selected_range().start;
+            let matcher = &mut self.search_session.matcher;
+            matcher.move_to_match_from(start);
+            if let Some(range) = matcher
+                .matched_ranges
+                .get(matcher.current_match_ix)
+                .cloned()
+            {
+                self.set_selected_range(range, cx);
+            }
+        } else if let Some(anchor) = anchor {
             self.search_session.matcher.update_cursor_by_offset(anchor);
         }
         cx.notify();
@@ -246,11 +264,10 @@ impl<M: InputModeKind> InputBaseState<M> {
 
     /// Treat the search query as a regular expression.
     ///
-    /// The syntax is the one of the [`regex`] crate. Unless the pattern sets
+    /// The syntax follows the `fancy-regex` crate, including lookaround. Unless the pattern sets
     /// other flags, `^` and `$` match at every line and `.` stops at the end of
     /// one. A pattern that names a line break, as `\n` or `\s` does, can match
-    /// across lines. Matches of no characters, as `a*` finds between other
-    /// letters, are left out.
+    /// across lines. Zero-width matches are valid insertion points.
     ///
     /// A replacement can refer to the capture groups of the match, as
     /// [`regex::Captures::expand`] describes: `$1` or `${1}`, `$name`, `$0` for
@@ -279,6 +296,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn next_search_match(&mut self, cx: &mut Context<Self>) -> Option<Range<usize>> {
         self.sync_search_matcher();
         let range = self.search_session.matcher.next()?;
+        if self.search_session.is_active() {
+            self.set_selected_range(range.clone(), cx);
+        }
         // Match order does not describe viewport direction after a manual
         // scroll. Always allow search navigation to reveal the active match.
         self.scroll_to_with_padding(range.end, None, ScrollPadding::SurroundingLines, cx);
@@ -288,6 +308,9 @@ impl<M: InputModeKind> InputBaseState<M> {
     pub fn previous_search_match(&mut self, cx: &mut Context<Self>) -> Option<Range<usize>> {
         self.sync_search_matcher();
         let range = self.search_session.matcher.next_back()?;
+        if self.search_session.is_active() {
+            self.set_selected_range(range.clone(), cx);
+        }
         // Match order does not describe viewport direction after a manual
         // scroll. Always allow search navigation to reveal the active match.
         self.scroll_to_with_padding(range.start, None, ScrollPadding::SurroundingLines, cx);
@@ -310,28 +333,57 @@ impl<M: InputModeKind> InputBaseState<M> {
         }
         self.sync_search_matcher();
         let matcher = &mut self.search_session.matcher;
-        let current_ix = matcher.current_match_index();
+        let matches = matcher.matched_ranges();
+        let selection = self.selected_range();
+        let Some(current_ix) = matches.iter().position(|r| r == &selection) else {
+            if !matches.is_empty() {
+                let matcher = &mut self.search_session.matcher;
+                matcher.move_to_match_from(selection.end);
+                let next = matches[matcher.current_match_ix].clone();
+                self.search_session.replacement_result = Some(Ok(0));
+                self.set_selected_range(next, cx);
+                cx.notify();
+            }
+            return false;
+        };
+        let matcher = &mut self.search_session.matcher;
+        matcher.current_match_ix = current_ix;
+        if matcher.invalid_replacement(replacement) {
+            self.search_session.replacement_result = Some(Err("替换表达式无效。"));
+            cx.notify();
+            return false;
+        }
         let Some((range, replacement)) = matcher
             .matched_ranges()
             .get(current_ix..=current_ix)
-            .and_then(|current| matcher.replacements(current, replacement).pop())
+            .and_then(|current| matcher.replacements(current, replacement)?.pop())
         else {
             return false;
         };
-        let next = matcher.peek().unwrap_or_else(|| range.clone());
-        let direction = matcher
-            .has_next_without_wrap()
-            .then_some(MoveDirection::Down);
+        // Use the old match list. Newly inserted text may itself match the query.
+        let end = range.start + replacement.len();
+        let next = if matches.len() == 1 {
+            end..end
+        } else {
+            let next = matcher.peek().unwrap();
+            if next.start >= range.end {
+                (next.start - range.end + end)..(next.end - range.end + end)
+            } else {
+                next
+            }
+        };
         matcher.begin_replacement();
         let range_utf16 = self.range_to_utf16(&range);
-        self.scroll_to(next.end, direction, cx);
+        self.begin_undo_group();
         self.replace_text_in_range_silent(Some(range_utf16), &replacement, window, cx);
-        // The replacement can match the query itself, as `Foo` for `foo`
-        // does, and is not to be replaced again.
         self.sync_search_matcher();
-        self.search_session
-            .matcher
-            .move_to_match_from(range.start + replacement.len());
+        self.search_session.matcher.move_to_match_from(next.start);
+        self.set_selected_range(next.clone(), cx);
+        self.end_undo_group();
+        self.search_session.replacement_result = Some(Ok(1));
+        self.scroll_to_with_padding(next.end, None, ScrollPadding::SurroundingLines, cx);
+        self.focus(window, cx);
+        cx.notify();
         true
     }
 
@@ -353,14 +405,25 @@ impl<M: InputModeKind> InputBaseState<M> {
         if ranges.is_empty() {
             return 0;
         }
+        if self.search_session.matcher.invalid_replacement(replacement) {
+            self.search_session.replacement_result = Some(Err("替换表达式无效。"));
+            cx.notify();
+            return 0;
+        }
         // Only the replacement is normalized, once: the text of a group is
         // already in the input.
-        let edits = self
+        let Some(edits) = self
             .search_session
             .matcher
-            .replacements(&ranges, &self.normalize_input(replacement));
+            .replacements(&ranges, &self.normalize_input(replacement))
+        else {
+            self.search_session.replacement_result = Some(Err("无法展开全部匹配。"));
+            cx.notify();
+            return 0;
+        };
         self.search_session.matcher.begin_replacement();
         let count = edits.len();
+        self.begin_undo_group();
         if self.is_multi_line() {
             self.replace_ranges_in_place(edits, window, cx);
         } else {
@@ -371,7 +434,11 @@ impl<M: InputModeKind> InputBaseState<M> {
             let text = text.to_string();
             self.replace_text_in_range_silent(Some(0..self.text.len()), &text, window, cx);
         }
+        self.end_undo_group();
+        self.search_session.replacement_result = Some(Ok(count));
         self.scroll_to(0, Some(MoveDirection::Down), cx);
+        self.focus(window, cx);
+        cx.notify();
         count
     }
 
@@ -574,19 +641,41 @@ impl SearchMatcher {
         }
     }
 
+    fn invalid_replacement(&self, replacement: &str) -> bool {
+        if !self.regex {
+            return false;
+        }
+        let mut text = replacement;
+        while let Some((_, rest)) = text.split_once('$') {
+            if let Some(tail) = rest.strip_prefix('$') {
+                text = tail;
+                continue;
+            }
+            let digits = rest.strip_prefix('{').unwrap_or(rest);
+            let len = digits.bytes().take_while(u8::is_ascii_digit).count();
+            if len > 0 && digits[..len].parse::<i32>().is_err() {
+                return true;
+            }
+            text = rest;
+        }
+        false
+    }
+
     /// Pair each of `ranges`, which are matches in the current text, with the
     /// text that replaces it.
     fn replacements(
         &self,
         ranges: &[Range<usize>],
         replacement: &str,
-    ) -> Vec<(Range<usize>, String)> {
+    ) -> Option<Vec<(Range<usize>, String)>> {
         let template = self.pattern.as_ref().filter(|_| replacement.contains('$'));
         let Some(pattern) = template else {
-            return ranges
-                .iter()
-                .map(|range| (range.clone(), replacement.to_string()))
-                .collect();
+            return Some(
+                ranges
+                    .iter()
+                    .map(|range| (range.clone(), replacement.to_string()))
+                    .collect(),
+            );
         };
         let replacement = delimit_group_numbers(replacement, pattern.captures_len());
         let text = self.text.to_string();
@@ -596,11 +685,14 @@ impl SearchMatcher {
                 // Match in the whole text again: `^` or `\b` depends on what is
                 // around the match, and so can the groups.
                 let captures = pattern
-                    .captures_at(&text, range.start)
-                    .expect("input search match");
+                    .captures_from_pos(text.as_str(), range.start)
+                    .ok()??;
+                if captures.get(0)?.range() != *range {
+                    return None;
+                }
                 let mut expanded = String::new();
                 captures.expand(&replacement, &mut expanded);
-                (range.clone(), expanded)
+                Some((range.clone(), expanded))
             })
             .collect()
     }
@@ -660,13 +752,15 @@ impl SearchMatcher {
         if self.regex {
             if let Some(pattern) = &self.pattern {
                 let text = self.text.to_string();
-                ranges.extend(
-                    pattern
-                        .find_iter(&text)
-                        .map(|found| found.range())
-                        // A match of no characters has nothing to highlight or replace.
-                        .filter(|range| !range.is_empty()),
-                );
+                for found in pattern.find_iter(text.as_str()) {
+                    let Ok(found) = found else {
+                        // A backtracking limit is an incomplete search, never a partial replace.
+                        ranges.clear();
+                        self.pattern = None;
+                        break;
+                    };
+                    ranges.push(found.range());
+                }
             }
         } else if let Some(query) = &self.unicode_query {
             let text = self.text.to_string();
@@ -716,9 +810,14 @@ impl SearchMatcher {
 ///
 /// The whole-word bounds are part of the pattern rather than a filter over its
 /// matches, so `cat|catalog` finds the whole word `catalog`.
-fn compile_pattern(query: &str, case_insensitive: bool, whole_word: bool) -> Option<regex::Regex> {
+fn compile_pattern(
+    query: &str,
+    case_insensitive: bool,
+    whole_word: bool,
+) -> Option<fancy_regex::Regex> {
     let compile = |pattern: &str| {
-        regex::RegexBuilder::new(pattern)
+        fancy_regex::RegexBuilder::new(pattern)
+            .backtrack_limit(100_000)
             .case_insensitive(case_insensitive)
             .multi_line(true)
             .crlf(true)
@@ -733,7 +832,7 @@ fn compile_pattern(query: &str, case_insensitive: bool, whole_word: bool) -> Opt
         // pattern with it unless a line break ends it.
         ["", "\n"]
             .into_iter()
-            .find_map(|end| compile(&format!(r"\b{{start-half}}(?:{query}{end})\b{{end-half}}")))
+            .find_map(|end| compile(&format!(r"(?<!\w)(?:{query}{end})(?!\w)")))
     } else {
         Some(pattern)
     }
@@ -1015,21 +1114,12 @@ mod tests {
     }
 
     #[test]
-    fn regex_leaves_out_matches_of_no_characters() {
-        let mut matcher = regex_matcher("baac\n\na", "a*", false);
-        assert_eq!(matcher.matched_ranges().as_ref(), &[1..3, 6..7]);
-        assert_eq!(matcher.label(), "1/2");
-
-        for query in ["^", "$", r"\b", "x*", "a*?", "()"] {
-            matcher.update_query(query, false);
-            assert!(matcher.is_empty(), "{query}");
-            assert!(!matcher.is_invalid(), "{query}");
-            assert_eq!(matcher.label(), "0/0");
-            assert_eq!(matcher.next(), None);
-            assert_eq!(matcher.next_back(), None);
-        }
+    fn regex_includes_line_boundaries() {
+        let matcher = regex_matcher("a\nb", "^|$", false);
+        assert_eq!(matcher.matched_ranges().as_ref(), &[0..0, 1..1, 2..2, 3..3]);
+        assert!(matcher.invalid_replacement("\x24{2147483648}"));
+        assert!(!matcher.invalid_replacement("\x24\x24{2147483648}"));
     }
-
     #[test]
     fn a_match_that_ends_at_the_offset_is_before_it() {
         let mut matcher = regex_matcher("a\nb\nc\n", r".\n", false);

@@ -178,6 +178,7 @@ impl Workspace {
             false,
             editor.read(cx).selected_range(),
             None,
+            None,
         );
         let watch = cx.observe_in(&editor, w, move |this, editor, w, cx| {
             let e = editor.read(cx);
@@ -185,16 +186,20 @@ impl Workspace {
             let current = (
                 e.cursor(),
                 e.scroll_y_f64(),
-                search.open,
+                search.is_active(),
                 search.replace_mode,
                 e.selected_range(),
                 markdown::current_match(e),
+                search.replacement_result,
             );
             if current == last {
                 return;
             }
             let previous = std::mem::replace(&mut last, current.clone());
             if let Some(i) = this.tabs.iter().position(|t| t.editor == editor) {
+                if previous.2 != current.2 || previous.3 != current.3 || previous.6 != current.6 {
+                    cx.notify();
+                }
                 if this.tabs[i].instant() {
                     if previous.5 != current.5
                         && let Some(found) = &current.5
@@ -202,11 +207,7 @@ impl Workspace {
                     {
                         page.reveal(found.start)
                     }
-                    if previous.2 != current.2
-                        || previous.3 != current.3
-                        || previous.4 != current.4
-                        || previous.5 != current.5
-                    {
+                    if previous.4 != current.4 || previous.5 != current.5 {
                         cx.notify()
                     }
                     if previous.0 != current.0 {
@@ -245,6 +246,7 @@ impl Workspace {
             page
         });
         self.tabs.push(Tab {
+            find: None,
             markdown,
             sequence,
             _blur: blur,
@@ -348,6 +350,18 @@ impl Workspace {
             .as_ref()
             .is_some_and(|b| b.path == owner.doc.path);
         let readonly = md && tab.editor.read(cx).presentation().is_readonly();
+        let search = tab.editor.read(cx).search_session();
+        let replacing = search.is_active() && search.replace_mode;
+        let feedback = if replacing {
+            Some(match search.replacement_result {
+                Some(Ok(0)) => "已选中下一处匹配，点击“替换当前”进行替换。".to_owned(),
+                Some(Ok(n)) => format!("已替换 {n} 处。"),
+                Some(Err(error)) => error.to_owned(),
+                None => "仅替换当前文件 · Ctrl+Z 撤销".to_owned(),
+            })
+        } else {
+            None
+        };
         let status = if running {
             "正在编译…"
         } else if tab.dirty {
@@ -369,80 +383,90 @@ impl Workspace {
         } else {
             ""
         };
-        let mut source = div().flex().flex_col().min_w_0().flex_1().min_h_0().child(
-            div()
-                .flex_1()
-                .min_h_0()
-                .overflow_hidden()
-                .text_color(p.editor)
-                .when(self.marking_document(Key::Source(i)), |d| {
-                    d.cursor_crosshair()
-                })
-                .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
-                    this.start_source(i);
-                    if this.multi_press(i, e, w, cx) {
-                        cx.stop_propagation();
-                        w.prevent_default();
-                        return;
-                    }
-                    if e.button == MouseButton::Right {
-                        this.pan_press(Key::Source(i), e, w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation()
-                    }
-                }))
-                .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, w, cx| {
-                    if e.button == MouseButton::Right {
-                        this.source_popup(i, e.position, w, cx);
-                        w.prevent_default();
-                        cx.stop_propagation();
-                    } else if e.button == MouseButton::Left
-                        && !e.modifiers.modified()
-                        && this.marking_document(Key::Source(i))
-                    {
-                        let pos = e.position;
-                        let weak = cx.weak_entity();
-                        w.defer(cx, move |w, cx| {
-                            let _ = weak.update(cx, |ws, cx| ws.finish_source_mark(i, pos, w, cx));
-                        })
-                    }
-                }))
-                .relative()
-                .child({
-                    let weak = cx.weak_entity();
-                    canvas(
-                        |b, _, _| b,
-                        move |_, bounds, w, _| {
-                            w.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
-                                if phase == DispatchPhase::Capture && bounds.contains(&e.position) {
-                                    let _ = weak.update(cx, |this, _| this.start_source(i));
-                                }
+        let mut source = div()
+            .flex()
+            .flex_col()
+            .min_w_0()
+            .flex_1()
+            .min_h_0()
+            .children(self.search_bar(i, cx))
+            .child(
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .overflow_hidden()
+                    .text_color(p.editor)
+                    .when(self.marking_document(Key::Source(i)), |d| {
+                        d.cursor_crosshair()
+                    })
+                    .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
+                        this.start_source(i);
+                        if this.multi_press(i, e, w, cx) {
+                            cx.stop_propagation();
+                            w.prevent_default();
+                            return;
+                        }
+                        if e.button == MouseButton::Right {
+                            this.pan_press(Key::Source(i), e, w, cx);
+                            w.prevent_default();
+                            cx.stop_propagation()
+                        }
+                    }))
+                    .capture_any_mouse_up(cx.listener(move |this, e: &MouseUpEvent, w, cx| {
+                        if e.button == MouseButton::Right {
+                            this.source_popup(i, e.position, w, cx);
+                            w.prevent_default();
+                            cx.stop_propagation();
+                        } else if e.button == MouseButton::Left
+                            && !e.modifiers.modified()
+                            && this.marking_document(Key::Source(i))
+                        {
+                            let pos = e.position;
+                            let weak = cx.weak_entity();
+                            w.defer(cx, move |w, cx| {
+                                let _ =
+                                    weak.update(cx, |ws, cx| ws.finish_source_mark(i, pos, w, cx));
                             })
-                        },
-                    )
-                    .absolute()
-                    .inset_0()
-                })
-                .child(if tab.instant() {
-                    self.instant_surface(i, cx).into_any_element()
-                } else {
-                    Editor::new(&tab.editor)
-                        .readonly(tab.editor.read(cx).presentation().is_readonly())
-                        .font(self.editor_font.clone())
-                        .text_size(px(self.settings.font_size.clamp(10., 30.)))
-                        .h(relative(1.))
-                        .appearance(false)
-                        .bordered(false)
-                        .aria_label("源码")
-                        .into_any_element()
-                })
-                .when(md && !readonly, |el| self.image_drop_target(i, el, cx))
-                .child(typing::input_layer(
-                    tab,
-                    self.settings.replace_currency_symbols,
-                ))
-                .children(self.document_badges(Key::Source(i), cx)),
-        );
+                        }
+                    }))
+                    .relative()
+                    .child({
+                        let weak = cx.weak_entity();
+                        canvas(
+                            |b, _, _| b,
+                            move |_, bounds, w, _| {
+                                w.on_mouse_event(move |e: &ScrollEvent, phase, _, cx| {
+                                    if phase == DispatchPhase::Capture
+                                        && bounds.contains(&e.position)
+                                    {
+                                        let _ = weak.update(cx, |this, _| this.start_source(i));
+                                    }
+                                })
+                            },
+                        )
+                        .absolute()
+                        .inset_0()
+                    })
+                    .child(if tab.instant() {
+                        self.instant_surface(i, cx).into_any_element()
+                    } else {
+                        Editor::new(&tab.editor)
+                            .readonly(tab.editor.read(cx).presentation().is_readonly())
+                            .font(self.editor_font.clone())
+                            .text_size(px(self.settings.font_size.clamp(10., 30.)))
+                            .h(relative(1.))
+                            .appearance(false)
+                            .bordered(false)
+                            .aria_label("源码")
+                            .into_any_element()
+                    })
+                    .when(md && !readonly, |el| self.image_drop_target(i, el, cx))
+                    .child(typing::input_layer(
+                        tab,
+                        self.settings.replace_currency_symbols,
+                    ))
+                    .children(self.document_badges(Key::Source(i), cx)),
+            );
         if owner.show_log && !md {
             source = source.child(self.output_panel(i, entry, cx));
         }
@@ -466,6 +490,9 @@ impl Workspace {
                         .when(owner.failed, |d| d.text_color(p.error))
                         .child(status),
                 )
+                .when_some(feedback, |bar, message| {
+                    bar.child(div().truncate().child(message))
+                })
                 .when(!md, |d| {
                     d.child(
                         div()

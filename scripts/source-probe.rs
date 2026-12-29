@@ -219,6 +219,12 @@ if k=="f12" && std::path::Path::new("exports-test").is_file(){
     cx.stop_propagation();
     return
 }
+if std::path::Path::new("replace-test").is_file(){
+    if k=="f8" {
+        w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-h").unwrap(),cx);});
+        return;
+    }
+}
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
     let caret=self.current().unwrap().markdown.as_ref().and_then(|p| p.geometry()).and_then(|g| g.caret.get()).map(|b| [f32::from(b.left()),f32::from(b.top())]);
@@ -239,6 +245,10 @@ if k == "f12" {
         sample["ranges"]=serde_json::json!(state.selections());
         sample["multi"]=serde_json::json!(self.current().unwrap().sequence.multiple());
         sample["row"]=serde_json::json!(state.cursor_position().line);
+    }
+    if std::path::Path::new("replace-test").is_file(){
+        let session=state.search_session();
+        sample["search"]=serde_json::json!({"focused":state.focus_handle(cx).is_focused(w),"open":session.is_active(),"query":session.query,"regex":session.is_regex(),"result":session.replacement_result,"matches":session.matcher.len()});
     }
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();
