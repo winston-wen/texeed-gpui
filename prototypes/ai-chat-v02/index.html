@@ -44,6 +44,8 @@ textarea,input{caret-color:#62e5ff}
 .numbered:focus-within pre{background:var(--code)}
 .numbered i{display:block;font:inherit}
 .numbered .measure{position:absolute;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;tab-size:8}
+.unlock{margin:0;padding:5px 7px;position:fixed;inset:auto;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:13px;border-radius:4px;box-shadow:0 3px 10px #0003}
+.unlock button{padding:2px 7px;margin-left:8px;color:var(--ink);font-size:13px}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　<span class="tab-lamp" aria-label="等待确认答案" hidden></span><span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>
@@ -185,6 +187,57 @@ function fields(parent,string,values){
   }
   parent.append(string.slice(at));
 }
+function lockPractice(form,body,index){
+  body.disabled=false;
+  const panel=make('div','已锁定',form);
+  panel.popover='auto';panel.className='unlock';
+  let anchor,suppress=false;
+  const action=button(panel,'解锁本轮题目',()=>{
+    const next={...state,step:index,ended:false};
+    try{localStorage.setItem(key,JSON.stringify(next))}
+    catch{notice.textContent='解锁失败，原答案仍已锁定。';notice.hidden=false;return}
+    const where=reading.scrollTop;
+    panel.hidePopover();Object.assign(state,next);render();reading.scrollTop=where;
+  });
+  action.title='保留已提交的答案，重新填写本轮题目';
+  function place(){
+    if(!panel.matches(':popover-open'))return;
+    const r=anchor.getBoundingClientRect(),v=reading.getBoundingClientRect();
+    if(r.bottom<v.top||r.top>v.bottom){panel.hidePopover();return}
+    panel.style.left=Math.max(6,Math.min(innerWidth-panel.offsetWidth-6,r.left))+'px';
+    panel.style.top=(r.bottom+panel.offsetHeight>innerHeight?r.top-panel.offsetHeight:r.bottom)+'px';
+  }
+  function show(el,focus){
+    if(suppress)return;
+    anchor=el;
+    if(!panel.matches(':popover-open'))panel.showPopover();
+    place();
+    if(focus)action.focus({preventScroll:true})
+  }
+  function cancel(e){
+    if(e.key!=='Escape'||!panel.matches(':popover-open'))return;
+    e.preventDefault();e.stopPropagation();panel.hidePopover();
+    suppress=true;anchor.focus({preventScroll:true});suppress=false;
+  }
+  reading.onscroll=place;window.onresize=place;
+  action.onkeydown=cancel;
+  for(const el of body.querySelectorAll('input,textarea')){
+    const choice=['checkbox','radio'].includes(el.type);
+    const target=choice?el.closest('label'):el;
+    el.oninput=null;
+    if(choice){el.disabled=true;target.tabIndex=0;el.style.pointerEvents='none'}
+    else el.readOnly=true;
+    target.onfocus=()=>{if(target.matches(':focus-visible'))show(target,false)};
+    target.onmouseup=e=>{if(e.button===0)show(target,false)};
+    target.onclick=e=>{if(choice)e.preventDefault();if(!e.detail)show(target,false)};
+    target.onkeydown=e=>{
+      cancel(e);
+      if((e.key==='Tab'&&!e.shiftKey&&!e.ctrlKey&&!e.altKey&&!e.metaKey)||(choice&&[' ','Enter'].includes(e.key))){
+        e.preventDefault();show(target,true)
+      }
+    }
+  }
+}
 function card(item,index){
   const form=make('form','',reading),body=make('fieldset','',form);
   const values=state.answers[index]??={};
@@ -205,7 +258,7 @@ function card(item,index){
     button(actions,'结束本轮',end);
     form.onsubmit=e=>{e.preventDefault();if(send.disabled)return;state.saved.push(structuredClone(values));state.step++;save();render()};
   }else if(!item.wait&&body.disabled&&index===2){
-    button(form,'解锁并继续填写',()=>{state.step=index;state.ended=false;save();render()});
+    lockPractice(form,body,index);
   }
 }
 const bar=document.querySelector('#find'), term=bar.querySelector('input');
@@ -235,6 +288,7 @@ document.addEventListener('keydown', e=>{
   }
 });
 function render(){
+  reading.onscroll=null;window.onresize=null;
   reading.replaceChildren();make('div','先解释这道题。',reading).className='message';make('div','[1]',reading).className='number';
   for(let i=0;i<=Math.min(state.step,2);i++)card(scenarios[i],i);
   if(state.ended)make('aside','用户中止',reading);

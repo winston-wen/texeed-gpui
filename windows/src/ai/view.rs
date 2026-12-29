@@ -75,6 +75,7 @@ fn editor(e: &Entity<EditorState>, cx: &App) -> Editor {
     Editor::new(e).h(height)
 }
 struct Section<'a> {
+    chat: &'a Chat,
     i: usize,
     n: usize,
     s: usize,
@@ -176,7 +177,7 @@ impl Section<'_> {
                     file_menu(button, i, Some(origin), cx)
                 }
             }
-            _ if disabled => div()
+            _ if segment.frozen.is_some() => div()
                 .rounded_md()
                 .bg(self.p.code)
                 .border_1()
@@ -193,9 +194,9 @@ impl Section<'_> {
                 Field::Single(e) => div()
                     .when(c.block, |d| d.w_full())
                     .when(!c.block, |d| d.w(px(138.)).max_w_full())
-                    .child(Input::new(e))
+                    .child(Input::new(e).readonly(disabled))
                     .into_any_element(),
-                Field::Multi(e) => editor(e, cx).into_any_element(),
+                Field::Multi(e) => editor(e, cx).readonly(disabled).into_any_element(),
             },
         };
         let widget = if segment.frozen.is_none()
@@ -222,15 +223,15 @@ impl Section<'_> {
             widget
         };
         if row.form.locked && segment.frozen.is_none() {
-            div()
-                .id(("unlock", start))
-                .cursor_pointer()
-                .capture_any_mouse_down(cx.listener(move |this, _, _, cx| {
-                    this.ai.chats.get_mut(&i).unwrap().unlock = Some(n);
-                    cx.notify()
-                }))
-                .child(widget)
-                .into_any_element()
+            let gate = &row.locks[&(s, start)];
+            gate.wrap(
+                widget,
+                (i, n, self.chat),
+                start,
+                c.block && matches!(c.kind(), "text" | "textarea"),
+                self.p,
+                cx,
+            )
         } else {
             widget
         }
@@ -539,6 +540,7 @@ impl Workspace {
                     block = block.child(
                         div().id(("part", s)).pt(px(2.)).child(
                             Section {
+                                chat,
                                 i,
                                 n,
                                 s,
@@ -559,14 +561,6 @@ impl Workspace {
             {
                 block = block.child(process);
             }
-            if chat.unlock == Some(n) {
-                block = block.child(
-                    Button::new("unlock-form")
-                        .small()
-                        .label("解锁并继续填写")
-                        .on_click(cx.listener(move |this, _, w, cx| this.reopen_form(i, n, w, cx))),
-                )
-            }
             let partial = if running {
                 &chat.live
             } else {
@@ -578,6 +572,7 @@ impl Workspace {
                     .live
                     .show(partial, &row.form.segments, (i, n, id), cx, |chunk| {
                         Section {
+                            chat,
                             i,
                             n,
                             s: row.form.segments.len(),

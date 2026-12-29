@@ -177,3 +177,14 @@ pub fn ready(key: &Formula, cx: &App) -> Option<Asset> {
         .ok()
         .cloned()
 }
+
+pub(super) fn pending(target: &Target, cx: &App) -> bool {
+    cx.try_global::<Pool>().is_some_and(|pool| {
+        pool.0
+            .borrow()
+            .waiting
+            .values()
+            .flatten()
+            .any(|t| target.same(t))
+    })
+}

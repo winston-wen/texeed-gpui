@@ -564,6 +564,11 @@ impl Workspace {
     pub fn source_key(&mut self, event: &KeystrokeEvent, w: &mut Window, cx: &mut Context<Self>) {
         let k = event.keystroke.key.as_str();
         let m = event.keystroke.modifiers;
+        if self.unlock_key(&event.keystroke, w, cx) {
+            w.prevent_default();
+            cx.stop_propagation();
+            return;
+        }
         if ((k == "menu" && m == Modifiers::default()) || (k == "f10" && m == Modifiers::shift()))
             && self.tab_menu.is_none()
             && self.nav.group.is_none()

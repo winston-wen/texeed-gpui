@@ -1,4 +1,4 @@
-param([ValidateSet('replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -34,6 +34,11 @@ if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
 }
 if($Scene -eq 'reading' -and ($Probe -in 'measure','base','current' -or ($Restore -and $Restore.Contains('reading-measure')))){$fixture+='-measure'}
+# The timing build also creates and imports the reading fixture. The normal
+# debug executable may have been built without the Direct3D capture feature.
+if($Scene -eq 'reading' -and $fixture.EndsWith('reading-measure') -and $Probe -in 'measure','import'){
+    $exe=Join-Path $root 'target/debug/texeed-profile-current.exe'
+}
 if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){$fixture+="-measure"}
 if($Scene -in 'reading','mdmath','media','ink' -and $Probe -in 'base','current'){
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
@@ -174,7 +179,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -344,7 +349,7 @@ Next paragraph
         Set-Content "$project/note.md" '# Third note' -Encoding utf8NoBOM
         if($Restore){$file=Join-Path $project 'note.md'}
     }
-    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','mention','attachments','models','stream','live','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
+    if(($Scene -eq 'pan' -and $Probe -eq 'chat') -or $Scene -in 'unlock','ai','decision','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','math','mention','attachments','models','stream','live','grade','queue','recovery'){$file=Join-Path $project 'exercise.md';Set-Content $file '# 练习' -Encoding utf8NoBOM}
     if($Scene -eq 'pan' -and $Probe -eq 'wide'){
         $file=Join-Path $project 'wide.md'
         Set-Content $file @('# 横向测试','','~~~rust',('let abc = "' + ('abcdefghijklmnopqrstuvwxyz' * 9) + '";'),'~~~','','正文保持原位。') -Encoding utf8NoBOM
@@ -2271,7 +2276,12 @@ try{
         Save-Frame confirm
         Send-WindowClick 767 163
     }
-    if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
+    # The timing build also creates and imports the reading fixture. The normal
+# debug executable may have been built without the Direct3D capture feature.
+if($Scene -eq 'reading' -and $fixture.EndsWith('reading-measure') -and $Probe -in 'measure','import'){
+    $exe=Join-Path $root 'target/debug/texeed-profile-current.exe'
+}
+if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame "$Probe-instant"
         foreach($k in 1..22){
             Send-WindowClick 1080 739
@@ -3235,6 +3245,19 @@ try{
             Write-Output 'Verified wrapped TeX, full selection, references and jump.'
         }
     }
+    if($Scene -eq 'unlock' -and $Restore){
+        foreach($field in @(@('text',795,244),@('reason',466,302),@('radio',357,380),@('check',358,409),@('file',395,441))){
+            $name,$x,$y=$field
+            Send-WindowClick $x $y
+            Save-Frame $name
+            Send-WindowKey 27
+            Save-Frame "$name-closed"
+        }
+        Send-WindowKey 32
+        Save-Frame action
+        Send-WindowKey 13
+        Save-Frame reopened
+    }
     if($Scene -eq 'sections' -and $Restore){
         function Save-Heading([string]$Frame){
             Send-Pointer 0x200 0 166 422
@@ -3923,7 +3946,19 @@ try{
         Save-Frame 'submitted'
         Send-WindowClick 786 285
         Save-Frame 'unlock'
-        Send-WindowClick 755 361
+        Send-WindowKey 9
+        Save-Frame 'unlockFocus'
+        Send-WindowKey 27
+        Save-Frame 'unlockDismissed'
+        if($LightTheme){
+            Send-WindowKey 9
+            Save-Frame 'unlockAgain'
+            Send-WindowKey 13
+        }else{
+            Send-WindowClick 778 332
+            Save-Frame 'unlockCheck'
+            Send-WindowClick 874 370
+        }
         Save-Frame 'unlocked'
         Send-WindowClick 839 285
         Send-ChatText '1'
@@ -4703,6 +4738,11 @@ if($Scene -eq 'ai' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI request or database mismatch"}
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false
+    Compare-Region submitted unlock .647 .405 .123 .031 $false
+    Compare-Region submitted unlockDismissed .647 .405 .123 .031
+    Compare-Region submitted unlocked .282 .55 .37 .19
+    if($LightTheme){Compare-Region unlockDismissed unlockAgain .647 .405 .123 .031 $false}
+    else{Compare-Region unlockDismissed unlockCheck .647 .47 .123 .028 $false}
     Compare-Region submitted unlocked 0.635 0.345 0.13 0.11 $false
     if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
     & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -Probe $Probe -LightTheme:$LightTheme
@@ -4756,7 +4796,7 @@ if($Scene -eq 'annotate'){
         }finally{$bitmap.Dispose();$stream.Dispose()}
     }
 }
-if($Scene -in 'fold','sections','paste','rewrite','revise','marks','branch','notes','math' -and !$Restore){
+if($Scene -in 'unlock','fold','sections','paste','rewrite','revise','marks','branch','notes','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
     $layout=Get-Content $file -Raw|ConvertFrom-Json
@@ -4828,6 +4868,24 @@ f'(x)&=2x
     if($Scene -in 'paste','revise','marks','branch','notes'){
         $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
+    }
+    if($Scene -eq 'unlock'){
+        $answer=@"
+| 题 | 输入 |
+|---|---|
+| 1 | {{text:answer}} |
+
+{{textarea:reason}}
+
+{{radio:choice:yes:是}}
+
+{{checkbox:check:选择}}
+
+{{file:file:上传资料}}
+"@
+        $values=@{'text:answer'='42';'textarea:reason'='原来的解答';'radio:choice'='yes';'checkbox:check'='true'}
+        $turns=@(@{Id='t1';Question='题目';Answer=$answer;texeedFormProtocolVersion=1},
+            @{Id='t2';Question='提交填写的答案';Answer='收到。';texeedFormSubmissionsV1=@(@{TurnId='t1';Values=$values})})
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
     if($Scene -eq 'paste' -and $Probe -eq 'photo'){$chat.Draft=''}
@@ -4999,6 +5057,19 @@ f'(x)&=2x
                 @($lines -match "math glyphs display=false ok=true").Count -ne 7 -or
                 @($lines -match "math glyphs display=false ok=false").Count -ne 1){throw "Unexpected math jobs $lines"}
         }
+        return
+    }
+    if($Scene -eq 'unlock'){
+        & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme
+        foreach($target in @(@('text',778,267),@('reason',356,363),@('radio',356,394),@('check',356,425),@('file',356,460))){
+            $name,$x,$y=$target
+            Compare-Region $name "$name-closed" ($x/1200) ($y/760) 0.119 0.034 $false
+            Compare-Region restored "$name-closed" ($x/1200) ($y/760) 0.119 0.034
+            Compare-Region restored $name .282 .68 .45 .042
+        }
+        Compare-Region file-closed action 0.297 0.606 0.115 0.034 $false
+        Compare-Region restored reopened 0.283 0.68 0.45 0.042
+        Compare-Region restored reopened 0.286 0.49 0.08 0.066 $false
         return
     }
     if($Scene -eq 'sections'){

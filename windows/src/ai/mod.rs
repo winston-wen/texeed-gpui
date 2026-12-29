@@ -33,6 +33,7 @@ mod store;
 mod transport;
 mod turn;
 mod typography;
+mod unlock;
 mod view;
 
 use super::*;
@@ -80,7 +81,8 @@ struct Chat {
     _subscription: Subscription,
     rows: Vec<Row>,
     viewport: reading::Reading,
-    unlock: Option<usize>,
+    lock_focus: Option<(usize, (usize, usize))>,
+    unlock: Option<unlock::Prompt>,
     pending: Option<(usize, String)>,
     status: String,
     reading: usize,
@@ -94,6 +96,7 @@ struct Row {
     form: Schema,
     retry: Option<FocusHandle>,
     fold: [FocusHandle; 3],
+    locks: HashMap<(usize, usize), unlock::Gate>,
     fields: HashMap<(usize, usize), (Field, Subscription)>,
 }
 enum Field {
@@ -260,7 +263,7 @@ impl Row {
         refresh_files(&mut form, b.header(i), turn);
         let mut fields = HashMap::new();
         for (s, segment) in form.segments.iter().enumerate() {
-            if form.locked || segment.frozen.is_some() {
+            if segment.frozen.is_some() {
                 continue;
             }
             for c in &segment.controls {
@@ -298,6 +301,7 @@ impl Row {
                 fields.insert(slot, pair);
             }
         }
+        let locks = unlock::gates(&form, &fields, i, n, w, cx);
         let retry = send::can_retry(turns, n).then(|| cx.focus_handle());
         Self {
             live: live::Preview::default(),
@@ -309,6 +313,7 @@ impl Row {
             ),
             form,
             fields,
+            locks,
             fold: std::array::from_fn(|_| cx.focus_handle()),
             retry,
         }
@@ -335,6 +340,7 @@ impl Workspace {
         {
             let item = folding::visible(&chat.viewport.items, n);
             chat.viewport.list.remeasure_items(item..item + 1);
+            self.resume_unlock(i, n, cx);
             cx.notify()
         }
     }
@@ -436,6 +442,7 @@ impl Workspace {
                 _subscription: sub,
                 viewport: reading::Reading::new(b, i, &rows, cx)?,
                 rows,
+                lock_focus: None,
                 unlock: None,
                 pending: None,
                 status: String::new(),
@@ -505,7 +512,9 @@ impl Workspace {
     }
     fn rebuild_row(&mut self, i: usize, n: usize, w: &mut Window, cx: &mut Context<Self>) {
         let chat = self.ai.chats.get_mut(&i).unwrap();
-        chat.unlock = None;
+        if chat.unlock.as_ref().is_some_and(|u| u.turn == n) {
+            chat.unlock = None;
+        }
         let row = Row::new(i, n, self.ai.book.as_ref().unwrap(), w, cx);
         if n == chat.rows.len() {
             let count = chat.viewport.items.len();
@@ -521,21 +530,6 @@ impl Workspace {
             s.refresh(self.ai.book.as_ref().unwrap().turns(i), cx)
         }
         cx.notify()
-    }
-    fn reopen_form(&mut self, i: usize, n: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let b = self.ai.book.as_mut().unwrap();
-        let turns = b.turns(i);
-        let marker =
-            form::latest(turns, text(&turns[n]["Id"])).map_or(json!(""), |(t, _)| t["Id"].clone());
-        let turn = &mut b.edit_turns(i)[n];
-        turn[form::REOPEN] = marker;
-        for (k, v) in &self.ai.chats[&i].rows[n].form.values {
-            if turn[DRAFT][k].is_null() {
-                turn[DRAFT][k] = json!(v)
-            }
-        }
-        self.rebuild_row(i, n, w, cx);
-        self.save_chat_later(cx);
     }
     fn toggle_attachment(&mut self, i: usize, idx: usize, on: bool, cx: &mut Context<Self>) {
         let b = self.ai.book.as_mut().unwrap();

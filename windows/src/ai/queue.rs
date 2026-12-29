@@ -33,6 +33,14 @@ fn checked(q: &Value) -> Result<Value> {
     );
     Ok(q.clone())
 }
+pub(super) fn pause_for_answers(q: &mut Value) -> Result<bool> {
+    if q["Paused"] == true || !visible(q).any(pending) {
+        return Ok(false);
+    }
+    checked(q)?;
+    pause(q, "题目已解锁，请填写后决定是否继续排队。");
+    Ok(true)
+}
 fn pause(q: &mut Value, reason: &str) {
     q["Paused"] = json!(true);
     q["PauseReason"] = json!(reason)

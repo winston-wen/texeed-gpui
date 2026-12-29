@@ -89,6 +89,9 @@ impl Equations {
             .filter(|t| t.formula.as_ref().is_some_and(|f| !f.display))
             .map(|t| t.original.as_str())
     }
+    pub fn pending(&self, cx: &App) -> bool {
+        cache::pending(&self.data.target, cx)
+    }
     pub fn owns(&self, identity: &Arc<()>) -> bool {
         Arc::ptr_eq(&self.data.target.identity, identity)
     }

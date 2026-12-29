@@ -28,6 +28,7 @@ try {
         & "$PSScriptRoot/test-window.ps1" -Scene keyboard -WaitMs 1800 -Probe hints | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene title -WaitMs 1800 -Probe themes | Format-List
         foreach($light in $false,$true){
+            & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene narrow -Probe focus -WaitMs 1600 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene corners -WaitMs 2200 -LightTheme:$light |Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene stream -Probe crash -WaitMs 1800 -LightTheme:$light | Format-List
