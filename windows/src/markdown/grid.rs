@@ -3,6 +3,7 @@
 use super::edit::{Edit, change, edit};
 use super::*;
 
+mod boundary;
 mod drag;
 mod html;
 mod range;
@@ -121,27 +122,35 @@ impl Page {
         if m.shift && !m.alt && matches!(k, "left" | "right" | "up" | "down") {
             let back = matches!(k, "left" | "up");
             let vertical = matches!(k, "up" | "down");
-            let step_count = if vertical { cells[0].len() } else { 1 } as isize;
             let mut head = at;
-            if !vertical && (if back { at > cell.start } else { at < cell.end }) {
+            if vertical && let Some(next) = self.next_visual_line(at, back) {
+                head = next;
+            } else if !vertical && (if back { at > cell.start } else { at < cell.end }) {
                 head = cell.start + step(&self.text[cell.clone()], at - cell.start, back, m.control)
             } else if let Some(next) = idx
-                .checked_add_signed(if back { -step_count } else { step_count })
+                .checked_add_signed(if back { -1 } else { 1 })
                 .and_then(|i| ranges.get(i))
             {
                 head = if back { next.end } else { next.start };
                 if vertical {
-                    let lines = self.geometry.runs.borrow();
-                    if let Some(x) = lines
-                        .iter()
-                        .find(|l| l.range == *cell)
-                        .and_then(|l| l.layout.position_for_index(l.index(at)))
-                        .map(|p| p.x)
-                        && let Some(line) = lines.iter().find(|l| l.range == **next)
-                    {
-                        head = line.offset(point(x, line.layout.bounds().center().y))
-                    }
+                    head = self.vertical_entry(at, next, back).unwrap_or(head)
                 }
+            } else if let Some(edge) = boundary::prose_edge(&self.doc, &self.text, lines, back) {
+                let returning = if back {
+                    anchor < self.doc.lines[lines.start].start
+                } else {
+                    anchor > self.doc.lines[lines.end - 1].end
+                };
+                head = if vertical && returning {
+                    self.grid_entry.get().unwrap_or(edge)
+                } else if vertical {
+                    let i = self.doc.line_at(edge);
+                    self.vertical_entry(at, &self.doc.lines[i], back)
+                        .unwrap_or(edge)
+                        .max(self.doc.start_of_content(&self.text, i))
+                } else {
+                    edge
+                };
             }
             self.cell = Some(head);
             self.select(editor, anchor, head, w, cx);
@@ -359,6 +368,14 @@ impl Geometry {
         let Some((doc, source)) = &self.table_source else {
             return false;
         };
+        if let Some(combined) = boundary::Boundary::new(doc, source, sel.clone()) {
+            if e.value() == *source
+                && let Some(op) = combined.replace(source, s)
+            {
+                edit(editor, op, w, cx)
+            }
+            return true;
+        }
         if doc.table(sel.start).is_none_or(|rows| {
             rows.iter()
                 .flatten()

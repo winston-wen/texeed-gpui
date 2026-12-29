@@ -1,4 +1,4 @@
-param([ValidateSet('invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('spanselect','invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -15,7 +15,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -191,7 +191,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('spanselect','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -490,6 +490,12 @@ Next paragraph
         $prefix="上文$nl$nl"
         $rest=@('已有正文','','中间正文','',$marker,'existing',$marker,'','末段') -join $nl
         [IO.File]::WriteAllText($file,$prefix+$rest)
+    }
+    if($Scene -eq 'spanselect'){
+        $file=Join-Path $project 'span.md'
+        Set-Content "$fixture/cells-test" 'span'
+        $original=@('Intro','','| Head1 | Head2 | Head3 |','| --- | --- | --- |','| Golf seven | Hotel eight | India nine |','','End') -join "`n"
+        if(!$Restore){Set-Content $file $original -Encoding utf8NoBOM -NoNewline}
     }
     if($Scene -in 'cells','celltools'){
         $file=Join-Path $project 'cells.md'
@@ -2324,6 +2330,99 @@ try{
         $sourceSaved=$true
         $want=@('第一段','','| 城市 | 春 |','| :--- | ---: |','|  |  |','| 北京 | 1 |','| 西安 | 3 |','| 上海 | 5 |')+$original[7..15]
         if(((Get-Content $file) -join '|') -cne ($want -join '|')){throw 'Resize or row insertion changed unexpected fields'}
+    }
+    if($Scene -eq 'spanselect'){
+        function Get-Span([string]$name){
+            Save-Frame $name
+            Send-WindowKey 123
+            $value=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $value|ConvertTo-Json|Set-Content "$fixture/$name.json"
+            $value
+        }
+        function Assert-SpanCopy([string]$expected){
+            Set-Content "$fixture/grid.txt" "unset"
+            Send-WindowKey 114
+            $got=Get-Content "$fixture/grid.txt" -Raw
+            if($got -cne $expected){throw "Expected '$expected' got '$got'"}
+        }
+        function Assert-SpanText([string]$name,[string]$wanted){
+            $value=Get-Span $name
+            if($value.text -cne $wanted){throw "$name expected '$wanted' got '$($value.text)'"}
+        }
+        if($Restore){
+            Assert-SpanText reopened 'Intr合nd'
+            $sourceSaved=$true
+        }else{
+        Assert-SpanText original $original
+        Send-Drag 364 100 632 161 first
+        Assert-SpanCopy "o`r`nHead1`tH"
+        Send-WindowKey 46
+        Assert-SpanText deleted ($original.Replace('Intro','Intr').Replace('Head1 | Head2',' | ead2'))
+        Send-WindowKey 116
+        Assert-SpanText undo $original
+        Send-Drag 344 254 933 198 back
+        Assert-SpanCopy "nine`r`nE"
+        Send-ChatText '乙'
+        Assert-SpanText typed ($original.Replace('India nine','India 乙').Replace('End','nd'))
+        Send-WindowKey 116
+        Assert-SpanText undoTyped $original
+        Send-WindowClick 357 100
+        Send-WindowKey 35
+        Send-WindowKey 113
+        Send-WindowKey 113
+        Assert-SpanCopy "`r`nH"
+        Save-Frame shifted
+        Send-WindowKey 115
+        Send-WindowKey 115
+        $f=Get-Span shrunk
+        if($f.cursor -ne 5 -or $f.selection.start -ne 5){throw 'Failed to retract preceding paragraph'}
+        Send-WindowClick 344 254
+        Send-WindowKey 115
+        Send-WindowKey 115
+        Assert-SpanCopy "India nine`r`nE"
+        Send-WindowKey 115
+        Send-WindowKey 126
+        Assert-SpanCopy "eight`tIndia nine`r`nE"
+        Save-Frame words
+        Set-Content "$fixture/grid.txt" 'unset'
+        Send-WindowKey 128
+        Assert-SpanText cut ($original.Replace('Hotel eight | India nine','Hotel  | ').Replace('End','nd'))
+        if((Get-Content "$fixture/grid.txt" -Raw) -cne "eight`tIndia nine`r`nE"){throw 'Wrong clipped fields'}
+        Send-WindowKey 116
+        Assert-SpanText uncut $original
+        Send-Drag 632 161 364 100 outOfHeader
+        Assert-SpanCopy "o`r`nHead1`tH"
+        Send-Drag 933 198 344 254 outOfLast
+        Assert-SpanCopy "nine`r`nE"
+        Send-WindowClick 357 100
+        Send-WindowKey 35
+        Send-WindowKey 125
+        $v=Get-Span vertical
+        Send-WindowKey 125
+        Assert-SpanCopy "`r`nHead1`t"
+        Send-WindowKey 124
+        $r=Get-Span retracted
+        if($v.cursor -le 10 -or $v.cursor -ne $r.cursor){throw "Vertical reversal at $($v.cursor) to $($r.cursor)"}
+        Send-WindowKey 124
+        $r=Get-Span outside
+        if($r.cursor -ne 5 -or $r.selection.start -ne 5){throw 'Vertical retraction missed prose anchor'}
+        Send-Drag 344 254 364 100 backwards
+        $full="o`r`nHead1`tHead2`tHead3`r`nGolf seven`tHotel eight`tIndia nine`r`nE"
+        Assert-SpanCopy $full
+        Set-Content "$fixture/grid.txt" "甲`r`n乙" -NoNewline
+        Send-WindowKey 119
+        Assert-SpanText multiline "Intr甲`n乙nd"
+        Send-WindowKey 116
+        Assert-SpanText restored $original
+        Send-Drag 364 100 344 254 whole
+        Assert-SpanCopy $full
+        Send-ChatText '合'
+        Assert-SpanText finished 'Intr合nd'
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 670
+        if((Get-Content $file -Raw) -cne 'Intr合nd'){throw 'Wrong saved document'}
+        $sourceSaved=$true
+        }
     }
     if($Scene -eq 'cells'){
         if($Probe -eq 'keys'){
@@ -4895,7 +4994,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'replace','sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'spanselect','replace','sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}
@@ -4911,6 +5010,9 @@ if($simulateCrash){
     return
 }
 if($proc.ExitCode -ne 0){throw "TeXeed exited $($proc.ExitCode)"}
+if($Scene -eq 'spanselect' -and !$Restore){
+    & $PSCommandPath -Scene spanselect -WaitMs 1900 -LightTheme:$LightTheme -Restore $state
+}
 if($Scene -eq 'instant'){
     $actual=Get-Content $file -Raw
     foreach($expected in '今天开插入始**写作**','| 甲 | 170 |','| 乙改 | 第一行<br />第二行 |','结尾。继续','另起一段'){

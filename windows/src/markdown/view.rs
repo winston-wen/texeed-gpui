@@ -825,6 +825,8 @@ impl Workspace {
                             };
                             t.sequence.stop(&t.editor, cx);
                             page.cell = cell.then_some(pos);
+                            page.grid_x.set(None);
+                            page.grid_entry.set(None);
                             let mut anchor = if e.modifiers.shift {
                                 let editor = t.editor.read(cx);
                                 let range = editor.selected_range();
@@ -834,6 +836,7 @@ impl Workspace {
                                     range.start
                                 };
                                 if cell
+                                    && page.bridge(start, pos).is_none()
                                     && !page
                                         .doc
                                         .table(pos)
@@ -893,16 +896,17 @@ impl Workspace {
                         if let Some(anchor) = page.drag
                             && let Some((pos, _)) = page.geometry.nearest(e.position)
                         {
-                            if page.cell.is_some() {
-                                let Some(cells) = page.doc.table(anchor) else {
-                                    return;
-                                };
-                                if grid::address(cells, pos).is_none()
-                                    || cells.iter().any(|r| r.len() != cells[0].len())
+                            if let Some(cells) = page.doc.table(anchor) {
+                                if cells.iter().any(|r| r.len() != cells[0].len())
+                                    || (grid::address(cells, pos).is_none()
+                                        && page.bridge(anchor, pos).is_none())
                                 {
                                     return;
                                 }
-                                page.cell = Some(pos);
+                            } else if page.doc.table(pos).is_some()
+                                && page.bridge(anchor, pos).is_none()
+                            {
+                                return;
                             }
                             page.select(&t.editor, anchor, pos, w, cx);
                             cx.notify()

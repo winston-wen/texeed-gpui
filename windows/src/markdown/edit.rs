@@ -269,6 +269,9 @@ impl Page {
             return false;
         }
         let at = e.cursor();
+        if self.boundary_key(editor, key, w, cx) {
+            return true;
+        }
         if self.cell.is_some() && self.grid_key(editor, key, w, cx) {
             return true;
         }

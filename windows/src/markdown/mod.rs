@@ -130,6 +130,8 @@ pub(crate) struct Page {
     list: ListState,
     geometry: Geometry,
     cell: Option<usize>,
+    grid_x: Cell<Option<Pixels>>,
+    grid_entry: Cell<Option<usize>>,
     drag: Option<usize>,
     moving: Option<grid::Drag>,
     show_caret: bool,
@@ -155,6 +157,8 @@ impl Page {
             focus: None,
             geometry,
             cell: None,
+            grid_x: Cell::default(),
+            grid_entry: Cell::default(),
             drag: None,
             moving: None,
             show_caret: true,
@@ -236,6 +240,8 @@ impl Page {
         }
         self.note = None;
         self.text = text;
+        self.grid_x.set(None);
+        self.grid_entry.set(None);
         self.moving = None;
         self.epoch = Arc::new(());
         self.edited = Some(std::time::Instant::now());
@@ -329,6 +335,15 @@ impl Page {
         cx: &mut App,
     ) {
         self.geometry.outside.set(None);
+        if anchor != head {
+            self.cell = self
+                .doc
+                .table(head)
+                .and_then(|rows| grid::address(rows, head).map(|_| head))
+                .or_else(|| self.bridge(anchor, head));
+        } else if self.doc.table(head).is_none() {
+            self.cell = None;
+        }
         e.update(cx, |editor, cx| {
             editor.focus(w, cx);
             editor.set_selected_range_with_direction(

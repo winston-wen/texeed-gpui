@@ -153,6 +153,12 @@ if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11"|"f13"|"f14") && std::path::Path::ne
     cx.stop_propagation();
     return
 }
+if matches!(k,"f13"|"f14"|"f15"|"f16"|"f17") && std::path::Path::new("cells-test").is_file(){
+    let shortcut=match k {"f13"=>"shift-up","f14"=>"shift-down","f15"=>"ctrl-shift-left","f16"=>"ctrl-shift-right",_=>"ctrl-x"};
+    w.defer(cx,move |w,cx|{w.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(),cx);});
+    cx.stop_propagation();
+    return
+}
 if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11") && std::path::Path::new("cells-test").is_file(){
     if k=="f3"||k=="f8"{
         if self.current().is_some_and(|t|t.editing_cell()) {

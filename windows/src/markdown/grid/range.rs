@@ -6,7 +6,7 @@ use ::markdown::mdast::Node;
 pub(super) struct Span<'a> {
     sel: Range<usize>,
     table: Range<usize>,
-    fields: Vec<&'a Range<usize>>,
+    rows: &'a [Vec<Range<usize>>],
     first: usize,
     last: usize,
     cols: usize,
@@ -84,8 +84,16 @@ impl<'a> Span<'a> {
             return None;
         };
         let cols = cells.first()?.len();
-        let fields = cells.iter().flatten().collect::<Vec<_>>();
-        let find = |pos| fields.iter().position(|r| r.start <= pos && pos <= r.end);
+        // The document already owns the row-major grid. Keep a borrowed view
+        // instead of allocating another list during every pointer move.
+        let find = |pos| {
+            let row = cells.partition_point(|r| r.last().is_some_and(|f| f.end < pos));
+            let col = cells
+                .get(row)?
+                .iter()
+                .position(|r| r.start <= pos && pos <= r.end)?;
+            Some(row * cols + col)
+        };
         let first = find(sel.start)?;
         let last = find(sel.end)?;
         if last < first || cells.iter().any(|r| r.len() != cols) {
@@ -96,15 +104,18 @@ impl<'a> Span<'a> {
             last,
             sel,
             cols,
-            fields,
+            rows: cells,
             table: doc.lines[lines.start].start..doc.lines[lines.end - 1].end,
         })
+    }
+    fn field(&self, i: usize) -> &Range<usize> {
+        &self.rows[i / self.cols][i % self.cols]
     }
     pub(super) fn multiple(&self) -> bool {
         self.first != self.last
     }
     fn part(&self, i: usize) -> Range<usize> {
-        self.fields[i].start.max(self.sel.start)..self.fields[i].end.min(self.sel.end)
+        self.field(i).start.max(self.sel.start)..self.field(i).end.min(self.sel.end)
     }
     pub(super) fn copy(&self, text: &str) -> (String, Option<String>) {
         let mut plain = String::new();
@@ -148,7 +159,7 @@ impl<'a> Span<'a> {
         let mut out = String::new();
         let mut pos = self.table.start;
         for (&i, v) in patches {
-            let f = self.fields[i];
+            let f = self.field(i);
             out.push_str(text.get(pos..f.start)?);
             out.push_str(v);
             pos = f.end
@@ -156,14 +167,13 @@ impl<'a> Span<'a> {
         out.push_str(&text[pos..self.table.end]);
         let doc = Document::parse(&out);
         let rows = doc.table(0)?;
-        if rows.len() != self.fields.len() / self.cols || rows.iter().any(|r| r.len() != self.cols)
-        {
+        if rows.len() != self.rows.len() || rows.iter().any(|r| r.len() != self.cols) {
             return None;
         }
         for (i, r) in rows.iter().flatten().enumerate() {
             let expected = patches
                 .get(&i)
-                .map_or(&text[self.fields[i].clone()], |s| s.trim());
+                .map_or(&text[self.field(i).clone()], |s| s.trim());
             if out[r.clone()] != *expected {
                 return None;
             }
@@ -187,8 +197,8 @@ impl<'a> Span<'a> {
         grid: Option<&[Vec<String>]>,
     ) -> Option<Edit> {
         let mut changes = std::collections::BTreeMap::new();
-        let left = self.fields[self.first];
-        let right = self.fields[self.last];
+        let left = self.field(self.first);
+        let right = self.field(self.last);
         let (mut a, mut b) = (self.sel.start - left.start, self.sel.end - right.start);
         let (mut close, mut open) = (String::new(), String::new());
         if self.multiple() {
@@ -217,7 +227,7 @@ impl<'a> Span<'a> {
             let c = self.first % self.cols;
             for (i, row) in rows
                 .iter()
-                .take((self.fields.len() - self.first).div_ceil(self.cols))
+                .take((self.rows.len() * self.cols - self.first).div_ceil(self.cols))
                 .enumerate()
             {
                 for (j, entry) in row.iter().take(self.cols - c).enumerate() {
@@ -227,7 +237,7 @@ impl<'a> Span<'a> {
                     }
                     let old = changes
                         .get(&k)
-                        .map_or(&text[self.fields[k].clone()], |s| s.as_str());
+                        .map_or(&text[self.field(k).clone()], |s| s.as_str());
                     let insert = cell_input(entry, "");
                     caret = insert.trim_start().len();
                     focus = k;
@@ -247,7 +257,7 @@ impl<'a> Span<'a> {
         let mut start = 0;
         let mut end = 0;
         for i in self.first..=self.last {
-            let field = self.fields[i];
+            let field = self.field(i);
             let r = self.part(i);
             let s = &text[field.clone()];
             let mut a = r.start - field.start;
