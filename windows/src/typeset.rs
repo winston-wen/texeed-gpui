@@ -405,13 +405,7 @@ impl Workspace {
                 .tabs
                 .iter()
                 .position(|t| t.editor.read(cx).focus_handle(cx).contains_focused(w, cx))
-                .or_else(|| {
-                    self.last_source().filter(|&i| {
-                        self.layout
-                            .owner(Key::Source(i))
-                            .is_some_and(|(_, g)| g.active == Key::Source(i))
-                    })
-                })
+                .or_else(|| self.editor_index())
             && (self.primary_entry().is_none() || storage::markdown(&self.tabs[i].doc.path))
         {
             self.save_sources(SaveScope::Document(i), cx)?;

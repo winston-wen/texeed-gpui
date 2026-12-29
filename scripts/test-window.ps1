@@ -814,11 +814,43 @@ try{
         Send-ChatText ' draft'
         Save-Frame note
         if($Probe -eq 'mixed'){
-            Set-Content "$fixture/mixed-test" 'ctrl-enter'
+            if(Test-Path "$fixture/mixed-test"){Remove-Item -LiteralPath "$fixture/mixed-test"}
+            Set-Content "$fixture/replace-test" 'ctrl-h'
+            Send-WindowClick 77 20
+            Save-Frame documentFile
+            Send-WindowKey 27
+            Send-WindowClick 145 20
+            Save-Frame documentEdit
+            Send-WindowKey 27
+            Send-WindowClick 815 56
+            Send-WindowClick 77 20
+            Save-Frame previewFile
+            Send-WindowKey 27
+            Send-WindowClick 145 20
+            Save-Frame previewEdit
+            Send-WindowKey 27
             Send-WindowKey 121
             Start-Sleep -Milliseconds 510
             Save-Frame onlyMarkdown
             if((Get-Content "$project/note.md" -Raw) -cne 'Private draft' -or (Get-Content $file -First 1).Contains('% Main')){throw 'Save did not isolate the Markdown draft'}
+            Send-WindowKey 119
+            Start-Sleep -Milliseconds 450
+            Save-Frame replaceVisible
+            Send-WindowKey 123
+            $edited=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            if(!$edited.search.open -or $edited.text -cne 'Private draft'){throw "Wrong Ctrl+H target $($edited|ConvertTo-Json -Compress)"}
+            Send-WindowKey 27
+            Remove-Item -LiteralPath "$fixture/replace-test"
+            Set-Content "$fixture/mixed-test" 'ctrl-enter'
+            Send-WindowClick 815 56
+            Send-WindowClick 145 20
+            Send-WindowClick 193 142
+            Save-Frame toggledSource
+            Send-WindowClick 145 20
+            Save-Frame sourceActions
+            Send-WindowClick 190 113
+            Save-Frame toggledInstant
+            Send-WindowKey 35
             Send-ChatText ' extra'
             Send-WindowKey 119
             Start-Sleep -Milliseconds 4650
@@ -1405,7 +1437,7 @@ try{
         Send-WindowKey 114
         Start-Sleep -Milliseconds 410
         $jump=Read-Previews
-        if($jump.status -notmatch '源码已修改'){throw "Old preview accepted for SyncTeX $($jump|ConvertTo-Json -Compress)"}
+        if($jump.status -notmatch 'Markdown 文档在编辑区实时排版'){throw "SyncTeX ignored the visible Markdown editor $($jump|ConvertTo-Json -Compress)"}
         Send-WindowClick 279 20
         Send-WindowClick 279 57
         $fresh=Wait-Previews 2 $both.entries[0].generation 0
@@ -3989,7 +4021,9 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         }
         $questions=if($Probe -eq 'edit'){'budget-edit'}elseif($Restore){'budget-third','budget-work'}else{'budget-start','budget-two'}
         foreach($question in $questions){
-            Send-WindowClick 430 655
+            # The composer includes top padding. Place the caret on the first
+            # line beyond the restored four-character draft, then append.
+            Send-WindowClick 510 667
             Send-ChatText $question
             Send-WindowClick 1160 735
             $until=(Get-Date).AddSeconds(14)
@@ -5244,6 +5278,14 @@ if($Scene -eq 'annotate'){
         }finally{$bitmap.Dispose();$stream.Dispose()}
     }
 }
+if($Scene -eq 'batch' -and $Probe -eq 'mixed'){
+    Compare-Region documentFile previewFile .037 .063 .182 .33
+    Compare-Region documentEdit previewEdit .103 .063 .116 .24
+    Compare-Region previewEdit sourceActions .115 .128 .113 .11 $false
+    # Compare stable glyphs to the left of the blinking insertion caret.
+    Compare-Region note toggledSource .257 .121 .094 .042 $false
+    Compare-Region note toggledInstant .257 .121 .094 .042
+}
 if($Scene -in 'unlock','fold','sections','paste','rewrite','revise','marks','branch','notes','math' -and !$Restore){
     $file=Get-ChildItem "$state/layouts/*.json"|Select-Object -First 1
     $id=$file.BaseName
@@ -5906,7 +5948,9 @@ if($Scene -eq 'pan'){
     $x=if($wide){.5}elseif($Probe -eq 'pdf'){.658}else{.287}
     $y=if($wide){.233}else{.142}
     $width=if($wide){.31}elseif($Probe -eq 'pdf'){.112}else{.188}
-    $height=if($wide){.064}else{.55}
+    # Compare the entire text row above the thumb. The track at y=223 DIP
+    # fades after the last input even when the text has stopped.
+    $height=if($wide){.05}else{.55}
     Compare-Region "$Probe-beforeMiddle" "$Probe-latched" (($cx-19)/1200) (($cy-19)/760) .031 .049 $false
     Compare-Region "$Probe-latched" "$Probe-still" $x $y $width $height
     Compare-Region "$Probe-still" "$Probe-moving" $x $y $width $height $false

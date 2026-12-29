@@ -221,9 +221,10 @@ impl Workspace {
         use self::Panel as P;
         use Cmd::*;
         let r = |label: &str, key: &'static str, cmd| Row::new(label, key, cmd);
-        let md = self
-            .current()
-            .is_some_and(|t| storage::markdown(&t.doc.path));
+        let editor = self
+            .editor_tab()
+            .or_else(|| self.last_source().and_then(|i| self.tabs.get(i)));
+        let md = editor.is_some_and(|t| storage::markdown(&t.doc.path));
         let s = &self.settings;
         match panel {
             P::Top => TITLES
@@ -254,11 +255,9 @@ impl Workspace {
             ],
             P::Group(1) => {
                 let mut rows = vec![r("查找", "Ctrl+F", Find), r("替换", "Ctrl+H", Replace)];
-                let readonly = md
-                    && self
-                        .current()
-                        .is_some_and(|t| t.editor.read(cx).presentation().is_readonly());
-                if !readonly && self.current().is_some_and(|t| t.instant()) {
+                let readonly =
+                    md && editor.is_some_and(|t| t.editor.read(cx).presentation().is_readonly());
+                if !readonly && editor.is_some_and(|t| t.instant()) {
                     rows.push(r("插入表格", "Ctrl+T", Table))
                 }
                 rows.extend([
@@ -266,7 +265,7 @@ impl Workspace {
                         if readonly {
                             "只读预览"
                         } else if md {
-                            if self.current().is_some_and(|t| t.instant()) {
+                            if editor.is_some_and(|t| t.instant()) {
                                 "切换到源码"
                             } else {
                                 "切换到即时编辑"

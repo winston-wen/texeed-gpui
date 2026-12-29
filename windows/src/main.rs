@@ -373,6 +373,12 @@ impl Workspace {
             }
         )
     }
+    fn editor_index(&self) -> Option<usize> {
+        self.layout.visible_editor(self.last_source())
+    }
+    fn editor_tab(&self) -> Option<&Tab> {
+        self.tabs.get(self.editor_index()?)
+    }
     fn current(&self) -> Option<&Tab> {
         self.tabs.get(self.active)
     }
@@ -628,14 +634,25 @@ impl Workspace {
                     })
                 }
             }
-            Cmd::Find | Cmd::Replace | Cmd::Indent | Cmd::Outdent | Cmd::Mode | Cmd::Format => {
-                if let Some(t) = self.current() {
+            Cmd::Find
+            | Cmd::Replace
+            | Cmd::Indent
+            | Cmd::Outdent
+            | Cmd::Mode
+            | Cmd::Format
+            | Cmd::Table => {
+                if let Some(i) = self.editor_index() {
+                    if self.layout.focused != Some(Key::Source(i)) {
+                        self.activate(Key::Source(i), w, cx)
+                    }
+                    let t = &self.tabs[i];
                     if cmd == Cmd::Mode && storage::markdown(&t.doc.path) {
                         self.toggle_markdown(self.active, w, cx);
                         return Ok(());
                     }
                     t.editor.read(cx).focus_handle(cx).focus(w, cx);
                     match cmd {
+                        Cmd::Table => self.insert_table(w, cx),
                         Cmd::Find | Cmd::Replace => self.find_document(cmd == Cmd::Replace, w, cx),
                         Cmd::Format if storage::markdown(&t.doc.path) => (),
                         _ => t
@@ -644,7 +661,6 @@ impl Workspace {
                     }
                 }
             }
-            Cmd::Table => self.insert_table(w, cx),
             Cmd::Ai => self.new_chat(w, cx)?,
             Cmd::Settings => self.options(w, cx),
             Cmd::AiSettings => self.show_ai_settings(w, cx)?,

@@ -262,7 +262,17 @@ impl Workspace {
         if self.building.is_some() {
             return Ok(());
         }
-        let Some(active) = self.current() else {
+        let source = if reverse.is_some() {
+            self.active
+        } else if let Some(i) = self.editor_index() {
+            i
+        } else {
+            if !self.tabs.is_empty() {
+                anyhow::bail!("请先成功编译文档，再定位 PDF。")
+            }
+            return Ok(());
+        };
+        let Some(active) = self.tabs.get(source) else {
             return Ok(());
         };
         if reverse.is_none() && storage::markdown(&active.doc.path) {
@@ -313,7 +323,12 @@ impl Workspace {
                                 .as_ref()
                                 .is_some_and(|pdf| pdf.generation == generation)
                     })
-                    || !this.current().is_some_and(|t| {
+                    || !(if reverse.is_some() {
+                        this.current()
+                    } else {
+                        this.editor_tab()
+                    })
+                    .is_some_and(|t| {
                         t.editor.entity_id() == id && t.editor.read(cx).cursor_position() == anchor
                     })
                 {

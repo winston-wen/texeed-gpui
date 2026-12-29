@@ -319,6 +319,27 @@ impl Layout {
             None
         }
     }
+    // A PDF index identifies a compile entry. It may be unrelated to the
+    // document in the last editor, even in a two-pane layout.
+    pub fn visible_editor(&self, last: Option<usize>) -> Option<usize> {
+        if let Some(Key::Source(i)) = self.focused
+            && self.owner(Key::Source(i))?.1.active == Key::Source(i)
+        {
+            return Some(i);
+        }
+        if let Some(i) = last
+            && self
+                .owner(Key::Source(i))
+                .is_some_and(|(_, g)| g.active == Key::Source(i))
+        {
+            return Some(i);
+        }
+        let (_, group) = self
+            .root
+            .as_ref()?
+            .find(&|g| matches!(g.active, Key::Source(_)))?;
+        Some(group.active.index())
+    }
     pub fn cycle(&self, reverse: bool) -> Option<Key> {
         let (_, g) = self.owner(self.focused?)?;
         let i = g.keys.iter().position(|k| *k == g.active)?;
@@ -505,6 +526,21 @@ mod tests {
     fn drop_on(tree: &mut Layout, key: Key, to: Key, action: Drop) {
         let id = tree.owner(to).unwrap().0.id;
         tree.relocate(key, id, action)
+    }
+    #[test]
+    fn edit_commands_resolve_a_visible_document_independently_of_preview() {
+        let mut tree = pair();
+        assert_eq!(tree.visible_editor(Some(0)), Some(1));
+        tree.select(Preview(0));
+        assert_eq!(tree.visible_editor(Some(0)), Some(1));
+        drop_on(&mut tree, Source(0), Source(1), Drop::Split(Edge::Bottom));
+        tree.select(Preview(1));
+        assert_eq!(tree.visible_editor(Some(0)), Some(0));
+        assert_eq!(tree.visible_editor(Some(1)), Some(1));
+        tree.close(Source(0), Scope::One);
+        assert_eq!(tree.visible_editor(Some(0)), Some(1));
+        tree.close(Source(1), Scope::One);
+        assert_eq!(tree.visible_editor(Some(1)), None);
     }
     #[test]
     fn new_chat_follows_the_focused_group_and_existing_chat_keeps_its_owner() {

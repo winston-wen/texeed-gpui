@@ -244,10 +244,11 @@ impl Workspace {
             return;
         }
         let side = if self.sidebar { self.side } else { 1 };
-        let active = &self.tabs[self.active].doc.path;
+        let index = self.editor_index().unwrap_or(self.active);
+        let active = &self.tabs[index].doc.path;
         let mode = (
             side,
-            (side == 0 && storage::markdown(active)).then_some(self.active),
+            (side == 0 && storage::markdown(active)).then_some(index),
         );
         let index = &mut self.project.index;
         if !index.dirty && index.mode == Some(mode) {
@@ -372,7 +373,7 @@ impl Workspace {
         if !matches!(self.side, 0 | 3) {
             return HashSet::new();
         }
-        let Some(tab) = self.current() else {
+        let Some(tab) = self.editor_tab() else {
             return HashSet::new();
         };
         let range = if let Some(page) = tab.markdown.as_ref().filter(|p| p.instant) {
@@ -427,7 +428,7 @@ impl Workspace {
             r.line + 1
         );
         let current = outline
-            && self.current().is_some_and(|t| {
+            && self.editor_tab().is_some_and(|t| {
                 tree.owner(&t.doc.path, t.editor.read(cx).cursor_position().line) == Some(i)
             });
         div()
