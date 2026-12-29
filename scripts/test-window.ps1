@@ -733,6 +733,23 @@ try{
         Send-WindowKey 35
         Send-ChatText ' draft'
         Save-Frame note
+        if($Probe -eq 'mixed'){
+            Set-Content "$fixture/mixed-test" 'ctrl-enter'
+            Send-WindowKey 121
+            Start-Sleep -Milliseconds 510
+            Save-Frame onlyMarkdown
+            if((Get-Content "$project/note.md" -Raw) -cne 'Private draft' -or (Get-Content $file -First 1).Contains('% Main')){throw 'Save did not isolate the Markdown draft'}
+            Send-ChatText ' extra'
+            Send-WindowKey 119
+            Start-Sleep -Milliseconds 4650
+            Save-Frame fromMarkdown
+            if(!(Get-Content $file -First 1).EndsWith('% Main')){throw 'Ctrl+Enter in Markdown did not compile the TeX project'}
+            if((Get-Content "$project/note.md" -Raw) -cne 'Private draft'){throw 'Unrelated Markdown leaked into the build'}
+            Send-WindowKey 121
+            Start-Sleep -Milliseconds 510
+            if((Get-Content "$project/note.md" -Raw) -cne 'Private draft extra'){throw 'Markdown lost focus during typesetting'}
+            $sourceSaved=$true
+        }else{
         Send-WindowClick 115 298
         Send-WindowClick 399 92
         Send-WindowKey 35
@@ -754,6 +771,7 @@ try{
         Save-Frame saved
         if((Get-Content "$project/note.md" -Raw) -cne 'Private draft'){throw 'Missing independent Markdown edit'}
         $sourceSaved=$true
+        }
     }
     if($Scene -eq 'reload'){
         function Snapshot-Disk([string]$frame){
@@ -2933,6 +2951,9 @@ try{
     if($Scene -eq 'history' -and $Restore -and !$Probe){
         Send-WindowClick 422 20
         Save-Frame 'menu'
+        Send-Pointer 0x200 0 432 118
+        Start-Sleep -Milliseconds 1450
+        Save-Frame recentHint
         Send-WindowKey 35
         Send-WindowKey 13
         Save-Frame 'library'
@@ -3794,7 +3815,21 @@ try{
         Send-WindowClick 497 87
         Save-Frame chosen
     }
-    if($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
+    if($Scene -eq 'keyboard' -and $Probe -eq 'hints'){
+        Send-WindowClick 279 20
+        Save-Frame typesetting
+        Send-Pointer 0x200 0 319 178
+        Start-Sleep -Milliseconds 1450
+        Save-Frame liveHint
+        Send-WindowKey 27
+        Send-WindowClick 55 20
+        Send-Pointer 0x200 0 101 141
+        Start-Sleep -Milliseconds 460
+        Save-Frame list
+        Send-Pointer 0x200 0 369 143
+        Start-Sleep -Milliseconds 1450
+        Save-Frame pathHint
+    }elseif($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
     if($Scene -eq 'light'){Send-WindowClick 55 668;Save-Frame 'selection';Send-WindowClick 198 672;Save-Frame 'removed'}
     if($Scene -eq 'editing'){[void][WindowCheck]::PostMessage($hwnd,0x102,37,1);Start-Sleep -Milliseconds 400;Save-Frame 'edited';Start-Sleep -Milliseconds 4000;Save-Frame 'failure';if(!(Get-Content -LiteralPath $file -First 1).StartsWith('%')){throw 'Live save missing'}}
     [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($foregroundBefore -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
@@ -3831,7 +3866,7 @@ if($Scene -eq 'instant'){
 }
 $settings=Get-Content "$state/settings.json" -Raw | ConvertFrom-Json
 if($Scene -eq 'title' -and $Probe -ne 'themes' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme cascade did not change the theme'}
-if($Scene -eq 'keyboard' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme did not change'}
+if($Scene -eq 'keyboard' -and $Probe -ne 'hints' -and $settings.ThemeId -ne 'github-light-default'){throw 'Theme did not change'}
 if($Scene -eq 'light' -and $settings.RecentProjects.Count -ne 0){throw 'Recent items not removed'}
 
 # Compare the actual PDF viewport rather than the page field or the scrollbar.
@@ -3871,6 +3906,10 @@ function Get-PreviewPixels([string]$Name,[double]$X=0.638,[double]$Y=0.12,[doubl
             [Convert]::ToHexString([Security.Cryptography.SHA256]::HashData($stream.ToArray()))
         }finally{$crop.Dispose();$stream.Dispose()}
     }finally{$image.Dispose()}
+}
+if($Scene -eq 'keyboard' -and $Probe -eq 'hints'){
+    Compare-Region typesetting liveHint 0.29 0.26 0.11 0.018 $false
+    Compare-Region list pathHint 0.49 0.22 0.16 0.011 $false
 }
 if($Scene -eq 'fullscreen'){
     Compare-Region entered hidden 0.38 0.06 0.24 0.065 $false
@@ -4610,6 +4649,7 @@ if($Scene -eq 'history' -and !$Restore){
     New-Item -ItemType Directory "$state/ai/projects" -Force|Out-Null
     @{ActiveConversationId='c25';Conversations=$chats}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
     & $PSCommandPath -Scene history -WaitMs 900 -Restore $state -LightTheme:$LightTheme
+    Compare-Region menu recentHint 0.42 0.19 0.13 0.038 $false
     Compare-Region library next 0.29 0.21 0.18 0.51 $false
     Compare-Region next search 0.29 0.21 0.18 0.51 $false
     Compare-Region search opened 0.29 0.12 0.44 0.12 $false

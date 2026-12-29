@@ -28,6 +28,11 @@ const key='texeed-demo-rows';
 let rows=JSON.parse(localStorage.getItem(key)||'null')??Array.from({length:25},(_,id)=>({id,title:id?'会话表单练习 '+id:'会话表单'}));
 const save=()=>localStorage.setItem(key,JSON.stringify(rows));save();
 const slot=id=>'texeed-gpui-form-prototype-v1'+(id?'-'+id:'');
+for(const row of rows)if(!row.lastSend&&localStorage.getItem(slot(row.id))){
+  const {lastSend}=JSON.parse(localStorage.getItem(slot(row.id)));
+  if(lastSend)row.lastSend=lastSend;
+}
+save();
 const list=$('ul'),page=$('input[type=number]'),selected=new Set();
 let matches=rows,timer;
 function search(){

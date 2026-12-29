@@ -45,6 +45,9 @@ pub(crate) fn label(version: Option<Version>) -> &'static str {
         _ => "导出 PDF…",
     }
 }
+pub(crate) fn entry_hint(entry: &str, version: Option<Version>) -> String {
+    format!("导出 {entry} 的 PDF{}", note(version))
+}
 pub(crate) fn entry_label(entry: &str, version: Option<Version>) -> String {
     format!(
         "{entry}{}{}",

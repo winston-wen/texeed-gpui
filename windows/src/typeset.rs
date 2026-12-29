@@ -362,6 +362,54 @@ impl Workspace {
             });
         }));
     }
+    // A Markdown tab can belong to a TeX project. Explicit typesetting still
+    // targets its preview entry, while Save belongs to the visible document.
+    fn build_target(&self) -> Option<usize> {
+        self.entry_for(self.active)
+            .or(self.project.active_entry)
+            .or(self.primary_entry())
+    }
+    pub(super) fn live_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
+        if let Some(entry) = self.build_target() {
+            self.live(entry, w, cx)
+        }
+    }
+    pub(super) fn save_or_compile(
+        &mut self,
+        save: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Result<()> {
+        if self.tabs.is_empty() {
+            return Ok(());
+        }
+        if save
+            && let Some(i) = self
+                .tabs
+                .iter()
+                .position(|t| t.editor.read(cx).focus_handle(cx).contains_focused(w, cx))
+                .or_else(|| {
+                    self.last_source().filter(|&i| {
+                        self.layout
+                            .owner(Key::Source(i))
+                            .is_some_and(|(_, g)| g.active == Key::Source(i))
+                    })
+                })
+            && (self.primary_entry().is_none() || storage::markdown(&self.tabs[i].doc.path))
+        {
+            self.save_sources(SaveScope::Document(i), cx)?;
+            w.set_window_title(&self.caption());
+            return Ok(());
+        }
+        let Some(entry) = self.build_target() else {
+            if !save {
+                self.message = "Markdown 文档在编辑区实时排版。".into()
+            }
+            return Ok(());
+        };
+        self.tabs[self.active].timer = None;
+        self.queue_build(entry, w, cx)
+    }
     pub fn queue_build(
         &mut self,
         index: usize,

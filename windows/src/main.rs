@@ -568,7 +568,7 @@ impl Workspace {
                     t.timer = None
                 }
                 if self.settings.live_preview {
-                    self.live(self.active, w, cx)
+                    self.live_project(w, cx)
                 }
             }
             Cmd::New | Cmd::Open | Cmd::Separate => self.choose_document(cmd, w, cx),
@@ -586,19 +586,7 @@ impl Workspace {
                     w.remove_window()
                 }
             }
-            Cmd::Build
-                if self
-                    .current()
-                    .is_some_and(|t| storage::markdown(&t.doc.path)) =>
-            {
-                self.message = "Markdown 文档在编辑区实时排版。".into()
-            }
-            Cmd::Save | Cmd::Build => {
-                if let Some(t) = self.tabs.get_mut(self.active) {
-                    t.timer = None;
-                }
-                self.queue_build(self.active, w, cx)?;
-            }
+            Cmd::Save | Cmd::Build => self.save_or_compile(cmd == Cmd::Save, w, cx)?,
             Cmd::Stop => {
                 self.stop_build();
                 self.message = "编译已取消".into()

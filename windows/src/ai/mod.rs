@@ -147,6 +147,14 @@ impl Session {
         });
         indices
     }
+    pub fn recent_hint(&self, i: usize) -> Option<String> {
+        let row = self.book.as_ref()?.rows().get(i)?;
+        Some(format!(
+            "{}\n最后发送：{}",
+            text(&row["Header"]["Title"]),
+            folding::stamp(&row["Body"]["LastSend"])
+        ))
+    }
     pub fn title(&self, i: usize) -> String {
         let title = text(&self.book.as_ref().unwrap().header(i)["Title"]);
         let mut parts = title.graphemes(true);

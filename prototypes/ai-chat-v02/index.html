@@ -20,6 +20,10 @@ dialog{width:min(700px,92vw);background:var(--bg);color:var(--ink);border:1px so
 dialog::backdrop{background:#14121366}dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
 dialog dd{margin:0 0 12px;font-size:15px;color:var(--muted)}
 header a{float:right;margin-right:14px;color:var(--accent)}footer section{align-items:center}select{appearance:none;background:transparent;border:none;color:var(--ink);font:14px/22px "Microsoft YaHei UI",sans-serif;padding:2px 6px;border-radius:4px}select:hover{background:var(--code)}option{background:var(--bg)}#service{margin-left:auto;color:var(--muted);font-size:12px}
+#recent{float:right;position:relative;margin-right:14px}#recent summary{cursor:pointer}
+#recent nav{position:absolute;z-index:5;right:0;min-width:240px;max-height:60vh;overflow:auto;background:var(--panel);padding:4px;border:1px solid var(--line);border-radius:5px;box-shadow:0 3px 8px #0002}
+#recent a{float:none;display:block;text-decoration:none;color:var(--ink);margin:0;line-height:28px;padding:0 8px;border-radius:4px}
+#recent a:hover,#recent a:focus-visible{background:var(--code);color:var(--accent)}
 header button{float:right;padding:0 8px}#ask{margin-right:14px}
 #find{display:flex;gap:4px;align-items:center;padding:4px 12px;background:var(--panel);border-bottom:1px solid var(--line);font:14px/22px "Microsoft YaHei UI",sans-serif}
 #find input{flex:1;min-width:0;padding:3px 8px;font:inherit;border:1px solid var(--line);border-radius:5px;background:var(--bg)}#find input:focus{outline:1px solid var(--accent);outline-offset:-1px}
@@ -28,7 +32,7 @@ header button{float:right;padding:0 8px}#ask{margin-right:14px}
 #find button:hover{background:var(--code)}
 </style>
 <link rel="stylesheet" href="reading.css">
-<header>TeXeed　/　<span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><button type="button" id="ask">询问下一步</button></header>
+<header>TeXeed　/　<span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>
 <dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
 <div id="find" role="search" hidden><input aria-label="查找问题和回答" placeholder="查找问题和回答"><output>0</output><button aria-label="上一轮">↑</button><button aria-label="下一轮">↓</button></div>
@@ -45,6 +49,31 @@ if(row)document.querySelector('#title').textContent=row.title;
 document.querySelector('header a').href='history.html?open='+id;
 const state=JSON.parse(localStorage.getItem(key)||'null')??{step:0,draft:'',answers:[],saved:[],history:[],ended:false};
 const save=()=>localStorage.setItem(key,JSON.stringify(state));
+function refreshRecent(){
+  const menu=document.getElementById('recent'),nav=menu.querySelector('nav');
+  const items=rows.filter(r=>r.id!==id).concat({id,title:row?.title||'会话表单',lastSend:state.lastSend})
+    .filter(r=>r.lastSend).sort((a,b)=>b.lastSend.at-a.lastSend.at);
+  nav.replaceChildren();menu.hidden=!items.length;
+  const more=document.createElement('details');more.innerHTML='<summary>其他</summary>';
+  const glyphs=new Intl.Segmenter('zh',{granularity:'grapheme'});
+  items.forEach((r,i)=>{
+    const a=document.createElement('a'),parts=Array.from(glyphs.segment(r.title),s=>s.segment);
+    a.textContent=parts.slice(0,15).join('')+(parts.length>15?'…':'');
+    a.title=r.title+'\n最后发送：'+r.lastSend.stamp;a.href='index.html?session='+r.id;
+    (i<5?nav:more).append(a);
+  });
+  if(items.length>5)nav.append(more);
+}
+function markSent(){
+  const now=new Date(),zone=-now.getTimezoneOffset()/60,local=new Date(+now+zone*3600000).toISOString();
+  state.lastSend={at:+now,stamp:local.slice(0,10)+' ('+(zone>=0?'+':'')+zone+') '+local.slice(11,19)};
+  save();
+  const catalog=JSON.parse(localStorage.getItem('texeed-demo-rows')||'null');
+  const entry=catalog?.find(r=>r.id===id);
+  if(entry){entry.lastSend=state.lastSend;localStorage.setItem('texeed-demo-rows',JSON.stringify(catalog))}
+  refreshRecent();
+}
+refreshRecent();
 const reading=document.querySelector('#reading'),chat=document.querySelector('#chat'),draft=chat.querySelector('textarea'),submit=chat.querySelector('button');
 const make=(tag,text,parent)=>{const e=document.createElement(tag);if(text)e.textContent=text;parent.append(e);return e};
 const button=(parent,label,fn)=>{const e=make('button',label,parent);e.type='button';e.onclick=fn;return e};
@@ -182,7 +211,7 @@ chat.onsubmit=e=>{
   }
   if(practice){state.saved.push(structuredClone(values));state.step++}
   state.history.push(state.draft.trim()||'提交填写的答案');
-  draft.value=state.draft='';save();render();reading.scrollTop=reading.scrollHeight
+  draft.value=state.draft='';markSent();render();reading.scrollTop=reading.scrollHeight
 };
 render();
 restoreReadingPosition(key);

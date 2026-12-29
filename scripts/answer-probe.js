@@ -17,6 +17,7 @@ try {
     submit.click();
     check(state.saved[2]['text:result']==='42' && state.history[0]==='提交填写的答案','wrong answer');
     check(JSON.parse(localStorage.getItem(key)).history.length===1,'lost question');
+    check(document.querySelector('#recent nav a').title.includes('最后发送：'),'missing recent tooltip');
     const ok=document.createElement("div");
     ok.style="position:fixed;left:0;bottom:0;width:5px;height:5px;background:#2ca75f;z-index:10000";
     document.body.append(ok);

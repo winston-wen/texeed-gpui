@@ -806,6 +806,23 @@ impl Workspace {
                             return div().h(px(1.)).my_1().bg(p.line).into_any_element();
                         };
                         let enabled = r.enabled;
+                        let hint = match &cmd {
+                            Cmd::Live => Some("修改后自动保存并编译".to_owned()),
+                            Cmd::Visit(path) => Some(path.display().to_string()),
+                            Cmd::Chat(index) => self.ai.recent_hint(*index),
+                            Cmd::Export(index, version) => self.tabs.get(*index).map(|t| {
+                                let relative = t
+                                    .doc
+                                    .path
+                                    .strip_prefix(&self.project.root)
+                                    .unwrap_or(&t.doc.path);
+                                export::entry_hint(
+                                    &relative.display().to_string(),
+                                    version.as_deref().copied(),
+                                )
+                            }),
+                            _ => None,
+                        };
                         let key = if matches!(cmd, Cmd::Panel(_)) {
                             "›"
                         } else {
@@ -813,6 +830,11 @@ impl Workspace {
                         };
                         div()
                             .id(("item", i))
+                            .when_some(hint, |d, hint| {
+                                d.tooltip(move |w, cx| {
+                                    gpui_component::tooltip::Tooltip::new(hint.clone()).build(w, cx)
+                                })
+                            })
                             .flex()
                             .items_center()
                             .h(px(28.))

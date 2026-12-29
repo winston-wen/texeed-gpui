@@ -383,7 +383,7 @@ impl Options {
                     t.timer = None
                 }
                 if self.live && !ws.tabs.is_empty() {
-                    ws.live(ws.active, w, cx)
+                    ws.live_project(w, cx)
                 }
             }
             w.set_window_title(&ws.caption());
