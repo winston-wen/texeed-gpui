@@ -4,6 +4,7 @@
 use super::*;
 use anyhow::{Context as _, ensure};
 use base64::{Engine as _, engine::general_purpose::STANDARD};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -304,13 +305,10 @@ impl Workspace {
             Place::Attachment => 72.,
             Place::Sent => 112.,
         };
-        v_flex()
+        let images = v_flex()
             .id(SharedString::from(format!("images-{id}")))
             .gap_1()
             .w_full()
-            .when(place == Place::Popup, |d| {
-                d.max_h(px(185.)).overflow_y_scroll()
-            })
             .children(
                 array(
                     &e[if place == Place::Pdf {
@@ -365,8 +363,15 @@ impl Workspace {
                             )
                         })
                 }),
-            )
-            .into_any_element()
+            );
+        if place == Place::Popup {
+            images
+                .max_h(px(185.))
+                .overflow_y_scrollbar()
+                .into_any_element()
+        } else {
+            images.into_any_element()
+        }
     }
 }
 #[cfg(test)]

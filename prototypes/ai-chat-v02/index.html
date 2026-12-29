@@ -12,7 +12,7 @@ input,button,textarea{color:inherit;accent-color:var(--accent);font:15px/22px "S
 label{margin-right:10px;font-size:15px}input[type=text]{max-width:138px}textarea{width:100%;resize:none;field-sizing:content;min-height:76px;max-height:186px}
 button{font:inherit;font-size:14px;cursor:pointer}button:disabled{opacity:.5;cursor:default}button[type=submit]{background:var(--accent);color:var(--bg)}
 form,fieldset{margin:0;padding:0;border:0}fieldset:disabled{color:var(--muted)}form{padding:6px 0}p{margin:8px 0}aside{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}fieldset{min-width:0}.exercise-grid{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--muted) transparent;padding-bottom:7px}
+aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}fieldset{min-width:0}.exercise-grid{overflow-x:auto;padding-bottom:7px}
 input.stretch[type=text]{width:100%;max-width:none}
 table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 9px;overflow-wrap:anywhere}th{background:var(--panel);font-weight:400}
 .message{background:var(--code);border-radius:6px;padding:8px}[hidden]{display:none!important}.number{cursor:pointer;color:#d8c09b;display:flex;gap:12px;align-items:center}.number:after{content:"";flex:1;height:1px;background:var(--line)}
@@ -48,6 +48,10 @@ textarea,input{caret-color:#62e5ff}
 .numbered .measure{position:absolute;visibility:hidden;pointer-events:none;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;tab-size:8}
 .unlock{margin:0;padding:5px 7px;position:fixed;inset:auto;border:1px solid var(--line);background:var(--panel);color:var(--muted);font-size:13px;border-radius:4px;box-shadow:0 3px 10px #0003}
 .unlock button{padding:2px 7px;margin-left:8px;color:var(--ink);font-size:13px}
+:root{--thumb:#f9cc6c59;--moving:#f9cc6cbf;--track:#40383840}
+@media(prefers-color-scheme:light){:root{--thumb:#0969dad1;--moving:#0969da94;--track:#d8dee440}}
+*{scrollbar-width:thin;scrollbar-color:var(--thumb) var(--track)}
+[data-scrolling]{scrollbar-color:var(--moving) var(--track)}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header>TeXeed　/　<span class="tab-lamp" aria-label="等待确认答案" hidden></span><span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>

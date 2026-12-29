@@ -2749,8 +2749,20 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             1..4|ForEach-Object{Send-WindowKey 112}
             $large=Read-Paper 'larger'
             Assert-Paper $start $large ([math]::Pow(1.1,3))
+            Start-Sleep -Milliseconds 830
+            Save-Frame xIdle
+            Send-Pointer 0x200 0 912 715
+            Send-Pointer 0x201 1 912 715
+            Send-Pointer 0x200 1 945 715
+            Save-Frame xDrag
+            Send-Pointer 0x202 0 945 715
+            Start-Sleep -Milliseconds 730
+            $right=Read-Paper 'xRight'
+            if($large.left-$right.left -lt 25 -or [math]::Abs($large.pdf_y-$right.pdf_y) -gt 0.5 -or $large.scale -ne $right.scale){
+                throw "Unexpected horizontal drag. $($right|ConvertTo-Json -Compress)"
+            }
         }else{
-            $previousZoom=Get-Content "$fixture/larger.json" -Raw|ConvertFrom-Json
+            $previousZoom=Get-Content "$fixture/xRight.json" -Raw|ConvertFrom-Json
             $again=Read-Paper 'again'
             Assert-Paper $previousZoom $again 1
         }
@@ -4290,6 +4302,35 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         if(!((Read-Colors).papers|Where-Object file -eq 'other.tex').inverted){throw 'Theme refresh reset the override'}
     }
     if($Scene -eq 'pages' -and !$Restore){
+        if($Probe -eq 'track'){
+            Send-WindowClick 1185 601
+            Save-Frame trackDown
+            Send-WindowClick 1185 90
+            Send-Pointer 0x200 0 811 109
+            Start-Sleep -Milliseconds 930
+            Save-Frame trackTop
+            Send-Pointer 0x200 0 1185 126
+            Send-Pointer 0x201 1 1185 126
+            Send-Pointer 0x200 1 1185 641
+            Save-Frame trackMoving
+            Send-Pointer 0x202 0 1185 641
+            Send-Pointer 0x200 0 811 109
+            Start-Sleep -Milliseconds 1100
+            Save-Frame trackStop
+            Send-WindowClick 893 229
+            Send-WindowKey 36
+            Start-Sleep -Milliseconds 960
+            Save-Frame trackReturn
+            Send-Pointer 0x200 0 1185 655
+            Send-Pointer 0x201 1 1185 655
+            Start-Sleep -Milliseconds 1720
+            Save-Frame trackHeld
+            Send-Pointer 0x202 0 1185 655
+            Send-Pointer 0x200 0 811 109
+            Send-WindowKey 36
+            Start-Sleep -Milliseconds 790
+            Save-Frame trackRelease
+        }
         Send-WindowClick 787 739
         [void][WindowCheck]::PostMessage($hwnd,0x102,51,1)
         Start-Sleep -Milliseconds 220
@@ -4721,6 +4762,25 @@ if($Scene -eq 'invert'){
     }
 }
 if($Scene -eq 'pages'){
+    if($Probe -eq 'track'){
+        Compare-Region initial trackTop .66 .12 .28 .75
+        Compare-Region trackTop trackDown .66 .12 .28 .75 $false
+        Compare-Region trackTop trackReturn .66 .12 .28 .75
+        Compare-Region trackDown trackStop .66 .12 .28 .75 $false
+        Compare-Region trackStop end .66 .12 .28 .75
+        Compare-Region trackHeld end .66 .12 .28 .75
+        Compare-Region trackRelease initial .66 .12 .28 .75
+        Compare-Region trackMoving trackStop .986 .68 .006 .15 $false
+        foreach($sample in @(@('trackTop',180),@('trackDown',410),@('trackMoving',612),@('trackStop',612),@('trackReturn',180))){
+            $shot=[Drawing.Bitmap]::new("$fixture/$($sample[0]).png")
+            try{
+                $pixel=$shot.GetPixel([int]($shot.Width*1185/1200),[int]($shot.Height*$sample[1]/760))
+                if([math]::Abs($pixel.R-$pixel.B) -lt 35){throw "Thumb disappeared in $($sample[0])"}
+                if($sample[0] -eq 'trackMoving'){$lit=$pixel.R}
+                if($sample[0] -eq 'trackStop' -and $lit-$pixel.R -lt 25){throw 'Thumb did not return to idle'}
+            }finally{$shot.Dispose()}
+        }
+    }
     $frames=@('initial','jump','blur') | ForEach-Object { Get-PreviewPixels $_ }
     if(($frames | Sort-Object -Unique).Count -ne 3){throw 'Enter and blur did not reach three distinct PDF pages'}
 }

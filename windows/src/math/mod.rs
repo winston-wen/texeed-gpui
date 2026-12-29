@@ -10,6 +10,7 @@ pub use reference::{Location, Preview};
 
 use crate::Workspace;
 use gpui::{prelude::FluentBuilder, *};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::text::{
     InlineElement, InlineRenderContext, MarkdownExtensions, MarkdownNode, MarkdownParseContext,
     MarkdownPlugin, markdown_ast::Node,
@@ -289,7 +290,8 @@ impl<const BLOCK: bool> MarkdownPlugin for Notation<BLOCK> {
                     .flex()
                     .flex_1()
                     .min_w_0()
-                    .overflow_x_scroll()
+                    .overflow_x_scrollbar()
+                    .id(("equation-scroll", i))
                     .child(asset),
             )
             .child(reference::number(t.tag.as_deref().unwrap_or("")))

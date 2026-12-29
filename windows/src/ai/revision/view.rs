@@ -1,5 +1,6 @@
 use super::*;
 use gpui_component::Disableable;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Sizable, WindowExt,
     button::{Button, ButtonVariants},
@@ -139,7 +140,7 @@ impl Workspace {
                         .gap_3()
                         .id("revisions")
                         .max_h(px(480.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(versions.iter().map(|(label, body)| {
                             v_flex()
                                 .gap_1()

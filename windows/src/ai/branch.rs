@@ -3,6 +3,7 @@
 use super::*;
 use anyhow::{Context as _, ensure};
 use gpui_component::Disableable;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Sizable,
     button::{Button, ButtonVariants},
@@ -270,7 +271,8 @@ impl Workspace {
             .id(("origin-preview", i))
             .p_4()
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
+            .id(("branch-scroll", i))
             .gap_2()
             .child(
                 h_flex()

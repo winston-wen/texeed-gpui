@@ -3,6 +3,7 @@
 use super::*;
 use anyhow::ensure;
 use futures_channel::oneshot;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -185,7 +186,7 @@ impl Render for Decision {
         let mut panel = v_flex()
             .id("decision")
             .max_h((w.viewport_size().height - px(200.)).max(px(116.)))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap_3()
             .child(form.footer(choices));
         if self.expanded {

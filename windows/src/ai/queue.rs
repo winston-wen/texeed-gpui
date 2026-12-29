@@ -1,5 +1,6 @@
 use super::*;
 use anyhow::{Context as _, ensure};
+use gpui_component::scroll::ScrollableElement as _;
 
 pub(super) const KEY: &str = "__texeed_followups_v1";
 
@@ -407,7 +408,8 @@ impl Workspace {
         let reorder = visible(q).filter(|m| pending(m)).take(2).count() > 1;
         let mut list = v_flex()
             .id(("pending-list", i))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
+            .id(("queue-scroll", i))
             .max_h(px(150.))
             .gap(px(3.));
         for m in visible(q) {

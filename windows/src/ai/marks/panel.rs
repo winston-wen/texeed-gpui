@@ -12,6 +12,7 @@ pub(super) struct Surface {
     _observe: Subscription,
     chosen: Option<usize>,
     scroll: UniformListScrollHandle,
+    clip: ScrollHandle,
 }
 #[derive(Clone, Copy)]
 pub(super) struct Drag {
@@ -90,6 +91,7 @@ impl Workspace {
             _observe: observe,
             chosen: None,
             scroll: Default::default(),
+            clip: Default::default(),
         });
         if keyboard {
             w.on_next_frame(move |w, cx| {
@@ -332,6 +334,7 @@ impl Workspace {
             (pos.x + px(BALL + 8.)).min(rect.size.width - width - px(4.))
         };
         let height = px((count.clamp(1, 4) * 29) as f32);
+        let compact = rect.size.height < height + px(144.);
         let top = pos
             .y
             .min((rect.size.height - height - px(144.)).max(px(4.)));
@@ -371,7 +374,11 @@ impl Workspace {
             .top(top)
             .w(width)
             .max_h(rect.size.height - px(8.))
-            .overflow_y_scroll()
+            .when(compact, |body| {
+                body.track_scroll(&panel.clip)
+                    .overflow_y_scroll()
+                    .pr(px(21.))
+            })
             .bg(p.raised)
             .border_1()
             .border_color(p.line)
@@ -407,70 +414,79 @@ impl Workspace {
                     .child("没有匹配的书签"),
             )
         } else {
-            body = body.child(
-                uniform_list(
-                    ("mark-list", i),
-                    count,
-                    cx.processor(move |ws, range: Range<usize>, _, cx| {
-                        let shelf = &ws.ai.chats[&i].marks;
-                        range
-                            .filter_map(|j| {
-                                let e = shelf.entries.get(*list.get(j)?)?;
-                                let id = e.id.clone();
-                                let remove = id.clone();
-                                let chosen =
-                                    shelf.surface.as_ref().and_then(|p| p.chosen) == Some(j);
-                                let title = format!(
-                                    "{}  {}",
-                                    e.label,
-                                    e.quote.chars().take(120).collect::<String>()
-                                );
-                                Some(
-                                    h_flex()
-                                        .id(("mark-row", j))
-                                        .h(px(29.))
-                                        .w_full()
-                                        .rounded_sm()
-                                        .when(chosen, |d| d.bg(p.selected))
-                                        .hover(move |d| d.bg(p.hover))
-                                        .child(
-                                            div()
-                                                .id(("mark-target", j))
-                                                .flex_1()
-                                                .min_w_0()
-                                                .truncate()
-                                                .cursor_pointer()
-                                                .child(title)
-                                                .on_click(cx.listener(move |ws, _, w, cx| {
-                                                    ws.goto_mark(i, &id, w, cx)
-                                                })),
-                                        )
-                                        .child(
-                                            Button::new(("delete-mark", j))
-                                                .ghost()
-                                                .xsmall()
-                                                .label("×")
-                                                .tooltip("删除标签")
-                                                .on_click(cx.listener(move |ws, _, _, cx| {
-                                                    ws.change_marks(
-                                                        i,
-                                                        |v| v.retain(|b| b["Id"] != remove),
-                                                        cx,
-                                                    )
-                                                })),
-                                        ),
-                                )
-                            })
-                            .collect::<Vec<_>>()
-                    }),
+            body = body
+                .child(
+                    uniform_list(
+                        ("mark-list", i),
+                        count,
+                        cx.processor(move |ws, range: Range<usize>, _, cx| {
+                            let shelf = &ws.ai.chats[&i].marks;
+                            range
+                                .filter_map(|j| {
+                                    let e = shelf.entries.get(*list.get(j)?)?;
+                                    let id = e.id.clone();
+                                    let remove = id.clone();
+                                    let chosen =
+                                        shelf.surface.as_ref().and_then(|p| p.chosen) == Some(j);
+                                    let title = format!(
+                                        "{}  {}",
+                                        e.label,
+                                        e.quote.chars().take(120).collect::<String>()
+                                    );
+                                    Some(
+                                        h_flex()
+                                            .id(("mark-row", j))
+                                            .h(px(29.))
+                                            .w_full()
+                                            .rounded_sm()
+                                            .when(count > 4, |d| d.pr(px(16.)))
+                                            .when(chosen, |d| d.bg(p.selected))
+                                            .hover(move |d| d.bg(p.hover))
+                                            .child(
+                                                div()
+                                                    .id(("mark-target", j))
+                                                    .flex_1()
+                                                    .min_w_0()
+                                                    .truncate()
+                                                    .cursor_pointer()
+                                                    .child(title)
+                                                    .on_click(cx.listener(move |ws, _, w, cx| {
+                                                        ws.goto_mark(i, &id, w, cx)
+                                                    })),
+                                            )
+                                            .child(
+                                                Button::new(("delete-mark", j))
+                                                    .ghost()
+                                                    .xsmall()
+                                                    .label("×")
+                                                    .tooltip("删除标签")
+                                                    .on_click(cx.listener(move |ws, _, _, cx| {
+                                                        ws.change_marks(
+                                                            i,
+                                                            |v| v.retain(|b| b["Id"] != remove),
+                                                            cx,
+                                                        )
+                                                    })),
+                                            ),
+                                    )
+                                })
+                                .collect::<Vec<_>>()
+                        }),
+                    )
+                    .w_full()
+                    .h(height)
+                    .flex_none()
+                    .track_scroll(&panel.scroll),
                 )
-                .w_full()
-                .h(height)
-                .flex_none()
-                .track_scroll(&panel.scroll),
-            )
+                .when(count > 4, |body| {
+                    body.child(gpui_component::scroll::Scrollbar::vertical(&panel.scroll))
+                })
         }
-        layer.child(body)
+        layer.child(body).when(compact, |layer| {
+            layer.child(
+                gpui_component::scroll::Scrollbar::vertical(&panel.clip).id(("bookmark-clip", i)),
+            )
+        })
     }
 }
 

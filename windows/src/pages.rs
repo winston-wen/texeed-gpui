@@ -4,6 +4,7 @@ use input::{Input, InputEvent, InputState};
 
 pub struct Navigation {
     pub scroll: ScrollHandle,
+    pub thumb_moved: std::rc::Rc<std::cell::Cell<bool>>,
     pub retained_width: Option<Pixels>,
     pub zoom: zoom::Zoom,
     pub settled_width: std::rc::Rc<std::cell::Cell<Option<Pixels>>>,
@@ -25,7 +26,41 @@ fn parse_page(text: &str, total: usize) -> Option<usize> {
     }
     text.parse::<usize>().ok().filter(|n| *n > 0 && *n <= total)
 }
+// Programmatic page jumps and layout restoration use the raw handle.
+// Only direct track or thumb actions take ownership of source following.
+#[derive(Clone)]
+struct PaperTrack {
+    scroll: ScrollHandle,
+    moved: std::rc::Rc<std::cell::Cell<bool>>,
+}
+
+impl gpui_component::scroll::ScrollbarHandle for PaperTrack {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.scroll.bounds()
+    }
+    fn offset(&self) -> Point<Pixels> {
+        self.scroll.offset()
+    }
+    fn content_size(&self) -> Size<Pixels> {
+        self.scroll.content_size()
+    }
+    fn set_offset(&self, offset: Point<Pixels>) {
+        if offset != self.scroll.offset() {
+            self.scroll.set_offset(offset);
+            self.moved.set(true);
+        }
+    }
+}
+
 impl Navigation {
+    pub fn scrollbar(&self, i: usize) -> gpui_component::scroll::Scrollbar {
+        gpui_component::scroll::Scrollbar::new(&PaperTrack {
+            scroll: self.scroll.clone(),
+            moved: self.thumb_moved.clone(),
+        })
+        .id(("preview-scrollbar", i))
+    }
+
     pub fn new(w: &mut Window, cx: &mut Context<Workspace>) -> Self {
         let field = cx.new(|cx| InputState::new(w, cx));
         let events = cx.subscribe_in(&field, w, |this, field, event: &InputEvent, w, cx| {
@@ -67,6 +102,7 @@ impl Navigation {
         });
         Self {
             scroll: ScrollHandle::new(),
+            thumb_moved: Default::default(),
             retained_width: None,
             zoom: Default::default(),
             settled_width: Default::default(),

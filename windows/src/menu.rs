@@ -897,6 +897,10 @@ impl Workspace {
                             .into_any_element()
                     })),
             )
+            .child(
+                gpui_component::scroll::Scrollbar::vertical(&self.nav.scroll[depth])
+                    .id(("menu-scroll", depth)),
+            )
     }
 }
 #[::core::prelude::v1::test]

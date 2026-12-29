@@ -2,6 +2,7 @@
 //! the dialog without acceptance restores the original per-entry zoom.
 use super::*;
 use anyhow::ensure;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Disableable, IndexPath, Sizable, WindowExt,
     button::{Button, ButtonVariants},
@@ -520,7 +521,7 @@ impl Render for Options {
             .child(
                 v_flex()
                     .id("options-body")
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .max_h(max_height)
                     .gap(px(9.))
                     .pr_2()

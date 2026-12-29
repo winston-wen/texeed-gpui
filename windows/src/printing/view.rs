@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -628,7 +629,7 @@ impl Render for Panel {
                         .id("print-settings")
                         .when(wide, |d| d.w(side).h_full().flex_none())
                         .when(!wide, |d| d.w_full().h(height * 0.6 - px(54.)))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .child(if self.busy {
                             v_flex().p_4().child(self.note.clone())
                         } else if self.page == Page::Main {

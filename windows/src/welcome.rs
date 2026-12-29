@@ -1,4 +1,5 @@
 use super::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{text::TextView, tooltip::Tooltip};
 
 #[derive(Default)]
@@ -195,7 +196,7 @@ impl Workspace {
                                     )
                             },
                         )),
-                )
+                ).child(gpui_component::scroll::Scrollbar::vertical(&self.recents.scroll))
                 .child(
                     div()
                         .flex()
@@ -288,7 +289,7 @@ impl Workspace {
         let mut page = div()
             .id("tutorial")
             .size_full()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .text_size(px(15.))
             .line_height(px(25.));
         for (i, block) in include_str!("../assets/tutorial.md")

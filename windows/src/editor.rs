@@ -593,6 +593,7 @@ impl Workspace {
                 let id = tab.editor.entity_id();
                 let wheel = weak.clone();
                 let visible = weak.clone();
+                let thumb = tab.pages.thumb_moved.clone();
                 let last = tab.pages.zoom.last;
                 // The cache can finish before the window has reached its final
                 // size. Capture the old paper point before GPUI relays out the
@@ -667,9 +668,20 @@ impl Workspace {
                                     })
                             })
                             .unwrap_or(false);
-                        if different {
+                        let dragged = thumb.replace(false);
+                        if different || dragged {
                             w.on_next_frame(move |w, cx| {
                                 let _ = visible.update(cx, |ws, cx| {
+                                    if dragged
+                                        && ws
+                                            .tabs
+                                            .get(i)
+                                            .is_some_and(|t| t.editor.entity_id() == id)
+                                        && ws.shown(Key::Preview(i))
+                                    {
+                                        ws.navigation = None;
+                                        ws.paper_scroll(i, w, cx);
+                                    }
                                     if let Some(t) = ws.tabs.get_mut(i)
                                         && t.editor.entity_id() == id
                                         && let Some(n) = t.visible_pdf_page()
@@ -775,6 +787,7 @@ impl Workspace {
                 })),
         );
         preview
+            .when(!pages.is_empty(), |d| d.child(tab.pages.scrollbar(i)))
             .children(self.pdf_outline(i))
             .children(self.document_badges(Key::Preview(i), cx))
             .child(

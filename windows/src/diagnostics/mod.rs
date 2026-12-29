@@ -135,54 +135,61 @@ impl Workspace {
             let root = self.project.root.clone();
             let weak = cx.weak_entity();
             let source = items.clone();
-            panel = panel.child(
-                list(list_state.clone(), move |row, _, _| {
-                    let item = &items[row];
-                    let ws = weak.clone();
-                    let source = source.clone();
-                    let location = if item.path.starts_with(&root) {
-                        item.path.strip_prefix(&root).unwrap().display().to_string()
-                    } else {
-                        String::new()
-                    };
-                    v_flex()
-                        .id(("problem", row))
-                        .w_full()
-                        .px_3()
-                        .py_1()
-                        .cursor_pointer()
-                        .hover(move |d| d.bg(p.hover))
-                        .child(
-                            h_flex()
-                                .gap_2()
-                                .items_start()
-                                .child(
-                                    div()
-                                        .w(px(13.))
-                                        .flex_none()
-                                        .text_color(if item.warning { p.accent } else { p.error })
-                                        .child(if item.warning { "⚠" } else { "●" }),
-                                )
-                                .child(div().flex_1().min_w_0().child(item.message.clone())),
-                        )
-                        .child(
-                            div()
-                                .ml(px(21.))
-                                .text_color(p.muted)
-                                .text_size(px(11.))
-                                .truncate()
-                                .child(format!("行 {}   {location}", item.line)),
-                        )
-                        .on_click(move |_, w, cx| {
-                            let _ = ws
-                                .update(cx, |ws, cx| ws.locate_problem(entry, &source, row, w, cx));
-                        })
-                        .into_any_element()
-                })
-                .w_full()
-                .flex_1()
-                .min_h_0(),
-            );
+            panel = panel
+                .child(
+                    list(list_state.clone(), move |row, _, _| {
+                        let item = &items[row];
+                        let ws = weak.clone();
+                        let source = source.clone();
+                        let location = if item.path.starts_with(&root) {
+                            item.path.strip_prefix(&root).unwrap().display().to_string()
+                        } else {
+                            String::new()
+                        };
+                        v_flex()
+                            .id(("problem", row))
+                            .w_full()
+                            .px_3()
+                            .py_1()
+                            .cursor_pointer()
+                            .hover(move |d| d.bg(p.hover))
+                            .child(
+                                h_flex()
+                                    .gap_2()
+                                    .items_start()
+                                    .child(
+                                        div()
+                                            .w(px(13.))
+                                            .flex_none()
+                                            .text_color(if item.warning {
+                                                p.accent
+                                            } else {
+                                                p.error
+                                            })
+                                            .child(if item.warning { "⚠" } else { "●" }),
+                                    )
+                                    .child(div().flex_1().min_w_0().child(item.message.clone())),
+                            )
+                            .child(
+                                div()
+                                    .ml(px(21.))
+                                    .text_color(p.muted)
+                                    .text_size(px(11.))
+                                    .truncate()
+                                    .child(format!("行 {}   {location}", item.line)),
+                            )
+                            .on_click(move |_, w, cx| {
+                                let _ = ws.update(cx, |ws, cx| {
+                                    ws.locate_problem(entry, &source, row, w, cx)
+                                });
+                            })
+                            .into_any_element()
+                    })
+                    .w_full()
+                    .flex_1()
+                    .min_h_0(),
+                )
+                .child(gpui_component::scroll::Scrollbar::vertical(list_state));
         }
         panel
     }

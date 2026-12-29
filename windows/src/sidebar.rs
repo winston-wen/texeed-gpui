@@ -774,7 +774,8 @@ impl Workspace {
                         .track_scroll(&state.scroll)
                         .flex_1()
                         .min_h_0(),
-                    ),
+                    )
+                    .child(gpui_component::scroll::Scrollbar::vertical(&state.scroll)),
             )
     }
 }

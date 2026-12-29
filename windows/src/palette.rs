@@ -2,6 +2,23 @@ use gpui::*;
 use gpui_component::{Theme, ThemeMode};
 use std::collections::HashMap;
 
+// Windows RepeatButton derives the initial delay and rate from the keyboard.
+fn track_repeat() -> (std::time::Duration, std::time::Duration) {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        SPI_GETKEYBOARDDELAY, SPI_GETKEYBOARDSPEED, SystemParametersInfoW,
+    };
+    let mut delay = 1u32;
+    let mut speed = 31u32;
+    unsafe {
+        SystemParametersInfoW(SPI_GETKEYBOARDDELAY, 0, (&raw mut delay).cast(), 0);
+        SystemParametersInfoW(SPI_GETKEYBOARDSPEED, 0, (&raw mut speed).cast(), 0);
+    }
+    (
+        std::time::Duration::from_millis(250 * (1 + delay.min(3) as u64)),
+        std::time::Duration::from_millis(1000 / (2 + speed.min(31) as u64 * 28 / 31)),
+    )
+}
+
 pub const DARK: &str = "ristretto";
 pub const LIGHT: &str = "github-light-default";
 
@@ -52,6 +69,14 @@ impl Palette {
         let dark = def.dark;
         let current_line = def.colors["CurrentLine"];
         cx.set_global(crate::markdown::ink::Colors::new(&def));
+        let thumb = def.colors["ScrollThumb"];
+        let track = def.colors["ScrollTrack"];
+        let hover = def.colors["ScrollThumbHover"];
+        cx.set_global(gpui_base::ScrollbarActivity {
+            color: thumb.opacity(if dark { 0.75 } else { 0.58 }),
+            idle: std::time::Duration::from_millis(500),
+            repeat: track_repeat(),
+        });
         cx.set_global(def);
         Theme::change(
             if !dark {
@@ -66,6 +91,10 @@ impl Palette {
             t.font_family = "Microsoft YaHei UI".into();
             t.mono_font_family = "Sarasa Mono SC".into();
             t.mono_font_size = px(15.);
+            t.scrollbar_mode = gpui_component::scroll::ScrollbarMode::Always;
+            t.scrollbar = track.opacity(0.25);
+            t.scrollbar_thumb = thumb.opacity(if dark { 0.35 } else { 0.82 });
+            t.scrollbar_thumb_hover = hover.opacity(if dark { 0.55 } else { 0.70 });
             t.background = p.bg;
             t.title_bar = p.panel;
             t.title_bar_border = p.line;

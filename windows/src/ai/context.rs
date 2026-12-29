@@ -1,6 +1,7 @@
 //! The file chip follows the most recently focused source, independently
 //! of the preview selected in another pane. Each conversation can opt out.
 use super::*;
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Disableable, Sizable,
     button::{Button, ButtonVariants},
@@ -452,7 +453,11 @@ impl Workspace {
                             s["StartLine"]
                         )))
                         .max_h(px(140.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
+                        .id(SharedString::from(format!(
+                            "source-scroll-{id}-{}",
+                            s["StartLine"]
+                        )))
                         .child(text(&s["Text"]).to_owned()),
                 )
             }
@@ -537,7 +542,8 @@ impl Workspace {
         if !t.compact {
             let mut body = v_flex()
                 .id(("entry-scroll", i))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
+                .id(("entry-bar-scroll", i))
                 .max_h(px(260.))
                 .gap_1();
             for (k, e) in entries.iter().enumerate() {

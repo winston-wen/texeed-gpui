@@ -567,5 +567,8 @@ impl Workspace {
                 .flex_1()
                 .min_h_0(),
             )
+            .child(gpui_component::scroll::Scrollbar::vertical(
+                &self.project.scroll,
+            ))
     }
 }

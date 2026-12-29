@@ -37,6 +37,16 @@ const THUMB_ACTIVE_INSET: Pixels = px(4.);
 /// could never reveal the scrollbar.
 const DEFAULT_IDLE: Duration = Duration::from_secs(2);
 
+/// Optional desktop behavior for persistent tracks. Each axis lights up only
+/// while it moves. A press outside the thumb steps one viewport.
+#[derive(Clone, Copy)]
+pub struct ScrollbarActivity {
+    pub color: Hsla,
+    pub idle: Duration,
+    pub repeat: (Duration, Duration),
+}
+impl gpui::Global for ScrollbarActivity {}
+
 fn clamp_thumb_radius(radius: Pixels, bounds: Bounds<Pixels>) -> Pixels {
     radius
         .min(bounds.size.width / 2.)
@@ -150,13 +160,36 @@ struct ScrollbarState(Rc<Cell<ScrollbarStateInner>>);
 
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
+struct PagePress {
+    axis: Axis,
+    before: bool,
+    deadline: Instant,
+    foreground: bool,
+}
+
+impl PagePress {
+    fn step(&self, handle: &dyn ScrollbarHandle, viewport: Size<Pixels>, extent: Pixels) {
+        let mut offset = handle.offset();
+        let (current, step) = if self.axis.is_vertical() {
+            (&mut offset.y, viewport.height)
+        } else {
+            (&mut offset.x, viewport.width)
+        };
+        *current = (*current + if self.before { step } else { -step }).clamp(-extent, px(0.));
+        handle.set_offset(offset);
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
 struct ScrollbarStateInner {
+    press: Option<PagePress>,
     hovered_axis: Option<Axis>,
     hovered_on_thumb: Option<Axis>,
     dragged_axis: Option<Axis>,
     /// The drag follows a finger, so the mouse says nothing about it.
     dragged_by_touch: bool,
     drag_pos: Point<Pixels>,
+    moved: [Option<Instant>; 2],
     /// The offset seen at the last prepaint; `None` until the first one
     /// adopts the offset the content opens at.
     last_scroll_offset: Option<Point<Pixels>>,
@@ -182,11 +215,13 @@ impl Default for ScrollbarState {
             hovered_axis: None,
             hovered_on_thumb: None,
             dragged_axis: None,
+            press: None,
             dragged_by_touch: false,
             drag_pos: point(px(0.), px(0.)),
             last_scroll_offset: None,
             user_scrolled: false,
             last_scroll_time: None,
+            moved: [None; 2],
             last_update: now,
             drag_update_scheduled: false,
             drag_update_generation: 0,
@@ -1482,6 +1517,10 @@ impl Element for Scrollbar {
                 .scroll_size
                 .unwrap_or_else(|| self.scroll_handle.content_size());
         }
+        inner.press = inner.press.filter(|p| {
+            (!p.foreground || window.is_window_active())
+                && self.overflowing_axis(p.axis, hitbox.bounds, scroll_size, scroll_viewport_size).is_some()
+        });
         inner.hovered_axis = inner.hovered_axis.filter(|&axis| {
             self.overflowing_axis(axis, hitbox.bounds, scroll_size, scroll_viewport_size)
                 .is_some()
@@ -1504,6 +1543,20 @@ impl Element for Scrollbar {
                 .is_some_and(|last| last != current_offset)
         {
             inner.last_scroll_time = Some(now);
+        }
+        let activity = cx
+            .try_global::<ScrollbarActivity>()
+            .copied()
+            .filter(|_| mode.is_always());
+        if activity.is_some()
+            && let Some(old) = inner.last_scroll_offset
+        {
+            if current_offset.x != old.x {
+                inner.moved[0] = Some(now);
+            }
+            if current_offset.y != old.y {
+                inner.moved[1] = Some(now);
+            }
         }
         inner.last_scroll_offset = Some(current_offset);
         inner.user_scrolled = false;
@@ -1532,24 +1585,42 @@ impl Element for Scrollbar {
             window.request_animation_frame();
         }
 
-        // Only a scrollbar that hides has to draw again when the hold ends.
-        if !mode.is_always() && !is_hovered && !is_dragging {
-            if let Some(last_time) = inner.last_scroll_time {
-                let elapsed = now.saturating_duration_since(last_time);
-                if elapsed < motion.idle() && !inner.idle_timer_scheduled {
-                    inner.idle_timer_scheduled = true;
-                    let state = state.clone();
-                    let current_view = window.current_view();
-                    let next_delay = motion.idle() - elapsed;
-                    window
-                        .spawn(cx, async move |cx| {
-                            cx.background_executor().timer(next_delay).await;
-                            state.set(state.get().with_idle_timer_scheduled(false));
-                            cx.update(|_, cx| cx.notify(current_view)).ok();
-                        })
-                        .detach();
-                }
-            }
+        // One wake-up handles both axes. Repeated moves during the hold
+        // update deadlines without queuing a timer for every event.
+        let delay = if let Some(activity) = activity {
+            inner
+                .moved
+                .iter()
+                .flatten()
+                .filter_map(|last| {
+                    activity
+                        .idle
+                        .checked_sub(now.saturating_duration_since(*last))
+                })
+                .min()
+        } else if !mode.is_always() && !is_hovered && !is_dragging {
+            inner.last_scroll_time.and_then(|last| {
+                motion
+                    .idle()
+                    .checked_sub(now.saturating_duration_since(last))
+            })
+        } else {
+            None
+        };
+        if let Some(next_delay) = delay
+            && !inner.idle_timer_scheduled
+        {
+            inner.idle_timer_scheduled = true;
+            let state = state.clone();
+            let current_view = window.current_view();
+
+            window
+                .spawn(cx, async move |cx| {
+                    cx.background_executor().timer(next_delay).await;
+                    state.set(state.get().with_idle_timer_scheduled(false));
+                    cx.update(|_, cx| cx.notify(current_view)).ok();
+                })
+                .detach();
         }
         state.set(inner);
 
@@ -1646,6 +1717,16 @@ impl Element for Scrollbar {
                     self.style_for_normal(cx)
                 };
 
+            let thumb_bg = match activity {
+                Some(config)
+                    if inner.dragged_axis == Some(axis)
+                        || inner.moved[usize::from(is_vertical)]
+                            .is_some_and(|t| now.saturating_duration_since(t) < config.idle) =>
+                {
+                    config.color.into()
+                }
+                _ => thumb_bg,
+            };
             let mut width_animation = if is_vertical {
                 state.get().vertical_width
             } else {
@@ -1721,10 +1802,35 @@ impl Element for Scrollbar {
                 }
             };
 
-            // The clickable area of the thumb
-            let thumb_bounds =
+            // The full width of the track is interactive, including the outer
+            // inset. Only the visible thumb uses the inset in the cross axis.
+            let mut thumb_bounds =
                 Bounds::from_anchor_and_size(thumb_anchor, thumb_origin, thumb_size(track_width));
+            if is_vertical {
+                thumb_bounds.origin.x = bounds.origin.x;
+            } else {
+                thumb_bounds.origin.y = bounds.origin.y;
+            }
 
+            if let Some(mut press) = inner.press.filter(|p| p.axis == axis)
+                && let Some(config) = activity
+            {
+                // Only an actual hold requests frames. Recheck the current thumb,
+                // since the page under a stationary pointer changes after each step.
+                let pos = window.mouse_position();
+                let before = if is_vertical { pos.y < thumb_bounds.top() } else { pos.x < thumb_bounds.left() };
+                if !bounds.contains(&pos) || thumb_bounds.contains(&pos) || before != press.before {
+                    inner.press = None;
+                } else {
+                    if now >= press.deadline {
+                        press.step(&*self.scroll_handle, hitbox.size, geometry.extent);
+                        press.deadline = now + config.repeat.1;
+                        inner.press = Some(press);
+                    }
+                    window.request_animation_frame();
+                }
+                state.set(inner);
+            }
             // The actual render area of the thumb
             let thumb_fill_bounds =
                 Bounds::from_anchor_and_size(thumb_anchor, thumb_origin, thumb_size(thumb_width));
@@ -1775,6 +1881,7 @@ impl Element for Scrollbar {
         let view_id = window.current_view();
         let hitbox_bounds = prepaint.hitbox.bounds;
         let is_hover_to_show = mode.is_hover();
+        let page_step = cx.try_global::<ScrollbarActivity>().filter(|_| mode.is_always()).map(|a| a.repeat.0);
 
         window.with_content_mask(
             Some(ContentMask {
@@ -1949,6 +2056,17 @@ impl Element for Scrollbar {
                                             pos,
                                             scroll_handle.offset(),
                                         ));
+                                    } else if let Some(delay) = page_step {
+                                        let press = PagePress {
+                                            axis,
+                                            before: if is_vertical { event.position.y < thumb_bounds.top() } else { event.position.x < thumb_bounds.left() },
+                                            deadline: Instant::now() + delay,
+                                            foreground: window.is_window_active(),
+                                        };
+                                        let mut inner = state.get().with_user_scrolled();
+                                        inner.press = Some(press);
+                                        state.set(inner);
+                                        press.step(&*scroll_handle, hitbox_bounds.size, geometry.extent);
                                     } else {
                                         // click on the scrollbar, jump to the position
                                         // Set the thumb bar center to the click position
@@ -1979,7 +2097,11 @@ impl Element for Scrollbar {
                             let mut notify = false;
                             // Another handler or another window can take the
                             // release, so a move without the button ends the drag.
-                            let drag = state.get();
+                            let mut drag = state.get();
+                            if drag.press.is_some() && !event.dragging() {
+                                drag.press = None;
+                                state.set(drag);
+                            }
                             if drag.dragged_axis == Some(axis)
                                 && !drag.dragged_by_touch
                                 && !event.dragging()
@@ -2057,6 +2179,11 @@ impl Element for Scrollbar {
                         let scroll_handle = self.scroll_handle.clone();
 
                         move |event: &MouseUpEvent, phase, _, cx| {
+                            if event.button == MouseButton::Left && state.get().press.is_some() {
+                                let mut inner = state.get();
+                                inner.press = None;
+                                state.set(inner);
+                            }
                             if phase.bubble()
                                 && event.button == MouseButton::Left
                                 && state.get().dragged_axis == Some(axis)

@@ -2,6 +2,16 @@
 // actions and allow a wide inline table or code sample to pan independently.
 (() => {
   const pane = document.querySelector('#reading');
+  const activity = new WeakMap();
+  document.addEventListener('scroll', ({target}) => {
+    if (!(target instanceof HTMLElement)) return;
+    clearTimeout(activity.get(target));
+    if (!activity.has(target)) target.dataset.scrolling = '';
+    activity.set(target, setTimeout(() => {
+      delete target.dataset.scrolling;
+      activity.delete(target);
+    }, 500));
+  }, {capture:true, passive:true});
   let drag, consume = false, auto;
   const stop = () => {
     if(!auto)return;

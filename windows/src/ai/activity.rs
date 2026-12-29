@@ -1,6 +1,7 @@
 //! Persistent process records are separate from the editable final segments.
 //! Expansion is view state and must not rewrite a saved answer or its drafts.
 use super::*;
+use gpui_component::scroll::ScrollableElement as _;
 mod tools;
 use anyhow::{Context as _, ensure};
 use gpui_component::{h_flex, v_flex};
@@ -248,7 +249,8 @@ impl Workspace {
                     .border_color(p.line)
                     .pl(px(10.))
                     .max_h(px(208.))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
+                    .id(("activity-scroll", k))
                     .child(stamp(&s["CreatedAt"], &turn["SentAt"]));
                 let body = body.child(details.content());
                 item = item.child(body);

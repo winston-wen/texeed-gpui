@@ -8,7 +8,7 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
 (async()=>{
     const out=resolve(__dirname,'../artifacts/checks/scroll-prototype');
     mkdirSync(out,{recursive:true});
-    const browser=await chromium.launch({channel:'msedge',headless:true});
+    const browser=await chromium.launch({channel:'msedge',headless:true,ignoreDefaultArgs:['--hide-scrollbars']});
     try{
         for(const colorScheme of ['light','dark']){
             const context=await browser.newContext({offline:true,colorScheme,viewport:{width:990,height:785}});
@@ -22,6 +22,10 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             await page.reload();
             const input=page.locator('input[name="text:step"]');
             const offset=()=>page.locator('#reading').evaluate(el=>el.scrollTop);
+            const thumb=()=>page.locator('#reading').evaluate(el=>getComputedStyle(el).scrollbarColor);
+            await page.waitForFunction(()=>!document.querySelector('#reading[data-scrolling]'));
+            const idle=await thumb();
+            assert.notEqual(idle,'auto');
             const marker=page.locator('[data-auto-scroll]');
             const mid={button:'middle'};
             await input.click(mid);
@@ -36,6 +40,7 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(await offset(),before);
             await page.mouse.move(330,540);
             await page.waitForFunction(()=>document.querySelector('#reading').scrollTop>=380);
+            assert.notEqual(await thumb(),idle);
             await page.screenshot({path:resolve(out,colorScheme+'.png')});
             await page.keyboard.press('Escape');
             const stop=await offset();
@@ -51,6 +56,8 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(await marker.count(),0);
             await page.waitForTimeout(210);
             assert.equal(await offset(),released);
+            await page.waitForFunction(()=>!document.querySelector('#reading[data-scrolling]'));
+            assert.equal(await thumb(),idle);
             console.log(colorScheme,{before,stop,released});
             await context.close()
         }

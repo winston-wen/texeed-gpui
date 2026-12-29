@@ -11,6 +11,7 @@ pub(super) struct Selection {
     current: Option<usize>,
     chosen: Option<usize>,
     scroll: UniformListScrollHandle,
+    horizontal: ScrollHandle,
 }
 impl Selection {
     pub(super) fn new(i: usize) -> Self {
@@ -287,10 +288,16 @@ impl Workspace {
         view.child(
             div()
                 .id("relation-scroll")
+                .track_scroll(&self.ai.graph.horizontal)
                 .size_full()
                 .overflow_x_scroll()
                 .child(div().min_w(px(width)).size_full().child(list)),
         )
+        .child(
+            gpui_component::scroll::Scrollbar::horizontal(&self.ai.graph.horizontal)
+                .id("relations-x"),
+        )
+        .child(gpui_component::scroll::Scrollbar::vertical(&self.ai.graph.scroll).id("relations-y"))
     }
 }
 #[cfg(test)]

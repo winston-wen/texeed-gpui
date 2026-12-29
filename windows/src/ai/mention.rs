@@ -425,7 +425,11 @@ impl Workspace {
                 anchored()
                     .anchor(Anchor::BottomLeft)
                     .snap_to_window_with_margin(px(8.))
-                    .child(list),
+                    .child(
+                        div()
+                            .child(list)
+                            .child(gpui_component::scroll::Scrollbar::vertical(&p.scroll)),
+                    ),
             )
             .into_any_element(),
         )

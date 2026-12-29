@@ -1,6 +1,7 @@
 //! Application-wide connection profiles. DPAPI binds a key to its owner, profile and endpoint.
 use super::*;
 use anyhow::{Context as _, ensure};
+use gpui_component::scroll::ScrollableElement as _;
 use gpui_component::{
     Sizable, WindowExt,
     button::{Button, ButtonVariants},
@@ -554,7 +555,7 @@ impl Render for Manager {
             let mut list = v_flex()
                 .id("profile-list")
                 .max_h(px(340.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .gap_1();
             for (idx, item) in array(&self.data["Profiles"]).iter().enumerate() {
                 let active = item["Id"] == self.data["ActiveProfileId"];
@@ -719,7 +720,7 @@ impl Workspace {
                     .id("profile-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .items_center()
                     .child(panel),
             )
