@@ -1252,6 +1252,51 @@ try{
             Save-Frame "$Probe-$dir-idle"
         }
     }
+    if($Scene -eq 'pan'){
+        $wide=$Probe -eq 'wide'
+        if($wide){$x=542}
+        $y=if($wide){202}else{293}
+        $ax=if($wide){860}else{$x}
+        Send-Pointer 0x200 0 $x $y
+        Save-Frame "$Probe-beforeMiddle"
+        Send-Pointer 0x207 16 $x $y
+        Send-Pointer 0x208 0 $x $y
+        Save-Frame "$Probe-latched"
+        Send-Pointer 0x200 0 ($x+8) ($y+8)
+        Save-Frame "$Probe-still"
+        Send-Pointer 0x200 0 $ax 526
+        Start-Sleep -Milliseconds 910
+        Save-Frame "$Probe-moving"
+        Send-WindowKey 27
+        Save-Frame "$Probe-stopped"
+        Send-Pointer 0x200 0 $ax 563
+        Save-Frame "$Probe-idle"
+        Send-Pointer 0x207 16 $x $y
+        Save-Frame "$Probe-held"
+        $bx=if($wide){326}else{$x}
+        Send-Pointer 0x200 16 $bx 100
+        Start-Sleep -Milliseconds 820
+        Send-Pointer 0x208 0 $bx 100
+        Save-Frame "$Probe-released"
+        Send-Pointer 0x200 0 $ax 510
+        Save-Frame "$Probe-released-idle"
+        Send-Pointer 0x207 16 $x $y
+        Send-Pointer 0x208 0 $x $y
+        Save-Frame "$Probe-again"
+        Send-WindowClick $x $y
+        Save-Frame "$Probe-clicked"
+        if($Probe -eq 'pdf'){
+            Send-Pointer 0x207 16 760 78
+            Send-Pointer 0x208 0 760 78
+            Save-Frame edge
+            $pt=New-Object WindowCheck+Rect
+            if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+            $xy=(([int](920*$scale)+$pt.Left) -band 0xffff) -bor (([int](280*$scale)+$pt.Top) -shl 16)
+            [void][WindowCheck]::PostMessage($hwnd,0x20a,(-120 -shl 16),$xy)
+            Start-Sleep -Milliseconds 750
+            Save-Frame wheeled
+        }
+    }
     if($Scene -eq 'caret'){
         function Show-CodePopup([string]$name){
             Send-Pointer 0x200 0 455 148
@@ -3941,6 +3986,11 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowClick 455 665
         if($Probe -ne 'answers'){Send-ChatText 'check'}
         Save-Frame 'filled'
+        if(!$Probe){
+            Send-Pointer 0x207 16 834 489
+            Send-Pointer 0x208 0 834 489
+            Save-Frame protectedAnswer
+        }
         Send-WindowClick 1152 733
         Start-Sleep -Milliseconds 440
         Save-Frame 'submitted'
@@ -4628,7 +4678,10 @@ if($Scene -eq 'index' -and !$Restore){
     $record=Get-Content "$state/layouts/*.json" -Raw|ConvertFrom-Json
     if([math]::Abs($record.sidebar_width-382) -gt 1){throw "Unexpected sidebar width $($record.sidebar_width)"}
     & $PSCommandPath -Scene index -Restore $state -WaitMs 1800 -LightTheme:$LightTheme
-    Compare-Region shown restored 0.31 0.32 0.019 0.32
+    # Compare up to the divider at 388 DIP. Focus moves from the search
+    # field into the source gutter on reopen.
+    Compare-Region shown restored (372/1200) .32 (16.5/1200) .32
+    Compare-Region shown restored .38 .106 .118 .027
     Compare-Region opened jump 0.28 0.10 0.30 0.13 $false
     Compare-Region results again 0.05 0.15 0.17 0.06
 }
@@ -4740,6 +4793,8 @@ if($Scene -eq 'ai' -and !$Restore){
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI request or database mismatch"}
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false
+    # Restrict comparison to the field interior. A focus ring can appear.
+    if(!$Probe){Compare-Region filled protectedAnswer .68 .633 .03 .018}
     Compare-Region submitted unlock .647 .405 .123 .031 $false
     Compare-Region submitted unlockDismissed .647 .405 .123 .031
     Compare-Region submitted unlocked .282 .55 .37 .19
@@ -5335,6 +5390,27 @@ if($Scene -eq 'pan' -and $Probe -eq 'wide'){
     Compare-Region "$Probe-forward" "$Probe-forward-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-return" "$Probe-return-idle" $x 0.14 0.27 0.50
     Compare-Region "$Probe-forward-idle" "$Probe-return-idle" $x 0.14 0.27 0.50 $false
+}
+if($Scene -eq 'pan'){
+    $wide=$Probe -eq 'wide'
+    $cx=if($wide){542}elseif($Probe -eq 'pdf'){937}else{630}
+    $cy=if($wide){202}else{293}
+    $x=if($wide){.5}elseif($Probe -eq 'pdf'){.658}else{.287}
+    $y=if($wide){.233}else{.142}
+    $width=if($wide){.31}elseif($Probe -eq 'pdf'){.112}else{.188}
+    $height=if($wide){.064}else{.55}
+    Compare-Region "$Probe-beforeMiddle" "$Probe-latched" (($cx-19)/1200) (($cy-19)/760) .031 .049 $false
+    Compare-Region "$Probe-latched" "$Probe-still" $x $y $width $height
+    Compare-Region "$Probe-still" "$Probe-moving" $x $y $width $height $false
+    Compare-Region "$Probe-stopped" "$Probe-idle" $x $y $width $height
+    Compare-Region "$Probe-idle" "$Probe-released" $x $y $width $height $false
+    Compare-Region "$Probe-released" "$Probe-released-idle" $x $y $width $height
+    Compare-Region "$Probe-released-idle" "$Probe-again" (($cx-19)/1200) (($cy-19)/760) .031 .049 $false
+    Compare-Region "$Probe-released-idle" "$Probe-clicked" (($cx-19)/1200) (($cy-19)/760) .031 .049
+    if($Probe -eq 'pdf'){
+        Compare-Region pdf-clicked edge .637 .107 .021 .032 $false
+        Compare-Region pdf-clicked wheeled .637 .107 .021 .032
+    }
 }
 if($Scene -eq 'ink' -and $Probe -eq 'keys'){
     # Compare the same token after a tab and after four ASCII spaces.

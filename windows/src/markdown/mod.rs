@@ -174,6 +174,17 @@ impl Page {
             .filter(|s| s.bounds().contains(&p) && s.max_offset().x > px(0.))
             .cloned()
     }
+    pub fn auto_view(&self, p: Point<Pixels>) -> Option<(ListState, Option<ScrollHandle>)> {
+        if self.cell.is_some()
+            && self
+                .geometry
+                .nearest(p)
+                .is_some_and(|(at, _)| self.doc.table(at).is_some())
+        {
+            return None;
+        }
+        Some((self.list.clone(), self.horizontal(p)))
+    }
     pub fn overflowing(&self, p: Point<Pixels>) -> bool {
         self.list.max_offset_for_scrollbar().y > px(0.) || self.horizontal(p).is_some()
     }

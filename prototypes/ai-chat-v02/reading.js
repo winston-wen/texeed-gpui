@@ -2,7 +2,75 @@
 // actions and allow a wide inline table or code sample to pan independently.
 (() => {
   const pane = document.querySelector('#reading');
-  let drag, consume = false;
+  let drag, consume = false, auto;
+  const stop = () => {
+    if(!auto)return;
+    cancelAnimationFrame(auto.frame);
+    auto.marker.remove();
+    auto=null;
+  };
+  function advance(now){
+    const a=auto;
+    if(!a)return;
+    const speed=Math.sign(a.dy)*Math.min(1800,4*Math.max(0,Math.abs(a.dy)-12));
+    const max=pane.scrollHeight-pane.clientHeight;
+    a.frame=0;
+    if(!speed || (speed<0?pane.scrollTop<=0:pane.scrollTop>=max))return;
+    a.y+=speed*Math.min(0.1,(now-a.time)/1000);
+    a.time=now;
+    pane.scrollTop=Math.max(0,Math.min(a.y,max));
+    a.frame=requestAnimationFrame(advance)
+  }
+  window.addEventListener('mousedown',event=>{
+    if(auto){
+      stop();consume=true;event.preventDefault();event.stopImmediatePropagation();return
+    }
+    if(!pane.contains(event.target)||event.button!==1)return;
+    // Prevent Edge's native autoscroll from latching on a form control.
+    event.preventDefault();
+    if(event.shiftKey||event.ctrlKey||event.metaKey||event.altKey||
+        event.target.closest('button,a,input,select,textarea,[contenteditable=true]')||pane.scrollHeight<=pane.clientHeight)return;
+    for(let el=event.target;el!==pane;el=el.parentElement){
+      const s=getComputedStyle(el);
+      if(el.scrollHeight>el.clientHeight&&/auto|scroll/.test(s.overflowY)||
+         el.scrollWidth>el.clientWidth&&/auto|scroll/.test(s.overflowX))return
+    }
+    const b=pane.getBoundingClientRect(),marker=document.createElement('div');
+    marker.setAttribute('aria-hidden','true');
+    marker.dataset.autoScroll='true';
+    const clamp=(n,min,max)=>Math.min(max-25,Math.max(min+25,n));
+    marker.style.cssText='position:fixed;z-index:100;pointer-events:none;border:1px solid #3c3c3c96;background:#dbdbdbeb;border-radius:50%;width:48px;height:48px;transform:translate(-50%,-50%)';
+    marker.style.top=clamp(event.clientY,b.top,b.bottom)+'px';
+    marker.style.left=clamp(event.clientX,b.left,b.right)+'px';
+    marker.innerHTML='<svg viewBox="0 0 48 48"><circle cx="24" cy="24" r="2.6" fill="#333"/><path d="M20 14L24 9L28 14 M20 34L24 39L28 34" fill="none" stroke="#333" stroke-width="3" stroke-linecap="round"/></svg>';
+    document.body.append(marker);
+    auto={marker,origin:event,held:true,moved:false,frame:0};
+    event.preventDefault();event.stopImmediatePropagation()
+  },true);
+  window.addEventListener('mousemove',event=>{
+    if(!auto)return;
+    auto.dy=event.clientY-auto.origin.clientY;
+    if(Math.hypot(event.clientX-auto.origin.clientX,auto.dy)>12)auto.moved=true;
+    if(!auto.frame){
+      auto.y=pane.scrollTop;
+      auto.time=performance.now();
+      auto.frame=requestAnimationFrame(advance)
+    }
+  },true);
+  window.addEventListener('mouseup',e=>{
+    if(auto?.held&&e.button===1){
+      auto.held=false;
+      if(auto.moved)stop();
+      e.preventDefault();e.stopImmediatePropagation()
+    }
+  },true);
+  window.addEventListener('wheel',stop,true);
+  window.addEventListener('blur',stop);
+  window.addEventListener('keydown',e=>{
+    if(!auto)return;
+    stop();
+    if(e.key==='Escape'){e.preventDefault();e.stopImmediatePropagation()}
+  },true);
   function reset() {
     if (drag) pane.style.cursor = drag.cursor;
     drag = null;

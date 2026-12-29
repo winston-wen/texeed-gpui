@@ -222,6 +222,15 @@ impl Section<'_> {
         } else {
             widget
         };
+        if !disabled {
+            return div()
+                .when(c.block && matches!(c.kind(), "text" | "textarea"), |d| {
+                    d.w_full()
+                })
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                .child(widget)
+                .into_any_element();
+        }
         if row.form.locked && segment.frozen.is_none() {
             let gate = &row.locks[&(s, start)];
             gate.wrap(
@@ -612,6 +621,7 @@ impl Workspace {
             } else if row.form.waiting {
                 block = block.child(
                     h_flex()
+                        .on_mouse_down(MouseButton::Middle,|_,_,cx|cx.stop_propagation())
                         .flex_wrap()
                         .gap_2()
                         .text_size(px(13.))
@@ -668,6 +678,7 @@ impl Workspace {
                         .on_click(cx.listener(move |this, _, w, cx| this.retry_chat(i, n, w, cx)));
                     footer = footer.child(
                         h_flex()
+                            .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                             .on_mouse_down(MouseButton::Left, move |_, w, cx| focus.focus(w, cx))
                             .capture_key_down(|e: &KeyDownEvent, w, cx| {
                                 if e.keystroke.key == "space"
@@ -845,6 +856,10 @@ impl Workspace {
                     .min_h_0()
                     .relative()
                     .overflow_hidden()
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |ws, e, w, cx| ws.auto_start(Key::Chat(i), e, w, cx)),
+                    )
                     .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                         this.pan_press(Key::Chat(i), e, w, cx);
                         if e.button == MouseButton::Left

@@ -251,6 +251,7 @@ impl Workspace {
         self.cancel_multi_drag();
         self.ai.end_press();
         self.pan = Default::default();
+        self.auto = None;
         if let Some(Gesture::Sidebar(drag)) = self.gesture {
             self.project.sidebar_width = drag.initial;
         }
@@ -336,6 +337,11 @@ impl Workspace {
     }
     pub fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
+        if self.auto_release(e, cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.multi_move(e.position, Some(e.button), cx) {
             cx.stop_propagation();
             w.prevent_default();

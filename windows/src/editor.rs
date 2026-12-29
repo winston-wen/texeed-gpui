@@ -689,6 +689,10 @@ impl Workspace {
                 .when(self.marking_document(Key::Preview(i)), |d| {
                     d.cursor_crosshair()
                 })
+                .on_mouse_down(
+                    MouseButton::Middle,
+                    cx.listener(move |ws, e, w, cx| ws.auto_start(Key::Preview(i), e, w, cx)),
+                )
                 .capture_any_mouse_down(
                     cx.listener(move |this, e, w, cx| this.pan_press(Key::Preview(i), e, w, cx)),
                 )

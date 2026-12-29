@@ -83,7 +83,10 @@ impl Gate {
             .when(full, |d| d.w_full())
             .min_w_0()
             .when(!text, |d| {
-                d.track_focus(&anchor).tab_index(0).cursor_pointer()
+                d.track_focus(&anchor)
+                    .tab_index(0)
+                    .cursor_pointer()
+                    .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
             })
             .on_mouse_up(
                 MouseButton::Left,
@@ -102,6 +105,7 @@ impl Gate {
             let dismiss = anchor.clone();
             let bar = h_flex()
                 .id("answer-lock")
+                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
                 .occlude()
                 .gap(px(8.))
                 .px(px(7.))

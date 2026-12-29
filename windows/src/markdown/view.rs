@@ -776,6 +776,10 @@ impl Workspace {
                         }
                     }))
                     .on_scroll(cx.listener(move |this, _, _, cx| this.hide_note(i, cx)))
+                    .on_mouse_down(
+                        MouseButton::Middle,
+                        cx.listener(move |ws, e, w, cx| ws.auto_start(Key::Source(i), e, w, cx)),
+                    )
                     .capture_any_mouse_down(
                         cx.listener(move |this, e, w, cx| this.pan_press(Key::Source(i), e, w, cx)),
                     )

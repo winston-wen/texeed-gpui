@@ -12,6 +12,9 @@ pub struct Pan {
 }
 
 impl Pan {
+    pub fn cancel_click(&mut self, button: MouseButton) {
+        self.tail = Some(button);
+    }
     pub fn grabbing(&self) -> bool {
         self.dragging.is_some()
     }
@@ -134,6 +137,7 @@ impl Workspace {
                 }
             }
             Key::Chat(i) => {
+                self.ai.cancel_read_jump(i);
                 if let Some(view) = self.ai.read_scroll(i) {
                     view.scroll_by(-delta.y)
                 }

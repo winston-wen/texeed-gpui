@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod ai;
+mod autopan;
 mod crop;
 mod diagnostics;
 mod dock;
@@ -154,6 +155,7 @@ fn main() {
                     layout: Default::default(),
                     gesture: None,
                     pan: Default::default(),
+                    auto: None,
                     tab_menu: None,
                     confirming: false,
                     discard: false,
@@ -309,6 +311,7 @@ struct Workspace {
     layout: dock::Layout,
     gesture: Option<panes::Gesture>,
     pan: pan::Pan,
+    auto: Option<autopan::AutoScroll>,
     tab_menu: Option<panes::Popup>,
     history_writable: bool,
     frame: history::Frame,
@@ -710,6 +713,7 @@ impl Render for Workspace {
     fn render(&mut self, w: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         self.refresh_index(cx);
         self.resume_external(cx);
+        let auto = self.auto_layer(w, cx);
         let size = w.viewport_size();
         let width: f32 = size.width.into();
         let narrow = width < NARROW;
@@ -737,7 +741,13 @@ impl Render for Workspace {
             .tab_group()
             .capture_key_down(cx.listener(Self::key))
             .on_modifiers_changed(cx.listener(Self::modifiers))
-            .capture_any_mouse_down(cx.listener(|this, _, _, cx| {
+            .capture_any_mouse_down(cx.listener(|this, e: &MouseDownEvent, w, cx| {
+                if this.stop_auto(cx) {
+                    this.pan.cancel_click(e.button);
+                    cx.stop_propagation();
+                    w.prevent_default();
+                    return;
+                }
                 this.ai.end_press();
                 if this.ai.dismiss_math() {
                     cx.notify()
@@ -836,6 +846,7 @@ impl Render for Workspace {
             })
             .children(self.fullscreen_hint.clone())
             .when_some(self.drag_overlay(w), |d, layer| d.child(layer))
+            .children(auto)
             .when(self.pan.grabbing(), |d| {
                 d.child(div().absolute().inset_0().cursor(CursorStyle::ClosedHand))
             })

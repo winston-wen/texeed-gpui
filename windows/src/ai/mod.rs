@@ -574,6 +574,12 @@ impl Workspace {
 }
 
 impl Session {
+    pub(crate) fn cancel_read_jump(&mut self, i: usize) {
+        if let Some(chat) = self.chats.get_mut(&i) {
+            chat.marks.jump = None;
+            chat.viewport.line.clear();
+        }
+    }
     pub fn read_scroll(&self, i: usize) -> Option<&ListState> {
         self.chats.get(&i).map(|c| &c.viewport.list)
     }
