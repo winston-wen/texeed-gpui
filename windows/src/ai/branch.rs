@@ -292,6 +292,7 @@ impl Workspace {
             )
             .child(
                 gpui_component::text::TextView::markdown(("origin-text", i), quote)
+                    .image_source(image_preview::resolver(self.project.root.clone()))
                     .style(typography::markdown())
                     .selectable(true),
             );

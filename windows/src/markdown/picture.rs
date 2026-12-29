@@ -8,7 +8,7 @@ use std::{
 };
 use url::Url;
 #[derive(Debug)]
-pub(super) struct Picture {
+pub(crate) struct Picture {
     pub range: Range<usize>,
     pub alt: String,
     pub label: Range<usize>,
@@ -29,7 +29,7 @@ fn visit<'a>(node: &'a Node, defs: &mut HashMap<&'a str, &'a str>, images: &mut 
         }
     }
 }
-pub(super) fn scan(text: &str) -> Vec<Picture> {
+pub(crate) fn scan(text: &str) -> Vec<Picture> {
     if !text.contains("![") {
         return vec![];
     }

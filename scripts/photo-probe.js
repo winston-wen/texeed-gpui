@@ -44,8 +44,26 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(saved.turns[0].message,'');
             assert.equal(await page.locator('#answers img').getAttribute('src'),image);
             await page.screenshot({path:resolve(out,colorScheme+'.png')});
+            await page.goto(pathToFileURL(resolve(__dirname,'../prototypes/ai-chat-v02/marks.html')).href);
+            const orbit=page.locator('#orbit button');
+            await page.locator('#draft').fill('未发送');
+            await orbit.click();
+            await page.locator('#imageBox nav button').nth(1).click();
+            assert.equal(await page.locator('#imageBox output').textContent(),'125%');
+            await page.screenshot({path:resolve(out,'orbit-'+colorScheme+'.png')});
+            await page.keyboard.press('Escape');
+            await orbit.click({button:'right'});
+            await page.locator('#add').click();
+            assert.equal(await page.locator('#labelText').inputValue(),'[图片] 轨道示意图');
+            await page.locator('#save').click();
+            await page.reload();
+            await page.keyboard.press('Control+g');
+            await page.locator('#items button').first().click();
+            assert.equal(await orbit.evaluate(e=>e===document.activeElement),true);
+            assert.equal(await page.locator('#draft').inputValue(),'未发送');
+            await page.screenshot({path:resolve(out,'bookmark-'+colorScheme+'.png')});
             await context.close();
         }
     }finally{await browser.close()}
-    console.log('Verified image-only submission, unchecked image and reload');
+    console.log('Verified image-only submission, zoom, bookmark navigation, drafts and reload');
 })().catch(e=>{console.error(e);process.exitCode=1});

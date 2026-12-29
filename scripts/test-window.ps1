@@ -3168,7 +3168,38 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             if($selected.Trim() -cne '两次出现。第二次出现。再次核对。'){throw "Inline link leaked into selection $selected"}
         }
     }
-    if($Scene -eq 'marks' -and $Probe -eq 'reopen'){
+    if($Scene -eq 'marks' -and $Probe -eq 'pictures' -and $Restore){
+        Save-Frame photos
+        Send-WindowClick 452 270
+        Save-Frame opened
+        Send-WindowClick 567 80
+        Save-Frame magnified
+        Send-WindowKey 27
+        Save-Frame dismissed
+        Send-Pointer 0x204 2 452 270
+        Send-Pointer 0x205 0 452 270
+        Save-Frame selectedPhoto
+        Send-WindowClick 498 343
+        Save-Frame caption
+        Send-WindowKey 13
+        Save-Frame tagged
+        Send-Pointer 0x204 2 452 270
+        Send-Pointer 0x205 0 452 270
+        Start-Sleep -Milliseconds 420
+        Send-WindowClick 496 287
+        Save-Frame annotatePhoto
+        Send-ChatText '轨道'
+        Save-Frame annotatedPhoto
+        Send-WindowClick 779 447
+        Save-Frame savedPhoto
+    }elseif($Scene -eq 'marks' -and $Probe -eq 'restoredPhoto' -and $Restore){
+        Save-Frame persistedPhoto
+        Send-WindowClick 1159 380
+        Save-Frame photoList
+        Send-WindowClick 886 490
+        Start-Sleep -Milliseconds 650
+        Save-Frame jumpedPhoto
+    }elseif($Scene -eq 'marks' -and $Probe -eq 'reopen'){
         Send-WindowClick 1030 229
         Save-Frame restored
         Send-WindowClick 948 306
@@ -5284,6 +5315,18 @@ f'(x)&=2x
     }
     if($Scene -in 'paste','revise','marks','branch','notes'){
         $first="# 匀速运动`n`n导语。先检查前提。`n`n## 速度`n`n两次出现。第二次出现。再次核对。`n`n说明与例子。"
+        if($Probe -eq 'pictures'){
+            Set-Content "$project/orbit plot.svg" '<svg xmlns="http://www.w3.org/2000/svg" width="324" height="124"><rect width="324" height="124" rx="8" fill="#182c43"/><ellipse cx="162" cy="62" rx="120" ry="44" stroke-width="3" stroke="#3cbbc8" fill="none"/><circle cx="90" cy="62" r="14" fill="#ffc251"/></svg>'
+            $first=@"
+观察轨道。
+
+![轨道示意图](orbit%20plot.svg)
+
+焦点在左侧。
+
+![不可用](../outside.png)
+"@
+        }
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
     }
     if($Scene -eq 'unlock'){
@@ -5489,6 +5532,21 @@ f'(x)&=2x
     }
     if($Scene -eq 'marks'){
         & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -eq 'pictures'){
+            Compare-Region photos dismissed .29 .28 .25 .16
+            Compare-Region photos opened .29 .28 .25 .16 $false
+            Compare-Region opened magnified .34 .41 .31 .15 $false
+            Compare-Region dismissed tagged .281 .31 .007 .125 $false
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state picture-anchor
+            if($LASTEXITCODE){throw 'Lost image annotation'}
+            & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe restoredPhoto
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state picture-anchor
+            if($LASTEXITCODE){throw 'Lost image anchor after reopening'}
+            Compare-Region persistedPhoto photoList .656 .595 .195 .068 $false
+            Compare-Region persistedPhoto jumpedPhoto .656 .595 .195 .068
+            Compare-Region savedPhoto persistedPhoto .29 .285 .25 .146
+            return
+        }
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state marks
         if($LASTEXITCODE){throw 'Bookmark or draft not saved'}
         Compare-Region answer folded 0.289 0.38 0.14 0.07 $false

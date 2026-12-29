@@ -804,6 +804,24 @@ if (action==='serve'){
         db.close();
         process.exit(0);
     }
+    if(action==='picture-anchor'){
+        const raw='![轨道示意图](orbit%20plot.svg)',source=Turns[0].Answer;
+        assert.equal(header.Draft,'未发送');
+        assert.equal(header.Bookmarks.length,1);
+        assert.equal(header.Entries.length,1);
+        assert.equal(header.Entries[0].Question,'轨道');
+        const label='[图片] 轨道示意图';
+        assert.equal(header.Bookmarks[0].Label,label);
+        for(const a of [header.Bookmarks[0].Anchor,header.Entries[0].AnswerAnchor]){
+            assert.equal(a.Quote,label);
+            assert.equal(a.gpuiSource,raw);
+            assert.equal(a.TextOffset,source.indexOf(raw));
+            assert.equal(a.Length,raw.length);
+        }
+        console.log('Verified image bookmark, annotation, draft and source offsets.');
+        db.close();
+        process.exit(0);
+    }
     if(action==='marks'||action==='deleted'){
         const first=Turns[0].Segments[0];
         assert.equal(header.Draft,'未发送');

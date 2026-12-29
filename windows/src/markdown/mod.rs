@@ -17,7 +17,7 @@ pub(crate) mod ink;
 pub(crate) use grid::Target as GridTarget;
 mod links;
 mod paragraph;
-mod picture;
+pub(crate) mod picture;
 mod prose;
 mod rich;
 mod split;

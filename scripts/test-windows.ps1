@@ -33,6 +33,7 @@ try {
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light -Probe conflict | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light -Probe rich | Format-List
+            & "$PSScriptRoot/test-window.ps1" -Scene marks -WaitMs 2000 -LightTheme:$light -Probe pictures | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene unlock -WaitMs 1750 -LightTheme:$light -Probe wide | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene narrow -Probe focus -WaitMs 1600 -LightTheme:$light | Format-List
             & "$PSScriptRoot/test-window.ps1" -Scene corners -WaitMs 2200 -LightTheme:$light |Format-List

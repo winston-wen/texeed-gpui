@@ -31,7 +31,7 @@ impl Region {
         let source = self.source(ws)?;
         let raw = source.get(r.clone())?;
         let quote = if quote.is_empty() {
-            raw.to_owned()
+            image_preview::label(raw).unwrap_or_else(|| raw.to_owned())
         } else {
             quote
         };
@@ -230,6 +230,14 @@ impl RenderOnce for Rich {
         let mut view = TextView::new(&state)
             .style(typography::markdown())
             .selectable(self.selectable);
+        let pictures = source.contains("![") || source.contains('<');
+        if pictures {
+            let root = self
+                .owner
+                .read_with(cx, |ws, _| ws.project.root.clone())
+                .unwrap_or_default();
+            view = view.image_source(image_preview::resolver(root));
+        }
         if let Some(ext) = self.extensions {
             view = view.markdown_extensions(ext)
         }
@@ -294,7 +302,8 @@ impl RenderOnce for Rich {
             // The workspace consumes both releases after a two-button pan.
             .capture_any_mouse_up(move |e: &MouseUpEvent, w, cx| {
                 let pen = marking && e.button == MouseButton::Left && !e.modifiers.modified();
-                if !pen && e.button != MouseButton::Right {
+                let inspect = pictures && e.button == MouseButton::Left && !e.modifiers.modified();
+                if !pen && !inspect && e.button != MouseButton::Right {
                     return;
                 }
                 let state = target.read(cx);
@@ -307,11 +316,36 @@ impl RenderOnce for Rich {
                     .to_owned();
                 let at = state.source_offset_for_point(e.position);
                 let pointer = at.as_ref().map(|hit| track.original(hit.offset(), false));
-                if selected.is_none()
-                    && let Some(atom) = at.and_then(|h| h.atom())
+                let atom = at
+                    .and_then(|hit| hit.atom())
+                    .map(|r| track.original(r.start, false)..track.original(r.end, true));
+                if pictures
+                    && let Some(range) = atom.clone()
+                    && let Ok(Some((root, src))) = owner.read_with(cx, |ws, _| {
+                        let src = region.source(ws)?;
+                        src.get(range.clone())?
+                            .starts_with("![")
+                            .then(|| (ws.project.root.clone(), src.to_owned()))
+                    })
                 {
-                    selected =
-                        Some(track.original(atom.start, false)..track.original(atom.end, true));
+                    if inspect
+                        && selected.is_none()
+                        && image_preview::clicked(&root, &src, range.clone(), w, cx)
+                    {
+                        w.prevent_default();
+                        cx.stop_propagation();
+                        return;
+                    }
+                    if !inspect {
+                        selected = Some(range);
+                        quote.clear();
+                    }
+                }
+                if inspect && !pen {
+                    return;
+                }
+                if selected.is_none() && atom.is_some() {
+                    selected = atom;
                     quote.clear()
                 }
                 let target = target.clone();

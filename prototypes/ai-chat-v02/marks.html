@@ -32,6 +32,9 @@ select{margin:0 0 6px auto;padding:4px;display:block;background:var(--code);colo
 .row button:first-child{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #items{max-height:118px;overflow:auto;font-size:13px}p[data-saved]{box-shadow:-3px 0 var(--accent)}
 #notice{color:var(--muted);font-size:13px}#save{background:var(--accent);color:var(--bg)}
+#orbit button{padding:0;cursor:zoom-in;max-width:100%}#orbit svg{display:block;max-width:100%;height:auto}
+#imageBox{width:min(95vw,980px)}#imageBox nav{display:flex;align-items:baseline;gap:16px;justify-content:center}
+#imageBox section{overflow:auto;height:68vh;display:grid}#imageBox svg{margin:auto}
 </style>
 <header><a href="sections.html">‹　章节折叠</a>　/　书签与跳转　/　<a href="branch.html">选区追问 ›</a></header>
 <main id="reading">
@@ -45,15 +48,18 @@ select{margin:0 0 6px auto;padding:4px;display:block;background:var(--code);colo
 <p id="words">两次出现。第二次出现。再次核对。</p>
 <p id="more">说明与例子。</p>
 <p id="formula" class="formula">v = s / t</p>
+<p id="orbit"><button aria-label="轨道示意图"><svg role="img" aria-label="轨道示意图" width="324" height="124" viewBox="0 0 324 124"><rect width="324" height="124" rx="8" fill="#182c43"/><ellipse cx="162" cy="62" rx="120" ry="44" stroke-width="3" stroke="#3cbbc8" fill="none"/><circle cx="90" cy="62" r="14" fill="#ffc251"/></svg></button></p>
 </section></section></main>
 <footer><div id="notice">选中原文后右键添加标签　·　Ctrl+G 跳转</div><textarea id="draft" rows="3" placeholder="继续提问" aria-label="未发送草稿"></textarea></footer>
 <button id="ball" title="书签与跳转 · Ctrl+G" aria-label="书签与跳转"><svg width="16" height="16" viewBox="0 0 16 16"><path d="M3 2H13V15L8 12 3 15Z" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linejoin="round"/></svg></button>
 <aside id="surface" hidden><strong>书签</strong><input id="query" placeholder="跳转到书签 · Ctrl+G"><select id="sort" aria-label="书签排序"><option value="document">按行文顺序</option><option value="alphabetical">按字典序</option></select><div id="items"></div></aside>
 <button id="add" hidden>添加标签</button>
 <dialog id="labelBox"><form method="dialog"><strong>添加标签</strong><label><br>标签名称<input id="labelText" maxlength="120"></label><div><button value="cancel" type="button" id="cancel">取消</button><button value="save" id="save">添加</button></div></form></dialog>
+<dialog id="imageBox" aria-label="轨道示意图"><strong>轨道示意图</strong>
+<nav><button>−</button><output>100%</output><button>+</button><button>适应</button><button>100%</button><button>关闭</button></nav><section></section></dialog>
 <script src="reading.js"></script>
 <script>
-const {reading,question,chapter,content,intro,speed,bodyText,words,more,formula,draft,ball,surface,query,sort,items,add,labelBox,labelText,cancel,save}=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.id,el]))
+const {orbit,imageBox,reading,question,chapter,content,intro,speed,bodyText,words,more,formula,draft,ball,surface,query,sort,items,add,labelBox,labelText,cancel,save}=Object.fromEntries([...document.querySelectorAll('[id]')].map(el=>[el.id,el]))
 const key='texeed:marks:v1',state=JSON.parse(localStorage.getItem(key)||'null')||{x:.98,y:.45,marks:[],order:'document',draft:''}
 const persist=()=>localStorage.setItem(key,JSON.stringify(state))
 draft.value=state.draft; draft.oninput=()=>{state.draft=draft.value;persist()}
@@ -88,14 +94,40 @@ document.addEventListener('pointerdown',e=>{
  if(e.target!==add)add.hidden=true
 })
 const rows=[...reading.querySelectorAll('p[id]')]
+const large=orbit.querySelector('svg').cloneNode(true)
+const viewport=imageBox.querySelector('section')
+viewport.append(large)
+let zoom=1
+function resizeImage(n){
+ zoom=Math.max(.1,Math.min(16,n))
+ large.setAttribute('width',324*zoom)
+ large.setAttribute('height',124*zoom)
+ imageBox.querySelector('output').value=Math.round(100*zoom)+'%'
+}
+const fitImage=()=>resizeImage(Math.min(1,viewport.clientWidth/324,viewport.clientHeight/124))
+orbit.querySelector('button').onclick=()=>{imageBox.showModal();fitImage()}
+imageBox.querySelector('nav').onclick=e=>{
+ switch(e.target.textContent){
+ case '−':resizeImage(zoom/1.25);break
+ case '+':resizeImage(zoom*1.25);break
+ case '适应':fitImage();break
+ case '100%':resizeImage(1);break
+ case '关闭':imageBox.close();break
+ }
+}
 reading.oncontextmenu=e=>{
+ if(orbit.contains(e.target)){
+  capture={index:rows.indexOf(orbit),start:0,quote:'[图片] 轨道示意图'}
+ }else{
  const selection=getSelection()
  if(!selection.rangeCount||selection.isCollapsed)return
  const range=selection.getRangeAt(0),index=rows.findIndex(el=>el.contains(range.commonAncestorContainer))
  const quote=selection.toString()
  if(index<0||!quote.trim()||quote.length>40000)return
- e.preventDefault()
  capture={index,start:range.startOffset,quote}
+ }
+ e.preventDefault()
+ const index=capture.index
  add.textContent=index?'添加标签':'为所选内容添加标签'
  add.hidden=false
  Object.assign(add.style,{left:Math.min(innerWidth-add.offsetWidth,e.clientX)+'px',top:Math.min(innerHeight-add.offsetHeight,e.clientY)+'px'})
@@ -112,6 +144,7 @@ function jump(mark){
  if(mark.index)fold(chapter,content,false)
  if(bodyText.contains(node))fold(speed,bodyText,false)
  node.scrollIntoView({block:'center'})
+ if(node===orbit){orbit.querySelector('button').focus();return}
  const range=new Range()
  range.setStart(node.firstChild,mark.start);range.setEnd(node.firstChild,mark.start+mark.quote.length)
  const sel=getSelection();sel.removeAllRanges();sel.addRange(range)
@@ -133,7 +166,7 @@ function refresh(){
 }
 query.oninput=refresh
 onkeydown=e=>{
- if(e.isComposing||labelBox.open)return
+ if(e.isComposing||labelBox.open||imageBox.open)return
  if(e.ctrlKey&&e.key.toLowerCase()==='g'){toggle(true);query.focus()}
  else if(e.key==='Escape'){toggle(false);add.hidden=true;ball.focus()}
  else if(surface.hidden||!list.length||e.target!==query)return

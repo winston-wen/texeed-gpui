@@ -282,7 +282,8 @@ impl Workspace {
                 .unwrap_or_default()
                 .to_string_lossy()
                 .into_owned();
-            let load = image_preview::Local::load(path.to_owned(), cx);
+            let load =
+                image_preview::Decoded::load(image_preview::Location::Local(path.to_owned()), cx);
             let work = cx.background_spawn(load);
             self.project.preview = Some(cx.spawn_in(w, async move |this, cx| {
                 let picture = work.await;

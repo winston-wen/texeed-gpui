@@ -1,6 +1,15 @@
-//! Image decoding is confined to the local file. SVG references never
+//! Decode a bounded local file or public web image. SVG references never
 //! cause a second file or network read.
 use super::*;
+mod chat;
+pub(crate) use chat::{clicked, label, resolver};
+
+#[derive(Debug, Clone, Hash, Eq, PartialEq)]
+pub(crate) enum Location {
+    Local(PathBuf),
+    Project(PathBuf),
+    Remote(url::Url),
+}
 use gpui_component::{
     WindowExt,
     button::{Button, ButtonVariants},
@@ -44,7 +53,7 @@ fn render(tree: &usvg::Tree, factor: f32) -> Option<Arc<RenderImage>> {
     }
     Some(Arc::new(RenderImage::new([image::Frame::new(buffer)])))
 }
-fn vector(bytes: &[u8]) -> Option<Picture> {
+fn vector(bytes: &[u8], scale: f32) -> Option<Picture> {
     static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
         let mut db = usvg::fontdb::Database::new();
         db.load_system_fonts();
@@ -60,7 +69,7 @@ fn vector(bytes: &[u8]) -> Option<Picture> {
     };
     let tree = usvg::Tree::from_data(bytes, &opts).ok()?;
     Some(Picture {
-        image: render(&tree, 2.)?,
+        image: render(&tree, scale)?,
         width: tree.size().width(),
         height: tree.size().height(),
         zoomable: true,
@@ -71,13 +80,13 @@ fn vector(bytes: &[u8]) -> Option<Picture> {
 // viewport and a bounded set of recently used images, including failed reads.
 #[derive(Default)]
 struct Cache {
-    files: std::collections::HashMap<PathBuf, (u64, Option<Arc<RenderImage>>)>,
+    files: std::collections::HashMap<Location, (u64, Option<Arc<RenderImage>>)>,
     generation: u64,
     scheduled: bool,
 }
 impl Global for Cache {}
-fn discard(cx: &mut App, path: &PathBuf, image: Option<Arc<RenderImage>>) {
-    cx.remove_asset::<Local>(path);
+fn discard(cx: &mut App, path: &Location, image: Option<Arc<RenderImage>>) {
+    cx.remove_asset::<Decoded>(path);
     if let Some(image) = image {
         cx.drop_image(image, None)
     }
@@ -89,7 +98,10 @@ pub fn invalidate(mut changed: impl FnMut(&Path) -> bool, cx: &mut App) -> bool 
     let stale = cx
         .global_mut::<Cache>()
         .files
-        .extract_if(|path, _| changed(path))
+        .extract_if(|key, _| match key {
+            Location::Project(path) | Location::Local(path) => changed(path),
+            Location::Remote(_) => false,
+        })
         .collect::<Vec<_>>();
     let any = !stale.is_empty();
     for (path, (_, img)) in stale {
@@ -98,7 +110,10 @@ pub fn invalidate(mut changed: impl FnMut(&Path) -> bool, cx: &mut App) -> bool 
     any
 }
 pub fn load(path: PathBuf, w: &mut Window, cx: &mut App) -> Option<Option<Picture>> {
-    let value = w.use_asset::<Local>(&path, cx);
+    lookup(Location::Local(path), w, cx)
+}
+fn lookup(path: Location, w: &mut Window, cx: &mut App) -> Option<Option<Picture>> {
+    let value = w.use_asset::<Decoded>(&path, cx);
     let cache = cx.default_global::<Cache>();
     cache.files.insert(
         path,
@@ -142,28 +157,36 @@ pub fn load(path: PathBuf, w: &mut Window, cx: &mut App) -> Option<Option<Pictur
     }
     value
 }
-pub enum Local {}
-impl Asset for Local {
-    type Source = PathBuf;
+fn read_file(file: &std::fs::File) -> Option<Vec<u8>> {
+    let meta = file.metadata().ok()?;
+    if !meta.is_file() || meta.len() > BYTE_LIMIT {
+        return None;
+    }
+    let mut bytes = vec![];
+    file.take(BYTE_LIMIT + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= BYTE_LIMIT).then_some(bytes)
+}
+pub(crate) enum Decoded {}
+impl Asset for Decoded {
+    type Source = Location;
     type Output = Option<Picture>;
-    fn load(path: PathBuf, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
+    fn load(source: Location, cx: &mut App) -> impl Future<Output = Self::Output> + Send + 'static {
         let renderer = cx.svg_renderer();
         async move {
-            let meta = path.metadata().ok()?;
-            if !meta.is_file() || meta.len() > BYTE_LIMIT {
-                return None;
-            }
-            let mut bytes = vec![];
-            std::fs::File::open(path)
-                .ok()?
-                .take(BYTE_LIMIT + 1)
-                .read_to_end(&mut bytes)
-                .ok()?;
-            if bytes.len() as u64 > BYTE_LIMIT {
-                return None;
-            }
+            // TextView derives the DIP size directly from the raster. The
+            // standalone preview renders the SVG tree again when zoomed.
+            let scale = if matches!(source, Location::Local(_)) {
+                2.
+            } else {
+                1.
+            };
+            let bytes = match source {
+                Location::Local(path) => read_file(&std::fs::File::open(path).ok()?)?,
+                Location::Project(path) => read_file(&safe_path::checked(&path, false).ok()?.file)?,
+                Location::Remote(url) => chat::fetch(url)?,
+            };
             let Ok(format) = image::guess_format(&bytes) else {
-                return vector(&bytes);
+                return vector(&bytes, scale);
             };
             let format = ImageFormat::from_mime_type(format.to_mime_type())?;
             let zoomable = matches!(format, ImageFormat::Gif);
