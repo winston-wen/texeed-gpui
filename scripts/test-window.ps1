@@ -3318,13 +3318,42 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         }
     }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -in 'base','current'){
-        $x=if($Probe -eq 'base'){778}else{645}
+        # Prior versions use equal columns. Identify the actual checkbox by
+        # the two bright edges on its empty middle row, before collecting samples.
+        $bitmap=[Drawing.Bitmap]::new("$fixture/restored.png")
+        try{
+            $x=foreach($candidate in 645,778){
+                $edges=foreach($dx in -11..11){
+                    $c=$bitmap.GetPixel([int](($candidate+$dx)*$bitmap.Width/1200),[int](291*$bitmap.Height/760))
+                    if($c.R -gt 104){$dx}
+                }
+                if(@($edges).Count -and $edges[0] -lt -4 -and $edges[-1] -gt 4){$candidate}
+            }
+            if(@($x).Count -ne 1){throw "Cannot identify practice checkbox at $x"}
+        }finally{$bitmap.Dispose()}
         foreach($step in 1..22){
             Send-WindowClick $x 291
             Start-Sleep -Milliseconds 140
         }
         Start-Sleep -Milliseconds 510
         Save-Frame "$Probe-after"
+    }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'conflict'){
+        Send-Pointer 0x200 0 705 244
+        Start-Sleep -Milliseconds 1250
+        Save-Frame sharedKey
+        Send-WindowClick 705 244
+        Send-WindowKey 9
+        Send-WindowKey 13
+        Save-Frame editable
+        Send-WindowClick 705 244
+        Send-ChatText '42'
+        Send-Pointer 0x200 0 645 291
+        Start-Sleep -Milliseconds 1250
+        Save-Frame secondKey
+        Send-WindowClick 645 291
+        Send-WindowClick 440 671
+        Save-Frame assigned
     }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'keys'){
         Send-WindowClick 571 244
@@ -5096,6 +5125,15 @@ f'(x)&=2x
         }
         $turns=@(@{Id='t1';Question='题目';Answer=$answer;texeedFormProtocolVersion=1},
             @{Id='t2';Question='提交填写的答案';Answer='收到。';texeedFormSubmissionsV1=@(@{TurnId='t1';Values=$values})})
+        if($Probe -eq 'conflict'){
+            $turns[0].Answer=@"
+| 步骤 | 结果 |
+|---|---|
+| 代入 | {{text:q}} |
+| 复核 | {{checkbox:q:已复核}} |
+"@
+            $turns[1].texeedFormSubmissionsV1[0].Values=@{q='旧答案'}
+        }
         if($Probe -in 'base','current'){
             $turns=@(@{Id='t1';Question='题目';Answer=@"
 | 步骤 | 结果 |
@@ -5280,6 +5318,17 @@ f'(x)&=2x
     if($Scene -eq 'unlock'){
         & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
         if($Probe -in 'base','current'){return}
+        if($Probe -eq 'conflict'){
+            Compare-Region restored sharedKey .61 .357 .18 .068 $false
+            Compare-Region editable secondKey .56 .41 .19 .071 $false
+            Compare-Region editable assigned .534 .302 .036 .096 $false
+            & $PSCommandPath -Scene unlock -WaitMs 2050 -Restore $state -LightTheme:$LightTheme -Probe 'recheck'
+            Compare-Region assigned restored .534 .302 .034 .089
+            Compare-Region assigned restored .26 .78 .4 .025 $false
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state old-field
+            if($LASTEXITCODE){throw 'Missing old value or typed draft'}
+            return
+        }
         if($Probe -eq 'keys'){
             Compare-Region tabStart tabEnd .31 .239 .57 .042 $false
             Compare-Region tabBack tabEnd .31 .239 .57 .042 $false

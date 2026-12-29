@@ -184,6 +184,7 @@ pub struct Schema {
     pub feedback: BTreeMap<String, (&'static str, String)>,
     pub values: BTreeMap<String, String>,
     pub ambiguous: BTreeMap<String, String>,
+    unresolved: Vec<String>,
     pub files: BTreeMap<String, Vec<String>>,
     pub previous: BTreeMap<String, Vec<String>>,
 }
@@ -246,6 +247,7 @@ impl Schema {
             feedback: BTreeMap::new(),
             values: BTreeMap::new(),
             ambiguous: BTreeMap::new(),
+            unresolved: vec![],
             files: BTreeMap::new(),
             previous: if reopened {
                 last.and_then(|(_, v)| serde_json::from_value(v["Attachments"].clone()).ok())
@@ -261,6 +263,21 @@ impl Schema {
         }
         let mut values = BTreeMap::new();
         let mut ambiguous = BTreeMap::new();
+        let mut unresolved = vec![];
+        for (&id, kinds) in &types {
+            let submitted = locked.and_then(|s| s["AmbiguousLegacy"][id].as_str());
+            let old = submitted.or_else(|| (kinds.len() > 1).then(|| draft[id].as_str()).flatten());
+            let Some(old) = old else {
+                continue;
+            };
+            for kind in kinds {
+                let key = format!("{kind}:{id}");
+                if submitted.is_some() || *kind == "file" || draft.get(&key).is_none() {
+                    ambiguous.insert(id.to_owned(), old.to_owned());
+                    unresolved.push(key);
+                }
+            }
+        }
         let mut files = BTreeMap::new();
         for c in schema.controls() {
             if c.kind() == "file" {
@@ -275,14 +292,8 @@ impl Schema {
                 continue;
             }
             let mut val = draft[&c.key].as_str();
-            if val.is_none()
-                && let Some(old) = draft[c.id()].as_str()
-            {
-                if types[c.id()].len() == 1 {
-                    val = Some(old)
-                } else {
-                    ambiguous.insert(c.id().to_string(), old.to_owned());
-                }
+            if val.is_none() && types[c.id()].len() == 1 && !ambiguous.contains_key(c.id()) {
+                val = draft[c.id()].as_str()
             }
             let default = if c.kind() == "checkbox" { "false" } else { "" };
             values.insert(
@@ -292,6 +303,7 @@ impl Schema {
         }
         schema.values = values;
         schema.ambiguous = ambiguous;
+        schema.unresolved = unresolved;
         schema.files = files;
         schema.feedback = grading::feedback(turns, turn, &schema);
         schema
@@ -302,6 +314,23 @@ impl Schema {
             .filter(|s| s.frozen.is_none())
             .flat_map(|s| &s.controls)
     }
+    pub fn old_value(&self, c: &Control) -> Option<&str> {
+        let value = self.ambiguous.get(c.id())?;
+        (c.kind() != "file" && self.unresolved.contains(&c.key)).then_some(value.as_str())
+    }
+
+    pub fn assigned(&mut self, key: &str) {
+        if self.unresolved.is_empty() {
+            return;
+        }
+        self.unresolved.retain(|v| v != key);
+        self.ambiguous.retain(|id, _| {
+            self.unresolved
+                .iter()
+                .any(|v| v.split_once(':').is_some_and(|(_, v)| v == id))
+        });
+    }
+
     pub fn complete(&self) -> bool {
         let mut any = false;
         for c in self.controls() {
@@ -424,6 +453,31 @@ mod tests {
         assert!(!check.complete());
         check.values.insert("checkbox:y".into(), "true".into());
         assert!(check.complete())
+    }
+    #[test]
+    fn typed_values_resolve_conflicts_independently() {
+        let mut t = sample("{{text:q}} {{checkbox:q:确认}} {{radio:q:x:选项}}");
+        t[DRAFT] = json!({"q":"旧答","text:q":"新答"});
+        let mut s = Schema::read(&t, &[]);
+        assert_eq!(s.old_value(&s.segments[0].controls[0]), None);
+        assert_eq!(s.old_value(&s.segments[0].controls[1]), Some("旧答"));
+        s.assigned("checkbox:q");
+        assert_eq!(s.old_value(&s.segments[0].controls[1]), None);
+        assert_eq!(s.old_value(&s.segments[0].controls[2]), Some("旧答"));
+        s.assigned("radio:q");
+        assert!(s.snapshot("turn").unwrap().get("AmbiguousLegacy").is_none());
+        t[LOCK] = json!({"Values":{"text:q":"新答","checkbox:q":"false"},"AmbiguousLegacy":{"q":"原始值"}});
+        let s = Schema::read(&t, &[]);
+        assert_eq!(s.old_value(&s.segments[0].controls[0]), Some("原始值"));
+        assert_eq!(s.values["text:q"], "新答");
+    }
+    #[test]
+    fn file_and_text_cannot_share_an_untyped_answer() {
+        let mut t = sample("{{file:q:文件}} {{text:q}}");
+        t[DRAFT] = json!({"q":"旧答","text:q":"新答"});
+        let s = Schema::read(&t, &[]);
+        assert_eq!(s.ambiguous["q"], "旧答");
+        assert_eq!(s.old_value(&s.segments[0].controls[1]), None);
     }
     #[test]
     fn repeated_question_preserves_prior_reply_and_validates_current_options() {

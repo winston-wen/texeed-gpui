@@ -57,7 +57,7 @@ textarea,input{caret-color:#62e5ff}
 <main id="reading"></main>
 <script src="currency.js" data-fields="#chat textarea"></script>
 <script src="reading.js"></script>
-<footer><div id="notice" role="status" hidden></div><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
+<footer><div id="old-answer" role="status" hidden>旧表单有不同类型共用同一字段标识，旧值已保留但无法自动归属。请检查并重新填写。</div><div id="notice" role="status" hidden></div><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
 <script src="scenarios.js"></script>
 <script type="module">
 const id=Number(new URLSearchParams(location.search).get('session'))||0;
@@ -172,6 +172,23 @@ draft.onkeydown=e=>{
   }
 };
 function end(){state.ended=true;save();render()}
+function oldAnswers(body,values){
+  const controls=[...body.elements].filter(e=>e.name.includes(':'));
+  for(const c of controls){
+    const [kind,id]=c.name.split(':');
+    if(!Object.hasOwn(values,id)||Object.hasOwn(values,c.name))continue;
+    const old=values[id];
+    if(controls.some(el=>el.name.endsWith(':'+id)&&el.name!==c.name)){
+      c.title='旧记录的同名不同类型字段有冲突，无法判断旧值归属。请核对。\n保留的旧值：\n'+old;
+      document.querySelector('#old-answer').hidden=false;
+      continue;
+    }
+    values[c.name]=old;
+    if(kind==='checkbox')c.checked=old==='true';
+    else if(kind==='radio')c.checked=old===c.value;
+    else c.value=old;
+  }
+}
 function fields(parent,string,values){
   let at=0;
   for(const token of string.matchAll(/\{\{([^{}]+)\}\}/g)){
@@ -187,7 +204,16 @@ function fields(parent,string,values){
     if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
     else el.value=values[name]||'';
     if(multi)numberRows(el);
-    el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;status();save()};
+    el.oninput=()=>{
+      values[name]=kind==='checkbox'?String(el.checked):el.value;
+      for(const peer of el.form.elements){
+        if(peer.name!==name)continue;
+        peer.removeAttribute('title');
+        if(peer===el||kind==='radio')continue;
+        if(kind==='checkbox')peer.checked=el.checked;else peer.value=el.value
+      }
+      status();save()
+    };
   }
   parent.append(string.slice(at));
 }
@@ -275,6 +301,7 @@ function card(item,index){
     const row=make('tr','',table);
     for(const cell of line.split('|').slice(1,-1))fields(make(tag,'',row),cell.trim(),values);
   }
+  oldAnswers(body,values);
   for(const grid of body.querySelectorAll('table'))sizeGrid(grid);
   form.onsubmit=e=>e.preventDefault();
   if(item.wait&&!body.disabled){
@@ -316,6 +343,7 @@ document.addEventListener('keydown', e=>{
 });
 function render(){
   const offsets=Array.from(reading.querySelectorAll('.exercise-grid'),g=>g.scrollLeft);
+  document.querySelector("#old-answer").hidden=true;
   reading.onscroll=null;window.onresize=null;
   reading.replaceChildren();make('div','先解释这道题。',reading).className='message';make('div','[1]',reading).className='number';
   for(let i=0;i<=Math.min(state.step,2);i++)card(scenarios[i],i);
@@ -330,7 +358,7 @@ chat.onsubmit=e=>{
   e.preventDefault();
   if(e.submitter===submit&&waiting())return end();
   const practice=state.step===2&&!state.ended,values=state.answers[2]||{};
-  const filled=practice&&Object.entries(values).some(([k,v])=>k.startsWith('checkbox:')?v==='true':v.length>0);
+  const filled=practice&&Object.entries(values).some(([k,v])=>k.includes(':')&&(k.startsWith('checkbox:')?v==='true':v.length>0));
   if(!state.draft.trim()&&!filled){
     notice.hidden=false;notice.textContent='请输入问题，或选择要发送的批注或附件。';return
   }

@@ -76,6 +76,15 @@ try {
     check(reading.querySelectorAll('.exercise-grid')[1].scrollLeft===x&&x>0&&!reading.scrollLeft,'lost table viewport');
     fill("textarea:g","707");
     check(state.answers[2]["textarea:g"]==='707'&&!state.saved[3]["textarea:g"],'edited snapshot');
+    scenarios[2].answer='旧字段 {{text:q}} 和 {{checkbox:q:已检查}}，单独的 {{text:y}}。';
+    state.answers[2]={q:'旧答',y:'单独'};
+    render();
+    const oldBox=reading.querySelector('[name="text:q"]'),checkBox=reading.querySelector('[name="checkbox:q"]');
+    check(!oldBox.value&&!checkBox.checked&&oldBox.title.includes('旧答')&&checkBox.title.includes('旧答'),'legacy conflict');
+    check(!document.querySelector('#old-answer').hidden&&reading.querySelector('[name="text:y"]').value==='单独','bare field');
+    fill('text:q','42');check(!oldBox.title&&checkBox.title.includes('旧答'),'separate tooltip');
+    checkBox.click();
+    check(!checkBox.title&&state.answers[2].q==='旧答'&&state.answers[2]['checkbox:q']==='true','legacy preservation');
     const ok=document.createElement("div");
     ok.style="position:fixed;left:0;bottom:0;width:5px;height:5px;background:#2ca75f;z-index:10000";
     document.body.append(ok);

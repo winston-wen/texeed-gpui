@@ -110,7 +110,9 @@ impl Section<'_> {
         let stretch = (c.block || alone) && matches!(c.kind(), "text" | "textarea");
         let key = c.key.clone();
         let value = if let Some(snapshot) = &segment.frozen {
-            text(&snapshot["Values"][&key])
+            snapshot["Values"][&key]
+                .as_str()
+                .unwrap_or_else(|| text(&snapshot["Values"][c.id()]))
         } else {
             row.form.values.get(&key).map(String::as_str).unwrap_or("")
         };
@@ -205,9 +207,16 @@ impl Section<'_> {
                 Field::Single(e) => div()
                     .when(stretch, |d| d.w_full())
                     .when(!stretch, |d| d.w(px(138.)).max_w_full())
-                    .child(Input::new(e).readonly(disabled))
+                    .child(
+                        Input::new(e)
+                            .aria_label(c.id().to_owned())
+                            .readonly(disabled),
+                    )
                     .into_any_element(),
-                Field::Multi(e) => editor(e, cx).readonly(disabled).into_any_element(),
+                Field::Multi(e) => editor(e, cx)
+                    .aria_label(c.id().to_owned())
+                    .readonly(disabled)
+                    .into_any_element(),
             },
         };
         let widget = if segment.frozen.is_none()
@@ -229,6 +238,23 @@ impl Section<'_> {
                             gpui_component::tooltip::Tooltip::new(detail.clone()).build(w, cx)
                         }),
                 )
+                .into_any_element()
+        } else {
+            widget
+        };
+        let widget = if segment.frozen.is_none()
+            && let Some(old) = row.form.old_value(c)
+        {
+            let label = format!(
+                "旧记录的同名不同类型字段有冲突，无法判断旧值归属。请核对。\n保留的旧值：\n{old}"
+            );
+            div()
+                .id(("old-value", start))
+                .when(stretch, |d| d.w_full())
+                .child(widget)
+                .tooltip(move |w, cx| {
+                    gpui_component::tooltip::Tooltip::new(label.clone()).build(w, cx)
+                })
                 .into_any_element()
         } else {
             widget

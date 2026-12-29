@@ -337,6 +337,15 @@ if (action==='serve'){
     const {Turns}=JSON.parse(row.body);
     const journal=['crash','journal'].includes(action)?db.prepare('SELECT * FROM gpui_stream').all():null;
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='old-field'){
+        const [q,reply]=Turns;
+        assert.equal(header.Draft,'未发送');
+        assert.deepEqual(reply.texeedFormSubmissionsV1[0].Values,{q:'旧答案'});
+        assert.deepEqual(q.texeedFormDraftV1,{q:'旧答案','text:q':'42','checkbox:q':'true'});
+        assert.equal(q.texeedFormManualReopenV1,reply.Id);
+        db.close();console.log('Verified unresolved historical field, independent answers and old submission.');
+        process.exit(0);
+    }
     if(action==='wide-form'){
         const [q,reply]=Turns;
         const original=reply.texeedFormSubmissionsV1[0];

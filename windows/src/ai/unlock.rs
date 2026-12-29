@@ -336,6 +336,20 @@ fn reopen(book: &mut Book, i: usize, n: usize, form: &Schema) -> Result<bool> {
     );
     let marker =
         form::latest(book.turns(i), text(&turn["Id"])).map_or(json!(""), |(t, _)| t["Id"].clone());
+    // Copy only actual answers. The normalized fields on screen also contain
+    // defaults for conflicting untyped IDs, which are not user input.
+    let submission = turn
+        .get(form::LOCK)
+        .filter(|s| s["Values"].is_object())
+        .or_else(|| form::latest(book.turns(i), text(&turn["Id"])).map(|(_, s)| s))
+        .ok_or_else(|| anyhow::anyhow!("未找到已提交的答案。"))?;
+    let mut restore = submission["Values"]
+        .as_object()
+        .cloned()
+        .unwrap_or_default();
+    for (id, old) in &form.ambiguous {
+        restore.entry(id.to_owned()).or_insert_with(|| json!(old));
+    }
     let original = turn.clone();
     let header = book.header(i).clone();
     let mut updated = header.clone();
@@ -348,9 +362,9 @@ fn reopen(book: &mut Book, i: usize, n: usize, form: &Schema) -> Result<bool> {
     *book.edit_header(i) = updated;
     let turn = &mut book.edit_turns(i)[n];
     turn[form::REOPEN] = marker;
-    for (k, v) in &form.values {
-        if turn[DRAFT][k].is_null() {
-            turn[DRAFT][k] = json!(v)
+    for (k, v) in restore {
+        if v.is_string() && turn[DRAFT].get(&k).is_none() {
+            turn[DRAFT][&k] = v
         }
     }
     if let Err(e) = book.save() {
@@ -398,6 +412,23 @@ mod tests {
         assert_eq!(loaded.header(i)["Draft"], "尚未发送");
         assert_eq!(loaded.header(i)[queue::KEY]["Paused"], true);
         assert_eq!(loaded.header(i)[queue::KEY]["Items"][0]["Prompt"], "下一步");
+        Ok(())
+    }
+
+    #[::core::prelude::v1::test]
+    fn reopen_does_not_turn_unresolved_values_into_defaults() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        let (mut book, i, _) = fixture(&dir.path().join("x.db"))?;
+        book.edit_turns(i)[0]["Answer"] = json!("{{text:q}} {{checkbox:q:是}}");
+        book.edit_turns(i)[1][form::SUBMISSIONS][0]["Values"] = json!({"q":"旧答"});
+        let s = Schema::read(&book.turns(i)[0], book.turns(i));
+        assert_eq!(s.ambiguous["q"], "旧答");
+        reopen(&mut book, i, 0, &s)?;
+        let t = &book.turns(i)[0];
+        assert_eq!(t[DRAFT], json!({"q":"旧答","text:x":"新草稿"}));
+        let s = Schema::read(t, book.turns(i));
+        assert!(!s.locked);
+        assert_eq!(s.snapshot("q").unwrap()["AmbiguousLegacy"]["q"], "旧答");
         Ok(())
     }
 

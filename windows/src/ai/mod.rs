@@ -431,6 +431,12 @@ impl Workspace {
             .map(|n| Row::new(i, n, b, w, cx))
             .collect();
 
+        let status = if rows.iter().any(|r| !r.form.ambiguous.is_empty()) {
+            "旧表单有不同类型共用同一字段标识，旧值已保留但无法自动归属。请检查并重新填写。"
+                .to_owned()
+        } else {
+            String::new()
+        };
         self.ai.chats.insert(
             i,
             Chat {
@@ -452,7 +458,7 @@ impl Workspace {
                 lock_focus: None,
                 unlock: None,
                 pending: None,
-                status: String::new(),
+                status,
                 reading: 0,
                 abort: None,
                 live: String::new(),
@@ -492,6 +498,7 @@ impl Workspace {
         if row.form.locked || row.form.values.get(key) == Some(&value) {
             return;
         }
+        row.form.assigned(key);
         row.form.values.insert(key.into(), value.clone());
         let turn = &mut self.ai.book.as_mut().unwrap().edit_turns(i)[n];
         turn[DRAFT][key] = json!(value);
