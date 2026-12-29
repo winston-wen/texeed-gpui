@@ -3657,7 +3657,23 @@ try{
         Save-Frame 'saved'
         if($early -or !(Get-Content $file -First 1).StartsWith(' ')){throw 'Expected a pending draft followed by live save'}
     }
-    if($Scene -eq 'narrow'){
+    if($Scene -eq 'narrow' -and $Probe -eq 'focus'){
+        Save-Frame home
+        foreach($id in 'open','new','ai','check'){
+            Send-WindowKey 9
+            Save-Frame $id
+        }
+        Send-WindowKey 32
+        Save-Frame selected
+        foreach($id in 'path','second','other','all','clear','delete','tutorial'){
+            Send-WindowKey 9
+            Save-Frame $id
+        }
+        Send-WindowKey 13
+        Save-Frame tutorialPage
+        Send-WindowKey 32
+        Save-Frame returnPage
+    }elseif($Scene -eq 'narrow'){
         Send-WindowClick 540 730
         Save-Frame next
         Send-WindowClick 54 20
@@ -3874,7 +3890,23 @@ if($Scene -eq 'alt'){
     Compare-Region view parent 0.16 0.06 0.18 0.15
     Compare-Region initial dismissed 0.03 0 0.42 0.42
 }
-if($Scene -eq 'narrow'){
+if($Scene -eq 'narrow' -and $Probe -eq 'focus'){
+    Compare-Region home open 0.022 0.072 0.136 0.05 $false
+    Compare-Region open new 0.165 0.072 0.13 0.05 $false
+    Compare-Region new ai 0.30 0.072 0.13 0.05 $false
+    Compare-Region ai check 0.025 0.238 0.041 0.046 $false
+    Compare-Region check selected 0.025 0.238 0.041 0.046 $false
+    Compare-Region check selected 0.025 0.291 0.041 0.046
+    Compare-Region selected path 0.09 0.24 0.50 0.035 $false
+    Compare-Region path second 0.025 0.291 0.041 0.046 $false
+    Compare-Region second other 0.09 0.295 0.50 0.035 $false
+    Compare-Region other all 0.025 0.836 0.082 0.05 $false
+    Compare-Region all clear 0.12 0.836 0.08 0.05 $false
+    Compare-Region clear delete 0.22 0.836 0.08 0.05 $false
+    Compare-Region delete tutorial 0.8 0.94 0.18 0.06 $false
+    Compare-Region tutorial tutorialPage 0.06 0.18 0.84 0.62 $false
+    Compare-Region tutorial returnPage 0 0.055 1 0.94
+}elseif($Scene -eq 'narrow'){
     Compare-Region next top 0.04 0.08 0.4 0.16 $false
     Compare-Region top view 0.04 0.08 0.4 0.16 $false
     Compare-Region view themes 0.04 0.08 0.4 0.16 $false

@@ -1,5 +1,31 @@
 use super::*;
-use gpui_component::text::TextView;
+use gpui_component::{text::TextView, tooltip::Tooltip};
+
+#[derive(Default)]
+pub(super) struct Recents {
+    scroll: ScrollHandle,
+    controls: Vec<[FocusHandle; 2]>,
+    last: Option<(usize, usize)>,
+}
+impl Recents {
+    fn prepare(&mut self, count: usize, w: &Window, cx: &App) {
+        self.controls.resize_with(count, || {
+            std::array::from_fn(|_| cx.focus_handle().tab_stop(true))
+        });
+        let focused = self
+            .controls
+            .iter()
+            .enumerate()
+            .find_map(|(i, row)| row.iter().position(|h| h.is_focused(w)).map(|j| (i, j)));
+        // A wheel gesture must be able to move away from the focused row.
+        if focused != self.last
+            && let Some((i, _)) = focused
+        {
+            self.scroll.scroll_to_item(i)
+        }
+        self.last = focused;
+    }
+}
 
 #[derive(PartialEq, Debug)]
 struct Layout {
@@ -17,12 +43,13 @@ impl Layout {
     }
 }
 impl Workspace {
-    pub fn welcome(&self, width: f32, height: f32, cx: &mut Context<Self>) -> Div {
+    pub fn welcome(&mut self, width: f32, height: f32, w: &Window, cx: &mut Context<Self>) -> Div {
         let p = self.p;
         let layout = Layout::for_area(width, height);
         let short = layout.short;
         let selected = self.selected.len();
         let count = self.settings.recent_projects.len();
+        self.recents.prepare(count, w, cx);
         let summary = if selected == 0 {
             format!("{count} 个项目")
         } else {
@@ -87,7 +114,7 @@ impl Workspace {
                 )
                 .child(
                     div()
-                        .id("recents")
+                        .id("recents").track_scroll(&self.recents.scroll)
                         .flex_1()
                         .min_h_0()
                         .overflow_y_scroll()
@@ -103,6 +130,8 @@ impl Workspace {
                                 let checked = self.selected.contains(path);
                                 let toggle = path.clone();
                                 let open = path.clone();
+                                let full=path.display().to_string();
+                                let hint=format!("选择记录：{full}");
                                 div()
                                     .flex()
                                     .items_center()
@@ -113,7 +142,9 @@ impl Workspace {
                                         div()
                                             .id(("check", i))
                                             .cursor_pointer()
-                                            .tab_stop(true)
+                                            .track_focus(&self.recents.controls[i][0])
+                                            .focus(move |s|s.bg(p.hover))
+                                            .tooltip(move|w,cx|Tooltip::new(hint.clone()).build(w,cx))
                                             .w(px(30.))
                                             .h_full()
                                             .flex()
@@ -135,7 +166,8 @@ impl Workspace {
                                                         d.bg(p.accent).text_color(p.bg).child("✓")
                                                     }),
                                             )
-                                            .on_click(cx.listener(move |this, _, _, cx| {
+                                            .on_click(cx.listener(move |this, event:&ClickEvent, _, cx| {
+                                                if matches!(event,ClickEvent::Keyboard(e) if e.button==KeyboardButton::Enter){return}
                                                 if !this.selected.remove(&toggle) {
                                                     this.selected.insert(toggle.clone());
                                                 }
@@ -149,7 +181,9 @@ impl Workspace {
                                             .min_w_0()
                                             .truncate()
                                             .cursor_pointer()
-                                            .tab_stop(true)
+                                            .track_focus(&self.recents.controls[i][1])
+                                            .focus(move|s|s.bg(p.hover).text_color(p.accent))
+                                            .tooltip(move|w,cx|Tooltip::new(full.clone()).build(w,cx))
                                             .py_2()
                                             .px_2()
                                             .rounded_sm()
@@ -169,7 +203,7 @@ impl Workspace {
                         .mt_2()
                         .child(self.button("全选", Cmd::SelectAll, count > selected, cx))
                         .child(self.button("取消", Cmd::Clear, selected > 0, cx))
-                        .child(self.button("删除", Cmd::Remove, selected > 0, cx)),
+                        .child(self.button("删除", Cmd::Remove, selected > 0, cx).tooltip(|w,cx|Tooltip::new("仅移除选中的最近打开记录，保留磁盘上的文件").build(w,cx))),
                 )
                 .when(!short, |d| {
                     d.child(
@@ -232,7 +266,7 @@ impl Workspace {
                         .border_color(p.line)
                         .child(
                             self.button("← 最近打开", Cmd::Page(false), self.tutorial, cx)
-                                .track_focus(&self.prev),
+                                .when(self.tutorial, |d| d.track_focus(&self.prev)),
                         )
                         .when(layout.number, |d| {
                             d.child(
@@ -244,7 +278,7 @@ impl Workspace {
                         })
                         .child(
                             self.button("LaTeX 教程 →", Cmd::Page(true), !self.tutorial, cx)
-                                .track_focus(&self.next),
+                                .when(!self.tutorial, |d| d.track_focus(&self.next)),
                         ),
                 )
             })

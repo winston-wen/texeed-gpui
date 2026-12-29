@@ -136,8 +136,9 @@ fn main() {
                     writable: error.is_none(),
                     message: error.unwrap_or_default(),
                     focus: cx.focus_handle(),
-                    prev: cx.focus_handle(),
-                    next: cx.focus_handle(),
+                    prev: cx.focus_handle().tab_stop(true),
+                    next: cx.focus_handle().tab_stop(true),
+                    recents: Default::default(),
                     logo: Arc::new(Image::from_bytes(
                         ImageFormat::Png,
                         include_bytes!("../assets/TeXeed.png").to_vec(),
@@ -290,6 +291,7 @@ struct Workspace {
     focus: FocusHandle,
     prev: FocusHandle,
     next: FocusHandle,
+    recents: welcome::Recents,
     logo: Arc<Image>,
     tutorial: bool,
     selected: HashSet<PathBuf>,
@@ -695,7 +697,8 @@ impl Workspace {
                 // The compact Back row disappears after activation. Keep
                 // keyboard input routed to the existing workspace focus.
                 d.when(cmd != Cmd::Back, |d| {
-                    d.tab_index(0).focus(move |d| d.border_color(p.accent))
+                    d.tab_index(0)
+                        .focus(move |d| d.border_color(if primary { p.ink } else { p.accent }))
                 })
                 .cursor_pointer()
                 .hover(move |d| {
@@ -724,7 +727,7 @@ impl Render for Workspace {
         let contents = if self.tabs.is_empty() && self.has_settings() {
             self.settings_view(cx)
         } else if self.tabs.is_empty() {
-            self.welcome(width, height, cx)
+            self.welcome(width, height, w, cx)
         } else {
             self.workspace(width, cx)
         };
