@@ -1,0 +1,6 @@
+#imageBox{box-sizing:border-box;resize:both;overflow:hidden;width:min(95vw,1000px);height:min(92vh,720px);min-width:min(360px,95vw);min-height:min(280px,92vh);max-width:98vw;max-height:98vh;padding:0 16px 16px}
+#imageBox[open]{display:flex;flex-direction:column}
+#imageBox>strong{font-size:14px;font-weight:400;line-height:40px;cursor:move;user-select:none;touch-action:none}
+#imageBox nav{display:flex;align-items:center;gap:6px;justify-content:center;flex:none;height:52px}
+#imageBox output{width:60px;text-align:center}
+#imageBox section{overflow:auto;flex:1;display:grid;min-height:0}#imageBox svg,#imageBox img{margin:auto}

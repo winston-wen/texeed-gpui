@@ -298,6 +298,122 @@ impl Workspace {
             );
         Some(preview.into_any_element())
     }
+    fn toggle_snapshot(
+        &mut self,
+        i: usize,
+        n: usize,
+        idx: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.ai.chats.get_mut(&i) else {
+            return;
+        };
+        let old = c.snapshot.take();
+        if old != Some((n, idx)) {
+            c.snapshot = Some((n, idx))
+        }
+        c.panel_focus.focus(w, cx);
+        c.viewport.list.set_follow_mode(FollowMode::Normal);
+        for (k, _) in old.into_iter().chain(c.snapshot) {
+            let j = folding::visible(&c.viewport.items, k);
+            c.viewport.list.remeasure_items(j..j + 1);
+        }
+        cx.notify()
+    }
+    pub(crate) fn close_snapshot(&mut self, w: &mut Window, cx: &mut Context<Self>) -> bool {
+        if let Some(i) = self.ai.focused_chat(w, cx)
+            && let Some(c) = self.ai.chats.get(&i)
+            && let Some((n, idx)) = c.snapshot
+            && !self.ai.composer_focused(i, w, cx)
+            && c.search.is_none()
+            && !c.revisions.values().any(|s| s.field_focused(w, cx))
+        {
+            self.toggle_snapshot(i, n, idx, w, cx);
+            return true;
+        }
+        false
+    }
+    pub(super) fn excerpt_preview(
+        &self,
+        i: usize,
+        n: usize,
+        idx: usize,
+        entry: &Value,
+        cx: &Context<Self>,
+    ) -> impl IntoElement {
+        let p = self.p;
+        // Always render the bytes that accompanied the message. The
+        // workspace may now contain a different version of this file.
+        let rich = |s: &str| {
+            marks::Rich::new(
+                cx.weak_entity(),
+                Region { i, n, s: None },
+                "snapshot",
+                s,
+                0..s.len(),
+                None,
+            )
+            .selectable(false)
+        };
+        let mut contents = v_flex().w_full().gap_2();
+        if let Some(quote) = entry["AnswerAnchor"]["Quote"].as_str() {
+            contents = contents.child(rich(quote))
+        }
+        for (index, source) in array(&entry["Sources"]).iter().enumerate() {
+            contents = contents.child(
+                v_flex()
+                    .id(("excerpt-source", index))
+                    .w_full()
+                    .child(
+                        div()
+                            .text_color(p.muted)
+                            .text_size(px(12.))
+                            .child(text(&source["File"]).to_owned()),
+                    )
+                    .child(rich(text(&source["Text"]))),
+            )
+        }
+        if !array(&entry["PdfBlocks"]).is_empty() {
+            contents =
+                contents.child(self.pasted_images(i, entry, paste::Place::SentPdf(n, idx), cx))
+        }
+        v_flex()
+            .w_full()
+            .mt_2()
+            .mb(px(10.))
+            .gap_1()
+            .child(
+                h_flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(12.))
+                            .text_color(p.muted)
+                            .child(format!("原文 · {}", idx + 1)),
+                    )
+                    .child(
+                        Button::new(("close-snapshot", n))
+                            .small()
+                            .ghost()
+                            .label("×")
+                            .tooltip("关闭原文预览")
+                            .on_click(cx.listener(move |this, _, w, cx| {
+                                this.toggle_snapshot(i, n, idx, w, cx)
+                            })),
+                    ),
+            )
+            .child(
+                div()
+                    .id(("snapshot", idx))
+                    .w_full()
+                    .max_h(px(240.))
+                    .pr(px(12.))
+                    .overflow_y_scrollbar()
+                    .child(contents),
+            )
+    }
     pub(super) fn excerpt_row(
         &self,
         i: usize,
@@ -350,7 +466,11 @@ impl Workspace {
                     .child(label)
                     .on_click(cx.listener(move |ws, _, w, cx| {
                         ws.ai.tray = None;
-                        if document::is_note(&e) {
+                        if let Some(n) = n {
+                            if document::is_note(&e) || ws.go_to_origin(i, &e, w, cx).is_err() {
+                                ws.toggle_snapshot(i, n, idx, w, cx)
+                            }
+                        } else if document::is_note(&e) {
                             ws.locate_document_note(&e, w, cx)
                         } else {
                             ws.return_to_source(i, &e, w, cx)

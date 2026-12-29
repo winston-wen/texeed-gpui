@@ -82,6 +82,35 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(await draft.inputValue(),sample.replace('👩🏽‍💻',''));
             await draft.press('Control+z');
             assert.equal(await draft.inputValue(),sample);
+            await page.goto(pathToFileURL(resolve(__dirname,'../prototypes/ai-chat-v02/annotate.html')).href);
+            const raw=await page.evaluate(()=>{
+                const record={draft:'保留草稿',entries:[],turns:[{q:'这两个地方怎么改？',entries:[
+                    {title:'运动.md',text:'速度等于路程除以时间',note:'单位'},
+                    {title:'PDF 第 1 页',text:'圈选区域',image:paper.toDataURL()}
+                ]}]};
+                const raw=JSON.stringify(record);
+                localStorage.setItem(key,raw);
+                return raw;
+            });
+            await page.reload();
+            const refs=page.locator('#chat .source');
+            await refs.first().click();
+            assert.match(await page.locator('.excerpt').innerText(),/速度等于路程除以时间/);
+            await refs.last().click();
+            assert.equal(await page.locator('.excerpt').count(),1);
+            await page.screenshot({path:resolve(out,'snapshot-'+colorScheme+'.png')});
+            await page.locator('.shot').press('Enter');
+            await page.locator('#imageBox[open]').waitFor();
+            await page.keyboard.press('=');
+            await page.keyboard.press('Escape');
+            await page.locator('#imageBox').waitFor({state:'hidden'});
+            assert.equal(await page.locator('.excerpt').count(),1);
+            await page.keyboard.press('Escape');
+            assert.equal(await page.locator('.excerpt').count(),0);
+            await refs.first().click();
+            await refs.first().click();
+            assert.equal(await page.locator('.excerpt').count(),0);
+            assert.equal(await page.evaluate(()=>localStorage.getItem(key)),raw);
             await context.close();
         }
     }finally{await browser.close()}

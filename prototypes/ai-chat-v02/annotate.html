@@ -40,7 +40,15 @@ dialog{width:min(360px,95vw)}#context{position:fixed;padding:4px;z-index:2}
 dialog .row{justify-content:space-between;padding:10px 0 0}.row img,#chat img{max-width:100%;max-height:150px}
 [hidden]{display:none!important}
 @media(max-width:650px){main{grid-template-columns:1fr;grid-template-rows:1fr 1fr}section{min-height:0}header span{display:none}article{padding:16px 32px 16px 18px}}
+.source{color:var(--muted);font-size:14px;display:block;max-width:100%;overflow:hidden;text-overflow:ellipsis;text-decoration:underline;text-underline-offset:3px;padding:0}
+.source[aria-expanded=true]{color:var(--accent)}
+.excerpt{margin:8px 0 10px}.excerpt>div:first-child{display:flex;align-items:center;justify-content:space-between}
+.excerpt>div+div{max-height:240px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+.excerpt small{display:block;font-size:12px}
+.shot{display:block;max-width:100%;padding:0;cursor:zoom-in}.shot img{display:block;border:1px solid var(--line)}
 </style>
+<link rel="stylesheet" href="image-preview.css">
+<script src="image-preview.js"></script>
 <header><a href="branch.html">‹ 追问与回源</a><span>在文稿里选择文字或框选 PDF 区域，右击添加批注</span><a href="revise.html">原位整理 ›</a></header>
 <main>
 <section>
@@ -66,6 +74,8 @@ dialog .row{justify-content:space-between;padding:10px 0 0}.row img,#chat img{ma
 </section></main>
 <div id="context" hidden><button id="collect">AI 圈点</button><button id="whole">批注整张表格</button></div>
 <dialog id="edit"><div>批注到会话“速度的单位”</div><p id="quote"></p><textarea id="note" rows="3" placeholder="可留空，直接引用"></textarea><div class="row"><button id="remove" title="双击删除">🗑</button><button id="done" class="primary" title="保存并关闭浮窗&#10;Ctrl+Enter">✓ 完成</button></div></dialog>
+<dialog id="imageBox" aria-label="图片"><strong>图片</strong>
+<nav><button>−</button><output>100%</output><button>+</button><button>适应</button><button>100%</button><button>关闭</button></nav><section></section></dialog>
 <script src="currency.js" data-fields="textarea"></script>
 <script>
 const $=id=>document.getElementById(id),doc=$('doc'),sheet=$('sheet'),paper=$('paper'),frame=$('frame')
@@ -135,9 +145,45 @@ $('done').onclick=()=>{if(save())$('edit').close()}
 $('note').oninput=()=>{editing.note=$('note').value;save()}
 $('remove').ondblclick=()=>{data.entries=data.entries.filter(e=>e!==editing);save();$('edit').close()}
 $('edit').onclose=()=>{editing=null;render()}
-document.onkeydown=e=>{if(e.isComposing)return;if(e.key==='Escape'&&!editing)reset();if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();(editing?$('done'):$('send')).click()}}
+document.onkeydown=e=>{if(e.isComposing||$('imageBox').open)return;if(e.key==='Escape'&&!editing){if(active&&!pen){hideExcerpt();return}reset()}if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();(editing?$('done'):$('send')).click()}}
 $('draft').value=data.draft;$('draft').oninput=()=>{data.draft=$('draft').value;save()}
-function turn(t){for(const e of t.entries){add($('chat'),'small',e.title+'　'+e.text+'　'+e.note);if(e.image)add($('chat'),'img','').src=e.image;add($('chat'),'br','')}add($('chat'),'p',t.q)}
+const openImage=imagePreview($('imageBox'))
+let active=null
+function hideExcerpt(){
+ if(!active)return
+ active.source.setAttribute('aria-expanded','false')
+ active.preview.remove();active.source.focus({preventScroll:true});active=null
+}
+function turn(t){
+ const list=add($('chat'),'div','')
+ t.entries.forEach((e,i)=>{
+  const source=add(list,'button',[e.title,e.text,e.note].filter(Boolean).join('　'))
+  source.className='source'
+  source.setAttribute('aria-expanded','false')
+  source.onclick=()=>{
+   const same=active?.source===source
+   hideExcerpt()
+   if(same)return
+   source.focus({preventScroll:true})
+   source.setAttribute('aria-expanded','true')
+   const preview=add(list,'div','')
+   active={source,preview};preview.className='excerpt'
+   const title=add(preview,'div','')
+   add(title,'small','原文 · '+(i+1))
+   const close=add(title,'button','×')
+   close.title='关闭原文预览';close.onclick=hideExcerpt
+   const body=add(preview,'div','')
+   add(body,'small',e.title+(e.image?' · 圈选区域快照':''))
+   if(e.image){
+    const shot=add(body,'button','');shot.className='shot'
+    const img=add(shot,'img','');img.src=e.image;img.alt=e.title
+    shot.onclick=()=>{if(img.naturalWidth)openImage(img.cloneNode(),e.title,img.naturalWidth,img.naturalHeight)}
+    img.onerror=()=>{shot.replaceWith('截图无法读取')}
+   }else add(body,'div',e.text)
+  }
+ })
+ add($('chat'),'p',t.q)
+}
 $('send').onclick=()=>{const t={q:data.draft,entries:data.entries.filter(e=>e.on)};if(!t.q.trim()&&!t.entries.length)return;const old=data;data={turns:[...old.turns,t],draft:'',entries:old.entries.filter(e=>!e.on)};if(!save()){data=old;return}turn(t);$('draft').value='';render();$('chat').scrollTop=$('chat').scrollHeight}
 data.turns.forEach(turn);view(false);window.onresize=render
 </script>

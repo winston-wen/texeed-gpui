@@ -553,7 +553,10 @@ impl Workspace {
             cx.stop_propagation();
             w.prevent_default();
             return;
-        } else if k == "escape" && !self.nav.revealed && self.clear_filter(w, cx) {
+        } else if k == "escape"
+            && !self.nav.revealed
+            && (self.clear_filter(w, cx) || self.close_snapshot(w, cx))
+        {
         } else if self.tab_menu.is_some() {
             if !event.is_held || matches!(k, "up" | "down") {
                 self.popup_key(k, w, cx)

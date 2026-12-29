@@ -27,6 +27,18 @@ pub struct Picture {
     pub zoomable: bool,
     svg: Option<Arc<usvg::Tree>>,
 }
+impl Picture {
+    pub(crate) fn raster(image: Arc<RenderImage>) -> Self {
+        let size = image.size(0);
+        Self {
+            width: size.width.0 as f32,
+            height: size.height.0 as f32,
+            image,
+            zoomable: true,
+            svg: None,
+        }
+    }
+}
 fn render(tree: &usvg::Tree, factor: f32) -> Option<Arc<RenderImage>> {
     let size = tree.size();
     let factor = factor

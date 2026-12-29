@@ -718,7 +718,7 @@ impl Workspace {
 }
 
 impl Editing {
-    pub(super) fn field_focused(&self, w: &Window, cx: &App) -> bool {
+    pub(in crate::ai) fn field_focused(&self, w: &Window, cx: &App) -> bool {
         self.focus.is_focused(w)
             || self
                 .field

@@ -157,6 +157,9 @@ impl Workspace {
         list.set_follow_mode(FollowMode::Normal);
         let turns = self.ai.book.as_mut().unwrap().edit_turns(i);
         change(turns, item, hint);
+        if chat.snapshot.is_some_and(|(n, _)| n == item.n) {
+            chat.snapshot = None
+        }
         let next = items(turns);
         let start = view
             .items

@@ -63,6 +63,20 @@ Add-Type -TypeDefinition @"
 using System;
 using System.Runtime.InteropServices;
 public static class WindowCheck{
+    // Record only whether this fixture process ever owned a sampled foreground window.
+    public sealed class Activation : IDisposable {
+        private readonly System.Threading.Timer timer;
+        private volatile bool seen;
+        public bool Seen => seen;
+        public Activation(uint fixture) {
+            timer = new System.Threading.Timer(_ => {
+                uint pid;
+                if(GetWindowThreadProcessId(GetForegroundWindow(),out pid)!=0 && pid==fixture)
+                    seen=true;
+            },null,0,20);
+        }
+        public void Dispose() => timer.Dispose();
+    }
     [StructLayout(LayoutKind.Sequential)] public struct Rect {public int Left,Top,Right,Bottom;}
     public static void ConvertPixels(byte[] pixels){
         for(int i=0;i<pixels.Length;i+=4){
@@ -126,7 +140,7 @@ function Save-Frame([string]$Name){
             $client=[WindowCheck+Rect]::new()
             $origin=[WindowCheck+Rect]::new()
             if(![WindowCheck]::GetClientRect($hwnd,[ref]$client) -or ![WindowCheck]::ClientToScreen($hwnd,[ref]$origin)){throw 'Client bounds unavailable'}
-            if($data.Length -ne $client.Right*$client.Bottom*4){throw "Unexpected frame size $($data.Length)"}
+            if($data.Length -ne $client.Right*$client.Bottom*4){throw "Unexpected frame size $($data.Length) for $Name ($hwnd, client $($client.Right) x $($client.Bottom))"}
             [WindowCheck]::ConvertPixels($data)
             $bounds=[Drawing.Rectangle]::new(($origin.Left-$rect.Left),($origin.Top-$rect.Top),$client.Right,$client.Bottom)
             $pixels=$bmp.LockBits($bounds,'WriteOnly','Format32bppArgb')
@@ -182,6 +196,7 @@ function Send-WindowKey([int]$Key){
     $script:lastInput=[Diagnostics.Stopwatch]::StartNew()
     Start-Sleep -Milliseconds 200
 }
+$activation=$null
 $foregroundBefore=[WindowCheck]::GetForegroundWindow()
 $old=[WindowCheck]::SetThreadDpiAwarenessContext(-4)
 $light=$LightTheme -or $Scene -eq 'light'
@@ -806,6 +821,7 @@ try{
     }
     if($Scene -eq 'live'){$env:TEXEED_GPUI_TEST_MOTION=if($LightTheme){'off'}else{'on'}}
     $proc=Start-Process -FilePath $exe -WorkingDirectory $fixture -WindowStyle Hidden -PassThru -RedirectStandardError "$fixture/errors.txt" -RedirectStandardOutput "$fixture/stdout.txt" @startArgs
+    $activation=[WindowCheck+Activation]::new($proc.Id)
     for($i=0;$i -lt 100;$i++){
         $proc.Refresh()
         if($proc.HasExited){Get-Content "$fixture/errors.txt" -Tail 36;throw "TeXeed exited $($proc.ExitCode)"}
@@ -3271,12 +3287,48 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowKey 27
         Send-WindowClick 912 56
         Save-Frame conversation
+        Send-WindowClick 792 628
+        Save-Frame pendingList
+        Send-WindowClick 816 424
+        Start-Sleep -Milliseconds 730
+        Save-Frame pendingContext
+        Send-WindowClick 952 477
+        Invoke-Picture {
+            Save-Frame pendingOriginal
+            Send-WindowKey 27
+        }
+        Send-WindowKey 27
         Send-WindowClick 1167 737
         Start-Sleep -Milliseconds 1800
         Save-Frame sent
         Send-WindowClick 864 96
         Start-Sleep -Milliseconds 490
         Save-Frame source-again
+        Start-Sleep -Milliseconds 870
+        Save-Frame shotLoaded
+        Send-WindowClick 936 270
+        Invoke-Picture {
+            Save-Frame originalPdf
+            Send-WindowKey 187
+            Save-Frame largerPdf
+            Send-WindowKey 27
+        }
+        Save-Frame backToShot
+        foreach($vk in 13,32){
+            [void][WindowCheck]::PostMessage($hwnd,0x100,$vk,1)
+            Invoke-Picture {
+                Save-Frame "keyImage$vk"
+                Send-WindowKey 27
+            }
+            [void][WindowCheck]::PostMessage($hwnd,0x101,$vk,-1073741823)
+            Start-Sleep -Milliseconds 400
+            if(![WindowCheck]::IsWindowEnabled($hwnd)){throw "Key release reopened the PDF image"}
+        }
+        Send-WindowClick 864 117
+        Start-Sleep -Milliseconds 940
+        Save-Frame secondShot
+        Send-WindowKey 27
+        Save-Frame shotDismissed
     }elseif($Scene -eq 'annotate'){
         # The glyph boundaries for 乙 and 第 are at client x=391.5 and 481.5 DIP.
         if($Probe -eq 'tex'){$x=392;$y=110;$end=482}else{$x=330;$y=160;$end=410}
@@ -3332,6 +3384,17 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         }
         Start-Sleep -Milliseconds 1800
         Save-Frame sent
+        Send-WindowClick 463 96
+        Start-Sleep -Milliseconds 560
+        Save-Frame firstSnapshot
+        Send-WindowClick 463 96
+        Save-Frame hiddenSnapshot
+        if($Probe -ne 'tex'){
+            Send-WindowClick 463 117
+            Save-Frame anotherSnapshot
+            Send-WindowKey 27
+            Save-Frame escapedSnapshot
+        }
     }
     if($Scene -eq 'notes' -and $Restore -and $Probe -eq 'targets'){
         Save-Frame original
@@ -5190,9 +5253,10 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
     }elseif($Scene -eq 'keyboard'){Send-WindowClick 207 20;Save-Frame 'view';Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'theme';Send-WindowKey 40;Send-WindowKey 40;Send-WindowKey 13;Save-Frame 'changed'}
     if($Scene -eq 'light'){Send-WindowClick 55 668;Save-Frame 'selection';Send-WindowClick 198 672;Save-Frame 'removed'}
     if($Scene -eq 'editing'){[void][WindowCheck]::PostMessage($hwnd,0x102,37,1);Start-Sleep -Milliseconds 400;Save-Frame 'edited';Start-Sleep -Milliseconds 4000;Save-Frame 'failure';if(!(Get-Content -LiteralPath $file -First 1).StartsWith('%')){throw 'Live save missing'}}
-    [pscustomobject]@{Scene=$Scene;Scale=$scale;FocusUnchanged=($foregroundBefore -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
+    [pscustomobject]@{Scene=$Scene;Scale=$scale;FixtureForeground=$activation.Seen;FocusUnchanged=($foregroundBefore -eq [WindowCheck]::GetForegroundWindow());Memory=$proc.WorkingSet64;Cpu=$proc.TotalProcessorTime.TotalMilliseconds}
 }finally{
 
+    if($activation){$activation.Dispose()}
     if($frameRequest){$frameRequest.Dispose()}
     $env:TEXEED_GPUI_CAPTURE_ID=$previousCaptureId
     if($simulateCrash -and $proc -and !$proc.HasExited -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
@@ -5810,8 +5874,39 @@ if($Scene -eq 'annotate'){
         Compare-Region restored returned 0.29 0.12 0.18 0.26 $false
         Compare-Region conversation restored 0.26 0.819 0.05 0.022 $false
     }
+    if(!$Restore -and $Probe -ne 'pdf'){
+        $y=if($Probe -eq 'tex'){.19}else{.287}
+        Compare-Region sent firstSnapshot .292 $y .06 .034 $false
+        Compare-Region sent hiddenSnapshot .292 $y .06 .034
+        if(!$Probe){
+            Compare-Region firstSnapshot anotherSnapshot .292 $y .06 .034 $false
+            Compare-Region sent escapedSnapshot .292 $y .06 .034
+        }
+    }
     if($Probe -eq 'pdf'){
         Compare-Region sent source-again 0.69 0.17 0.12 0.11 $false
+        Compare-Region shotLoaded backToShot .674 .298 .18 .10
+        Compare-Region shotLoaded secondShot .674 .298 .18 .10 $false
+        Compare-Region sent shotDismissed .675 .2 .13 .11
+        Compare-Region pendingOriginal originalPdf .29 .51 .25 .10
+        Compare-Region originalPdf largerPdf .29 .51 .25 .10 $false
+        foreach($vk in 13,32){Compare-Region originalPdf "keyImage$vk" .29 .51 .25 .10}
+        foreach($name in 'originalPdf','largerPdf','shotLoaded'){
+            $image=[Drawing.Bitmap]::new("$fixture/$name.png")
+            try{
+                $red=0
+                $thumb=$name -eq 'shotLoaded'
+                $left=if($thumb){.70}else{.23}
+                $top=if($thumb){.315}else{.51}
+                for($y=[int]($image.Height*$top);$y -lt [int]($image.Height*($top+.08));$y+=2){
+                    for($x=[int]($image.Width*$left);$x -lt [int]($image.Width*($left+.28));$x+=2){
+                        $ink=$image.GetPixel($x,$y)
+                        if($ink.R -gt 205 -and $ink.G -lt 165 -and $ink.B -lt 165){$red++}
+                    }
+                }
+                if($red -lt 10){throw "Missing red text in $name"}
+            }finally{$image.Dispose()}
+        }
         Compare-Region initial cancel 0.701 0.18 0.11 0.08
         Compare-Region initial box 0.701 0.18 0.11 0.08 $false
         $png=(Get-Content "$state/sent.jsonl" -Raw | ConvertFrom-Json).input[-1].content[1].image_url.Split(',')[1]

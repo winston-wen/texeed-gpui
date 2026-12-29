@@ -550,6 +550,12 @@ impl Workspace {
             });
         let mut cursor = 0;
         if !collapsed {
+            if let Some((owner, idx)) = chat.snapshot
+                && owner == n
+                && let Some(e) = array(&turn["SentAnnotations"]).get(idx)
+            {
+                block = block.child(self.excerpt_preview(i, n, idx, e, cx));
+            }
             let stamp = folding::stamp(
                 turn.get("SentAt")
                     .filter(|v| v.is_string())

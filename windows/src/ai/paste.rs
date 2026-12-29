@@ -141,28 +141,37 @@ fn append(header: &mut Value, id: Option<&str>, mut item: Value) -> Result<()> {
     }
     Ok(())
 }
-type Thumb = Option<Arc<RenderImage>>;
+#[derive(Clone)]
+enum Thumb {
+    Loading,
+    Failed,
+    Ready(Arc<RenderImage>),
+}
 #[derive(Default)]
 pub(super) struct Thumbnails(RefCell<VecDeque<(String, Thumb)>>);
 impl Session {
     pub(crate) fn release_pictures(&mut self, w: &mut Window, cx: &mut App) {
         for (_, thumb) in self.pasted.0.get_mut().drain(..) {
-            if let Some(img) = thumb {
+            if let Thumb::Ready(img) = thumb {
                 cx.drop_image(img, Some(w))
             }
         }
     }
 }
 fn thumbnail(raw: &str) -> Result<Arc<RenderImage>> {
-    let mut pixels = decode(&checked(raw)?)?.thumbnail(560, 280).to_rgba8();
+    Ok(render_pixels(decode(&checked(raw)?)?.thumbnail(560, 280)))
+}
+fn render_pixels(pic: image::DynamicImage) -> Arc<RenderImage> {
+    let mut pixels = pic.to_rgba8();
     for p in pixels.as_chunks_mut::<4>().0 {
         p.swap(0, 2)
     }
-    Ok(Arc::new(RenderImage::new([image::Frame::new(pixels)])))
+    Arc::new(RenderImage::new([image::Frame::new(pixels)]))
 }
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Place {
     Pdf,
+    SentPdf(usize, usize),
     Popup,
     Attachment,
     Sent,
@@ -255,8 +264,8 @@ impl Workspace {
 
     fn picture(&self, pic: &Value, cx: &Context<Self>) -> Thumb {
         let raw = text(&pic["ImageBase64"]);
-        if raw.len() > SINGLE.div_ceil(3) * 4 {
-            return None;
+        if raw.is_empty() || raw.len() > SINGLE.div_ceil(3) * 4 {
+            return Thumb::Failed;
         }
         let id = pic["gpuiImageId"]
             .as_str()
@@ -270,19 +279,19 @@ impl Workspace {
             return value;
         }
         let bytes = raw.to_owned();
-        cache.push_front((id.clone(), None));
+        cache.push_front((id.clone(), Thumb::Loading));
         cx.spawn(async move |this, cx| {
             let pic = cx
                 .background_spawn(async move { thumbnail(&bytes) })
                 .await
-                .ok();
+                .map_or(Thumb::Failed, Thumb::Ready);
             let _ = this.update(cx, |ws, cx| {
                 let mut cache = ws.ai.pasted.0.borrow_mut();
                 if let Some(v) = cache.iter_mut().find(|v| v.0 == id) {
                     v.1 = pic
                 }
                 while cache.len() > 48 {
-                    if let Some((_, Some(img))) = cache.pop_back() {
+                    if let Some((_, Thumb::Ready(img))) = cache.pop_back() {
                         cx.drop_image(img, None)
                     }
                 }
@@ -290,7 +299,65 @@ impl Workspace {
             });
         })
         .detach();
-        None
+        Thumb::Loading
+    }
+    fn open_snapshot_picture(
+        &mut self,
+        i: usize,
+        place: Place,
+        key: &str,
+        index: usize,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(book) = self.ai.book.as_ref() else {
+            return;
+        };
+        let entry = match place {
+            Place::Pdf => array(&book.header(i)["Entries"])
+                .iter()
+                .find(|e| e["Id"] == key),
+            Place::SentPdf(n, idx) => book
+                .turns(i)
+                .get(n)
+                .and_then(|t| array(&t["SentAnnotations"]).get(idx))
+                .filter(|e| text(&e["Id"]) == key),
+            _ => return,
+        };
+        let Some(entry) = entry else {
+            return;
+        };
+        let pic = &entry["PdfBlocks"][index];
+        let title = format!("PDF 第 {} 页", pic["Page"]);
+        let raw = text(&pic["ImageBase64"]).to_owned();
+        let chat = book.id(i).to_owned();
+        cx.spawn_in(w, async move |this, cx| {
+            let result = cx
+                .background_spawn(async move {
+                    checked(&raw).and_then(|v| decode(&v)).map(render_pixels)
+                })
+                .await;
+            let _ = this.update_in(cx, |ws, w, cx| {
+                if ws
+                    .ai
+                    .book
+                    .as_ref()
+                    .is_none_or(|b| b.rows().get(i).is_none_or(|r| r["Header"]["Id"] != chat))
+                {
+                    return;
+                }
+                match result {
+                    Ok(pic) => {
+                        image_preview::open(image_preview::Picture::raster(pic), title, w, cx)
+                    }
+                    Err(_) => {
+                        ws.message = "截图无法读取".into();
+                        cx.notify()
+                    }
+                }
+            });
+        })
+        .detach()
     }
     pub(super) fn pasted_images(
         &self,
@@ -300,7 +367,9 @@ impl Workspace {
         cx: &Context<Self>,
     ) -> AnyElement {
         let id = text(&e["Id"]).to_owned();
+        let is_pdf = matches!(place, Place::Pdf | Place::SentPdf(..));
         let height = match place {
+            Place::SentPdf(..) => 190.,
             Place::Popup | Place::Pdf => 140.,
             Place::Attachment => 72.,
             Place::Sent => 112.,
@@ -310,61 +379,125 @@ impl Workspace {
             .gap_1()
             .w_full()
             .children(
-                array(
-                    &e[if place == Place::Pdf {
-                        "PdfBlocks"
-                    } else {
-                        "Images"
-                    }],
-                )
-                .iter()
-                .enumerate()
-                .map(|(n, pic)| {
-                    let key = id.clone();
-                    let body = self.picture(pic, cx);
-                    h_flex()
-                        .gap_1()
-                        .w_full()
-                        .h(px(height))
-                        // Keep the remove button clear of the scrollbar hit area.
-                        .when(place == Place::Popup, |row| row.pr(px(14.)))
-                        .items_start()
-                        .child(
-                            div()
-                                .flex_1()
-                                .min_w_0()
-                                .h(px(height))
-                                .overflow_hidden()
-                                .child(match body {
-                                    Some(im) => img(im)
-                                        .w(px(if place == Place::Popup {
-                                            304.
-                                        } else {
-                                            height * 2.25
-                                        }))
-                                        .max_w_full()
-                                        .h(px(height))
-                                        .object_fit(ObjectFit::Contain)
-                                        .into_any_element(),
-                                    None => div()
-                                        .text_color(self.p.muted)
-                                        .child("图片")
-                                        .into_any_element(),
-                                }),
-                        )
-                        .when(!matches!(place, Place::Sent | Place::Pdf), |d| {
-                            d.child(
-                                Button::new(("remove-image", n))
-                                    .small()
-                                    .ghost()
-                                    .label("×")
-                                    .tooltip("移除此图片")
-                                    .on_click(cx.listener(move |ws, _, _, cx| {
-                                        ws.remove_picture(i, &key, n, cx)
-                                    })),
+                array(&e[if is_pdf { "PdfBlocks" } else { "Images" }])
+                    .iter()
+                    .enumerate()
+                    .map(|(n, pic)| {
+                        let key = id.clone();
+                        let body = self.picture(pic, cx);
+                        let preview = key.clone();
+                        let row = h_flex()
+                            .gap_1()
+                            .w_full()
+                            .h(px(height))
+                            // Keep the remove button clear of the scrollbar hit area.
+                            .when(place == Place::Popup, |row| row.pr(px(14.)))
+                            .items_start()
+                            .child(
+                                div()
+                                    .flex_1()
+                                    .min_w_0()
+                                    .h(px(height))
+                                    .overflow_hidden()
+                                    .child(match body {
+                                        Thumb::Ready(im) if is_pdf => {
+                                            // The keyboard target and mouse hit area follow the
+                                            // paper, including when it is narrower than the row.
+                                            let size = im.size(0);
+                                            let ratio = size.width.0 as f32 / size.height.0 as f32;
+                                            let keyboard = preview.clone();
+                                            div()
+                                                .id(("snapshot-image", n))
+                                                .relative()
+                                                .w_full()
+                                                .max_w(px(height * ratio))
+                                                .aspect_ratio(ratio)
+                                                .border_1()
+                                                .border_color(self.p.line)
+                                                .cursor_pointer()
+                                                .tab_index(0)
+                                                .focus(|d| d.border_color(self.p.accent))
+                                                .on_key_down(cx.listener(
+                                                    move |ws, event: &KeyDownEvent, w, cx| {
+                                                        if matches!(
+                                                            event.keystroke.key.as_str(),
+                                                            "enter" | "space"
+                                                        ) {
+                                                            if !event.is_held {
+                                                                ws.open_snapshot_picture(
+                                                                    i, place, &keyboard, n, w, cx,
+                                                                );
+                                                            }
+                                                            w.prevent_default();
+                                                            cx.stop_propagation()
+                                                        }
+                                                    },
+                                                ))
+                                                .on_click(cx.listener(
+                                                    move |ws, event: &ClickEvent, w, cx| {
+                                                        if matches!(event, ClickEvent::Keyboard(_))
+                                                        {
+                                                            return;
+                                                        }
+                                                        ws.open_snapshot_picture(
+                                                            i, place, &preview, n, w, cx,
+                                                        );
+                                                        cx.stop_propagation()
+                                                    },
+                                                ))
+                                                .child(
+                                                    img(im)
+                                                        .absolute()
+                                                        .inset_0()
+                                                        .size_full()
+                                                        .object_fit(ObjectFit::Contain),
+                                                )
+                                                .into_any_element()
+                                        }
+                                        Thumb::Ready(im) => img(im)
+                                            .w(px(if place == Place::Popup {
+                                                304.
+                                            } else {
+                                                height * 2.25
+                                            }))
+                                            .max_w_full()
+                                            .h(px(height))
+                                            .object_fit(ObjectFit::Contain)
+                                            .into_any_element(),
+                                        Thumb::Loading | Thumb::Failed => div()
+                                            .text_color(self.p.muted)
+                                            .child(match body {
+                                                Thumb::Failed if is_pdf => "截图无法读取",
+                                                Thumb::Failed => "图片无法读取",
+                                                _ => "图片",
+                                            })
+                                            .into_any_element(),
+                                    }),
                             )
-                        })
-                }),
+                            .when(!is_pdf && place != Place::Sent, |d| {
+                                d.child(
+                                    Button::new(("remove-image", n))
+                                        .small()
+                                        .ghost()
+                                        .label("×")
+                                        .tooltip("移除此图片")
+                                        .on_click(cx.listener(move |ws, _, _, cx| {
+                                            ws.remove_picture(i, &key, n, cx)
+                                        })),
+                                )
+                            });
+                        v_flex()
+                            .w_full()
+                            .when(is_pdf, |d| {
+                                d.child(
+                                    div()
+                                        .text_size(px(12.))
+                                        .text_color(self.p.muted)
+                                        .child(format!("PDF 第 {} 页 · 圈选区域快照", pic["Page"])),
+                                )
+                            })
+                            .child(row)
+                    }),
             );
         if place == Place::Popup {
             images
