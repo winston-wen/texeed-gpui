@@ -67,7 +67,22 @@ fn get_clipboard_data(format: u32) -> Option<LockedGlobal> {
     LockedGlobal::lock(global)
 }
 
+// The background window harness intentionally sends real keyboard and
+// pointer events. Neither simulated Copy nor Paste may touch the desktop.
+fn background_fixture() -> bool {
+    std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some_and(|value| value == "1")
+        && std::env::var_os("TEXEED_GPUI_HOME").is_some()
+}
+
+thread_local! {
+    static TEST_CLIPBOARD: std::cell::RefCell<Option<ClipboardItem>> = const { std::cell::RefCell::new(None) };
+}
+
 pub(crate) fn write_to_clipboard(item: ClipboardItem) {
+    if background_fixture() {
+        TEST_CLIPBOARD.with_borrow_mut(|slot| *slot = Some(item));
+        return;
+    }
     let Some(_clip) = ClipboardGuard::open() else {
         return;
     };
@@ -90,6 +105,9 @@ pub(crate) fn write_to_clipboard(item: ClipboardItem) {
 }
 
 pub(crate) fn read_from_clipboard() -> Option<ClipboardItem> {
+    if background_fixture() {
+        return TEST_CLIPBOARD.with_borrow(Clone::clone);
+    }
     let _clip = ClipboardGuard::open()?;
 
     let mut entries = Vec::new();

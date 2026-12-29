@@ -4,10 +4,11 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TeXeed · 会话书签</title>
 <link rel="stylesheet" href="reading.css">
+<link rel="stylesheet" href="editor-emoji.css">
 <style>
 :root{--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#382f2f;color-scheme:dark}
 @media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#a26404;--code:#eff1f3;color-scheme:light}}
-*{box-sizing:border-box}body{margin:auto;max-width:880px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "Microsoft YaHei UI",sans-serif}
+*{box-sizing:border-box}body{margin:auto;max-width:880px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif}
 header,footer{padding:10px 16px;background:var(--panel)}header{border-bottom:1px solid var(--line)}a{color:var(--ink);text-decoration:none}
 main{padding:12px 18px;flex:1;overflow:auto;font-size:18px}
 .question{background:var(--code);border-radius:5px;padding:8px}
@@ -15,7 +16,7 @@ p{margin:0 0 8px}.bar{display:flex;color:var(--muted);align-items:center;gap:10p
 .bar:after{content:"";height:1px;flex:1;background:var(--line)}.bar span,button span{color:var(--accent);font-size:18px}
 button{background:none;border:0;color:inherit;font:inherit;cursor:pointer;display:block;padding:0;margin:0 0 8px;text-align:left}
 button[aria-expanded="false"]:after{content:"（已折叠）";color:var(--muted);font-size:12.8px;vertical-align:2px}
-input,textarea{color:inherit;font:15px/22px "Sarasa Mono SC",monospace;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:4px 8px}
+input,textarea{color:inherit;font:15px/22px "TeXeed Emoji","Sarasa Mono SC",monospace;background:var(--code);border:1px solid var(--line);border-radius:5px;padding:4px 8px}
 input{width:138px}footer{border-top:1px solid var(--muted)}textarea{display:block;width:100%;border:none;background:transparent;resize:none}
 :focus-visible{outline:2px solid var(--accent)}
 

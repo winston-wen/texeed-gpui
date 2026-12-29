@@ -326,6 +326,8 @@ impl Workspace {
                         .gap_1()
                         .w_full()
                         .h(px(height))
+                        // Keep the remove button clear of the scrollbar hit area.
+                        .when(place == Place::Popup, |row| row.pr(px(14.)))
                         .items_start()
                         .child(
                             div()

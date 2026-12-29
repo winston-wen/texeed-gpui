@@ -4,11 +4,12 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>TeXeed · 追问与回源</title>
 <link rel="stylesheet" href="reading.css">
+<link rel="stylesheet" href="editor-emoji.css">
 <style>
 :root{--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--code:#382f2f;color-scheme:dark}
 @media(prefers-color-scheme:light){:root{--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--code:#eff1f3;color-scheme:light}}
 *{box-sizing:border-box}
-body{margin:auto;max-width:1000px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "Microsoft YaHei UI",sans-serif}
+body{margin:auto;max-width:1000px;color:var(--ink);background:var(--bg);display:flex;flex-direction:column;height:100dvh;font:14px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif}
 header,footer{background:var(--panel);padding:6px 12px}
 header,nav,.tools{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 a,button{color:inherit;font:inherit;text-decoration:none;cursor:pointer}
@@ -16,15 +17,15 @@ button{border:none;background:transparent;padding:2px 8px;border-radius:4px}
 button:hover:enabled,button[aria-current=true]{background:var(--code)}
 button:disabled{opacity:.55;cursor:default}
 nav{margin-left:auto}
-main{flex:1;overflow:auto;padding:16px;font:18px/28.125px "IBM Plex Sans","Microsoft YaHei UI",sans-serif}
+main{flex:1;overflow:auto;padding:16px;font:18px/28.125px "TeXeed Emoji","IBM Plex Sans","Microsoft YaHei UI",sans-serif}
 p{margin:0 0 12px;white-space:pre-wrap}
 .question{padding:8px;background:var(--code);border-radius:6px}
-small,.return{color:var(--muted);font:13px/22px "Microsoft YaHei UI",sans-serif}
+small,.return{color:var(--muted);font:13px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif}
 .return{display:flex;justify-content:space-between;margin-bottom:8px}
 mark{color:inherit;background:transparent;border-left:3px solid var(--accent)}
 .link{padding:0;color:var(--accent);user-select:none}
 footer{border-top:1px solid var(--muted)}
-textarea{display:block;padding:8px;resize:vertical;color:inherit;width:100%;font:15px/22px "Sarasa Mono SC",monospace;background:var(--bg);border:none}
+textarea{display:block;padding:8px;resize:vertical;color:inherit;width:100%;font:15px/22px "TeXeed Emoji","Sarasa Mono SC",monospace;background:var(--bg);border:none}
 #send{margin-left:auto;background:var(--accent);color:var(--bg)}
 #popup{position:fixed;background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px;box-shadow:0 5px 14px #0003}
 #popup button{display:block;width:100%;text-align:left}
@@ -36,7 +37,7 @@ svg{position:absolute;inset:0;pointer-events:none}
 #annotation::backdrop{background:#0002}
 #annotation textarea{margin:8px 0}
 #confirm{background:var(--accent);color:var(--bg);margin-left:auto}
-.note{padding:4px 8px;font:14px/22px "Microsoft YaHei UI",sans-serif;background:var(--code);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
+.note{padding:4px 8px;font:14px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif;background:var(--code);border-radius:6px;white-space:pre-wrap;overflow-wrap:anywhere}
 .note button{text-align:left}
 @media(min-width:760px){.note{float:right;width:208px;margin-left:14px}}
 #reading p{clear:both}

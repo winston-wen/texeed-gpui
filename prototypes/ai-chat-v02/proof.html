@@ -2,11 +2,12 @@
 <html lang="zh-CN"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeXeed · 公式校对</title>
+<link rel="stylesheet" href="editor-emoji.css">
 <style>
 :root{color-scheme:dark;--paper:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--raise:#423739;--number:#d8c09b}
 @media(prefers-color-scheme:light){:root{color-scheme:light;--paper:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--raise:#eff1f3;--number:#8b6428}}
 *{box-sizing:border-box}
-body{margin:auto;display:flex;max-width:1000px;height:100dvh;flex-direction:column;font:14px/1.55 "Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--paper)}
+body{margin:auto;display:flex;max-width:1000px;height:100dvh;flex-direction:column;font:14px/1.55 "TeXeed Emoji","Microsoft YaHei UI",sans-serif;color:var(--ink);background:var(--paper)}
 header,footer,aside,.stamp,.display{display:flex;gap:14px;align-items:center}
 header,footer,aside{flex-wrap:wrap;padding:8px 16px;background:var(--panel)}
 header{border-bottom:1px solid var(--line)}
@@ -14,7 +15,7 @@ aside{border-top:1px solid var(--muted);border-bottom:1px solid var(--line)}
 a{color:var(--accent);text-decoration:none}
 small,details,aside,.stamp{color:var(--muted);font-size:13px;line-height:20px}
 header small,footer button{margin-left:auto}
-main{padding:16px 26px;flex:1;overflow:auto;font:18px/28.125px "IBM Plex Sans","Hiragino Sans GB","Microsoft YaHei UI",sans-serif}
+main{padding:16px 26px;flex:1;overflow:auto;font:18px/28.125px "TeXeed Emoji","IBM Plex Sans","Hiragino Sans GB","Microsoft YaHei UI",sans-serif}
 .stamp,.display{margin:14px 0}
 .stamp::after{content:"";flex:1;height:1px;background:var(--line)}
 .stamp span{color:var(--number);font-size:18px}
@@ -25,8 +26,8 @@ button,select{font:inherit;color:inherit;border:1px solid var(--line);background
 button:hover,select:hover,.question{background:var(--raise)}
 .question{padding:9px 12px;border-radius:5px}
 summary:hover{color:var(--ink)}
-pre{font:13px/21px Consolas,"Microsoft YaHei UI",monospace;margin:5px 0 7px 4px;padding-left:12px;white-space:pre-wrap;overflow:auto;max-height:200px;border-left:1px solid var(--line)}
-textarea{background:var(--paper);color:var(--ink);border:none;height:96px;font:16px/26px Consolas,"Microsoft YaHei UI",monospace;padding:8px 16px;resize:none;outline-offset:-2px;caret-color:#19c4ab}
+pre{font:13px/21px Consolas,"TeXeed Emoji","Microsoft YaHei UI",monospace;margin:5px 0 7px 4px;padding-left:12px;white-space:pre-wrap;overflow:auto;max-height:200px;border-left:1px solid var(--line)}
+textarea{background:var(--paper);color:var(--ink);border:none;height:96px;font:16px/26px Consolas,"TeXeed Emoji","Microsoft YaHei UI",monospace;padding:8px 16px;resize:none;outline-offset:-2px;caret-color:#19c4ab}
 </style>
 <header><a href="project.html">‹ 项目权限</a>公式校对<a href="login.html">连接设置 ›</a><small>本地示例 · 不调用模型或编译器</small></header>
 <main>

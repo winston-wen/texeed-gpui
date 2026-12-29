@@ -15,7 +15,16 @@ fn format(name: &str) -> u32 {
 fn table_format() -> u32 {
     format("TeXeed.Markdown.Table.v1")
 }
+// Direct Win32 formats bypass GPUI's clipboard. The keyboard harness
+// substitutes its own grid module, other fixtures need no desktop access.
+fn background_fixture() -> bool {
+    std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some_and(|v| v == "1")
+        && std::env::var_os("TEXEED_GPUI_HOME").is_some()
+}
 pub(in crate::markdown) fn has_table() -> bool {
+    if background_fixture() {
+        return false;
+    }
     let kind = table_format();
     kind != 0 && unsafe { IsClipboardFormatAvailable(kind) != 0 }
 }
@@ -61,7 +70,7 @@ impl Drop for Clipboard {
     }
 }
 pub(super) fn write(w: &Window, text: &str, whole: bool, html: Option<&str>) -> Option<()> {
-    if text.contains('\0') {
+    if background_fixture() || text.contains('\0') {
         return None;
     }
     let RawWindowHandle::Win32(win) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
@@ -98,6 +107,9 @@ pub(super) fn write(w: &Window, text: &str, whole: bool, html: Option<&str>) -> 
 }
 
 pub(super) fn read_html(w: &Window) -> Option<String> {
+    if background_fixture() {
+        return None;
+    }
     let kind = format("HTML Format");
     if kind == 0 || unsafe { IsClipboardFormatAvailable(kind) } == 0 {
         return None;

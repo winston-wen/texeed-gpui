@@ -5590,6 +5590,12 @@ impl<M: InputModeKind, R: EditorLineNumberRenderer> Element for TextElement<M, R
                 if let Some(path) = prepaint.hover_highlight_path.take() {
                     window.paint_path(path, secondary_selection);
                 }
+            } else if focused {
+                // Keep the selection visible when comparing with another window.
+                let inactive = Hsla { s: editor_style.selection.s * 0.45, ..editor_style.selection };
+                for path in prepaint.selection_paths.drain(..) {
+                    window.paint_path(path, inactive);
+                }
             }
 
             // Paint document colors

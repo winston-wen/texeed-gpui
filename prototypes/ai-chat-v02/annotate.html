@@ -3,11 +3,12 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TeXeed · 文稿批注</title>
+<link rel="stylesheet" href="editor-emoji.css">
 <style>
 :root{color-scheme:dark;--bg:#2c2525;--panel:#211c1c;--line:#514545;--ink:#fff1f3;--muted:#c3b7b8;--accent:#f9cc6c;--raise:#423739}
 @media(prefers-color-scheme:light){:root{color-scheme:light;--bg:white;--panel:#f6f8fa;--line:#d0d7de;--ink:#1f2328;--muted:#59636e;--accent:#0969da;--raise:#eff1f3}}
 *{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--ink);font:14px/22px "Microsoft YaHei UI",sans-serif}
+body{margin:0;background:var(--bg);color:var(--ink);font:14px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif}
 header,nav,footer,.row{display:flex;align-items:center;gap:5px;padding:5px 10px}
 header,nav,footer{background:var(--panel);border-bottom:1px solid var(--line)}
 header{justify-content:space-between} header span,small{color:var(--muted)}
@@ -19,7 +20,7 @@ main{height:calc(100dvh - 39px);display:grid;grid-template-columns:55% 1fr}
 section{min-width:0;display:flex;flex-direction:column;position:relative}
 section+section{border-left:1px solid var(--line)}
 #sheet,#chat{position:relative;overflow:auto;flex:1}
-article{padding:30px 40px 24px 28px;font:18px/27px "Microsoft YaHei",sans-serif}
+article{padding:30px 40px 24px 28px;font:18px/27px "TeXeed Emoji","Microsoft YaHei",sans-serif}
 h1{font-size:27px;margin:2px 0 24px}
 table{border-collapse:collapse;width:100%;font-size:16px}td,th{border:1px solid var(--line);padding:6px 10px;text-align:left}th{background:var(--panel)}
 pre{padding:14px;background:var(--raise);font:16px/26px Consolas,monospace;border-radius:5px}

@@ -6,3 +6,4 @@
 *.ps1 text eol=lf
 *.png binary
 *.ico binary
+windows/assets/emoji/LICENSE-*.txt -whitespace

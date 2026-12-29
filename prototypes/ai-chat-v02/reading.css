@@ -10,7 +10,7 @@
   src: local("Hiragino Sans GB W3"), local("HiraginoSansGB-W3");
 }
 main {
-  font-family: "TeXeed Plex","TeXeed W3","Microsoft YaHei",sans-serif;
+  font-family: "TeXeed Emoji","TeXeed Plex","TeXeed W3","Microsoft YaHei",sans-serif;
   line-height: 28.125px;
   font-feature-settings: "ss04" 1;
 }

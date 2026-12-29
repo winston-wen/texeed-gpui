@@ -12,7 +12,7 @@
 [package]
 edition = "2024"
 name = "gpui_platform_windows"
-version = "0.3.0+texeed.2"
+version = "0.3.0+texeed.3"
 build = false
 publish = true
 autolib = false
@@ -82,6 +82,12 @@ package = "gpui_scheduler"
 [target.'cfg(target_os = "windows")'.dependencies.gpui_util]
 version = "=0.3.0"
 package = "gpui_util"
+
+[target.'cfg(target_os = "windows")'.dependencies.serde_json]
+version = "1"
+
+[target.'cfg(target_os = "windows")'.dependencies.unicode-segmentation]
+version = "1"
 
 [target.'cfg(target_os = "windows")'.dependencies.image]
 version = "0.25.1"

@@ -25,6 +25,8 @@ mod commands;
 mod completion;
 mod dialogs;
 mod editor;
+#[cfg(test)]
+mod emoji_tests;
 mod encoding;
 mod engine;
 mod export;

@@ -3,6 +3,11 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'marks' -and $Probe -eq 'emoji'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'caret' -and $Probe -in 'emoji','emoji-md'){
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+    $fixture+="-$Probe"
+}
 if($Scene -eq 'login'){
     if($Probe -ne 'keys'){throw "Use the isolated login probe"}
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
@@ -381,7 +386,14 @@ Next paragraph
     if($Scene -eq 'caret'){
         $file=Join-Path $project 'caret.tex'
         $config.LivePreview=$false
-        [IO.File]::WriteAllText($file,'')
+        if($Probe -eq 'emoji-md'){$file=Join-Path $project 'emoji.md'}
+        $content=if($Probe -in 'emoji','emoji-md'){
+            Set-Content "$fixture/emoji-test" 'select'
+            "A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F`n甲 ⚠️ 乙 ❤︎ 丙 ❤️ 丁 ✅ 戊`n🌕🌖🌗🌘🌑🌒🌓🌔"}else{''}
+        if($Probe -eq 'emoji-md'){
+            $content+="`n`n~~~text`nA👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F`n~~~`n`n| 内容 | 例子 |`n| --- | --- |`n| 组合 | A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F |"
+        }
+        [IO.File]::WriteAllText($file,$content)
     }
     if($Scene -eq 'sharedinput'){
         $config.DebounceMs=1000
@@ -1356,7 +1368,51 @@ try{
             Save-Frame wheeled
         }
     }
-    if($Scene -eq 'caret'){
+    if($Scene -eq 'caret' -and $Probe -in 'emoji','emoji-md'){
+        function Assert-Emoji([string]$name,[string]$expected,[string]$prefix,[string]$chosen=''){
+            Save-Frame $name
+            Send-WindowKey 123
+            Copy-Item "$fixture/source.json" "$fixture/$name.json" -Force
+            $s=Get-Content "$fixture/$name.json" -Raw|ConvertFrom-Json
+            $first=[Text.Encoding]::UTF8.GetByteCount($prefix)
+            $last=$first+[Text.Encoding]::UTF8.GetByteCount($chosen)
+            if($s.text -cne $expected -or $s.selection.start -ne $first -or $s.selection.end -ne $last){throw "$name expected $first..$last, got $($s|ConvertTo-Json -Compress)"}
+        }
+        Save-Frame emojis
+        Send-WindowClick 445 102
+        Send-WindowKey 36
+        Send-WindowKey 39
+        Assert-Emoji begin $content 'A'
+        Send-WindowKey 119
+        Assert-Emoji selected $content 'A' '👩🏽‍💻'
+        Send-WindowKey 39
+        Assert-Emoji next $content 'A👩🏽‍💻'
+        Send-WindowKey 8
+        Assert-Emoji removed ($content.Remove(1,'👩🏽‍💻'.Length)) 'A'
+        Send-WindowKey 116
+        Assert-Emoji restoredEmoji $content 'A👩🏽‍💻'
+        Send-WindowKey 39
+        Send-WindowKey 119
+        Assert-Emoji flag $content 'A👩🏽‍💻B' '🇨🇳'
+        if($Probe -eq 'emoji-md'){
+            Send-WindowClick 782 362
+            Save-Frame emojiCell
+            Send-WindowKey 36
+            Send-WindowKey 39
+            Send-WindowKey 119
+            Save-Frame selectedCell
+            Send-WindowKey 27
+            Send-WindowClick 424 241
+            Send-WindowKey 36
+            Send-WindowKey 39
+            Send-WindowKey 119
+            Save-Frame selectedCode
+        }
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 600
+        if((Get-Content $file -Raw) -cne $content){throw 'Emoji roundtrip changed the text'}
+        $sourceSaved=$true
+    }elseif($Scene -eq 'caret'){
         function Show-CodePopup([string]$name){
             Send-Pointer 0x200 0 455 148
             Send-Pointer 0x204 2 455 148
@@ -3200,7 +3256,15 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             if($selected.Trim() -cne '两次出现。第二次出现。再次核对。'){throw "Inline link leaked into selection $selected"}
         }
     }
-    if($Scene -eq 'marks' -and $Probe -eq 'pictures' -and $Restore){
+    if($Scene -eq 'marks' -and $Probe -eq 'emoji' -and $Restore){
+        Save-Frame emojiChat
+        Send-Pointer 0x204 2 414 190
+        Send-Pointer 0x205 0 414 190
+        Save-Frame emojiMenu
+        Send-WindowClick 455 355
+        Start-Sleep -Milliseconds 700
+        Save-Frame editSegment
+    }elseif($Scene -eq 'marks' -and $Probe -eq 'pictures' -and $Restore){
         Save-Frame photos
         Send-WindowClick 452 270
         Save-Frame opened
@@ -3327,7 +3391,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Send-WindowKey 113
             Start-Sleep -Milliseconds 900
             Save-Frame second
-            Send-WindowClick 820 479
+            Send-WindowClick 807 479
             Save-Frame removed
             Send-WindowKey 27
             Send-WindowClick 562 665
@@ -4799,7 +4863,35 @@ if($Scene -eq 'popupkeys'){
         Compare-Region "$n-93" "$n-119" $entry[1] $entry[2] .090 .20
     }
 }
-if($Scene -eq 'caret'){
+function Assert-Flag([string]$frame,[int]$left,[int]$top,[int]$width,[int]$height){
+    $bitmap=[Drawing.Bitmap]::new("$fixture/$frame.png")
+    try{
+        $scale=$bitmap.Width/1200
+        $red=0
+        for($y=$top;$y -lt $top+$height;$y++){
+            for($x=$left;$x -lt $left+$width;$x++){
+                $c=$bitmap.GetPixel([int]($x*$scale),[int]($y*$scale))
+                if($c.R -gt 160 -and $c.G -lt 85 -and $c.B -lt 85){$red++}
+            }
+        }
+        if($red -lt 30){throw "Missing flag glyph in $frame near $left $top"}
+    }finally{$bitmap.Dispose()}
+}
+if($Scene -eq 'caret' -and $Probe -eq 'emoji'){
+    Assert-Flag emojis 373 78 40 29
+    Compare-Region begin selected (361/1200) (80/760) (13/1200) (19/760) $false
+    Compare-Region selected next (361/1200) (80/760) (13/1200) (19/760) $false
+    Compare-Region begin removed (361/1200) (80/760) (13/1200) (19/760) $false
+}
+if($Scene -eq 'caret' -and $Probe -eq 'emoji-md'){
+    Assert-Flag emojis 378 92 40 29
+    Assert-Flag selectedCode 406 224 43 33
+    Assert-Flag selectedCell 784 345 48 35
+    Compare-Region emojis selectedCode (391/1200) (228/760) (11/1200) (17/760) $false
+    Compare-Region emojis selectedCell (766/1200) (349/760) (17/1200) (20/760) $false
+    Compare-Region begin selected (350/1200) (92/760) (11/1200) (17/760) $false
+}
+if($Scene -eq 'caret' -and $Probe -notin 'emoji','emoji-md'){
     # Each operation must change just the enabled entries and leave geometry stable.
     Compare-Region empty written .395 .253 .025 .023 $false
     Compare-Region empty written .395 .292 .025 .022
@@ -5369,6 +5461,9 @@ f'(x)&=2x
 ![不可用](../outside.png)
 "@
         }
+        if($Probe -eq 'emoji'){
+            $first="第一行 A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F`n`n| 例子 | 作答 |`n| --- | --- |`n| 组合 👩🏽‍💻 🇨🇳 | {{text:answer}} |`n`n第二行 ⚠️ ❤️ 🌗 ✅"
+        }
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
     }
     if($Scene -eq 'unlock'){
@@ -5434,6 +5529,11 @@ f'(x)&=2x
         }
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Probe -eq 'emoji'){
+        $chat.Draft='A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F'
+        $turns[0].texeedFormProtocolVersion=1
+        $turns[0].texeedFormDraftV1=@{'text:answer'=$chat.Draft}
+    }
     if($Scene -eq 'paste' -and $Probe -eq 'photo'){$chat.Draft=''}
     if($Scene -eq 'rewrite'){
         $chat.Title='改稿验证'
@@ -5574,6 +5674,14 @@ f'(x)&=2x
     }
     if($Scene -eq 'marks'){
         & $PSCommandPath -Scene marks -WaitMs 3500 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -eq 'emoji'){
+            Assert-Flag emojiChat 439 177 29 28
+            Assert-Flag emojiChat 712 264 28 30
+            Assert-Flag emojiChat 388 644 42 38
+            Assert-Flag editSegment 440 180 40 35
+            Compare-Region emojiChat editSegment .875 .36 .078 .047 $false
+            return
+        }
         if($Probe -eq 'pictures'){
             Compare-Region photos dismissed .29 .28 .25 .16
             Compare-Region photos opened .29 .28 .25 .16 $false

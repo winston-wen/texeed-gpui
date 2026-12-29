@@ -62,6 +62,19 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             assert.equal(await orbit.evaluate(e=>e===document.activeElement),true);
             assert.equal(await page.locator('#draft').inputValue(),'未发送');
             await page.screenshot({path:resolve(out,'bookmark-'+colorScheme+'.png')});
+            const sample='A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F';
+            const draft=page.locator('#draft');
+            await draft.fill(sample);
+            assert.ok(await page.evaluate(async()=> (await document.fonts.load('15px "TeXeed Emoji"','🙂')).length));
+            await draft.press('Home');
+            await draft.press('ArrowRight');
+            await draft.press('Shift+ArrowRight');
+            assert.equal(await draft.evaluate(e=>e.value.slice(e.selectionStart,e.selectionEnd)),'👩🏽‍💻');
+            await page.screenshot({path:resolve(out,'emoji-'+colorScheme+'.png')});
+            await draft.press('Backspace');
+            assert.equal(await draft.inputValue(),sample.replace('👩🏽‍💻',''));
+            await draft.press('Control+z');
+            assert.equal(await draft.inputValue(),sample);
             await context.close();
         }
     }finally{await browser.close()}

@@ -26,6 +26,10 @@ use windows_numerics::Vector2;
 
 use gpui::*;
 
+// TeXeed uses the same complete-grapheme artwork in every Windows text surface.
+#[path = "emoji.rs"]
+mod emoji;
+
 pub(crate) struct FontRenderingParams {
     gamma_ratios: [f32; 4],
     grayscale_enhanced_contrast: f32,
@@ -216,6 +220,9 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         &self,
         params: &RenderGlyphParams,
     ) -> anyhow::Result<Bounds<DevicePixels>> {
+        if emoji::is_sprite(params) {
+            return Ok(emoji::bounds(params));
+        }
         self.state.read().raster_bounds(&self.components, params)
     }
 
@@ -224,20 +231,24 @@ impl PlatformTextSystem for DirectWriteTextSystem {
         params: &RenderGlyphParams,
         raster_bounds: Bounds<DevicePixels>,
     ) -> anyhow::Result<(Size<DevicePixels>, Vec<u8>)> {
+        if emoji::is_sprite(params) {
+            return emoji::rasterize(params, raster_bounds.size);
+        }
         self.state
             .read()
             .rasterize_glyph(&self.components, params, raster_bounds)
     }
 
     fn layout_line(&self, text: &str, font_size: Pixels, runs: &[FontRun]) -> LineLayout {
-        self.state
+        let shape = |s: &str, fonts: &[FontRun]| self.state
             .write()
-            .layout_line(&self.components, text, font_size, runs)
+            .layout_line(&self.components, s, font_size, fonts)
             .log_err()
             .unwrap_or(LineLayout {
                 font_size,
                 ..Default::default()
-            })
+            });
+        emoji::layout(text, runs, shape)
     }
 
     fn recommended_rendering_mode(
