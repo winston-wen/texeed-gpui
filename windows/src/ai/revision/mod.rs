@@ -11,6 +11,7 @@ mod repair;
 mod request;
 pub(super) mod runner;
 pub(in crate::ai) use request::bind;
+mod selection;
 mod view;
 pub(super) use editor::Editing;
 pub(super) use model::link_at;

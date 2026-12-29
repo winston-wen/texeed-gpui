@@ -17,7 +17,7 @@ if($Scene -eq 'login'){
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'source'){
@@ -3621,9 +3621,72 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Save-Frame menu
             Send-WindowClick 483 470
             Start-Sleep -Milliseconds 740
-            if($resume){
+            if($Probe -eq 'arrows'){
+                Start-Sleep -Milliseconds 520
+                foreach($item in @(@(38,'priorHeading'),@(39,'nextText'),@(37,'backToTitle'),@(40,'downToText'),@(38,'backAgain'))){
+                    Send-WindowKey $item[0]
+                    Start-Sleep -Milliseconds 630
+                    Save-Frame $item[1]
+                }
+                Send-ChatText '大小'
+                Send-WindowKey 27
+                Start-Sleep -Milliseconds 440
+                Save-Frame revisedHeading
+                Send-WindowKey 121
+                Start-Sleep -Milliseconds 860
+                Save-Frame savedHeading
+            }elseif($Probe -eq 'rows'){
+                Save-Frame beginRows
+                function Show-RowMenu([int]$y,[string]$frame){
+                    Send-Pointer 0x204 2 448 $y
+                    Send-Pointer 0x205 0 448 $y
+                    Start-Sleep -Milliseconds 440
+                    Save-Frame $frame
+                }
+                Show-RowMenu 227 rowMenu
+                Send-Pointer 0x200 0 500 243
+                Start-Sleep -Milliseconds 590
+                Save-Frame submenu
+                Send-WindowClick 626 326
+                Start-Sleep -Milliseconds 540
+                Save-Frame levelThree
+                Start-Sleep -Milliseconds 540
+                Send-WindowKey 27
+                Start-Sleep -Milliseconds 520
+                Save-Frame numbered
+                Send-WindowKey 116
+                Start-Sleep -Milliseconds 600
+                Save-Frame unlevelled
+                Show-RowMenu 227 choosing
+                Send-WindowClick 495 268
+                Save-Frame selecting
+                Show-RowMenu 227 zero
+                Send-WindowKey 27
+                Send-WindowClick 405 228
+                Send-WindowKey 27
+                Save-Frame cancelledPick
+                Show-RowMenu 227 again
+                Send-WindowClick 495 268
+                Start-Sleep -Milliseconds 540
+                Send-WindowClick 405 228
+                Send-WindowClick 397 267
+                Save-Frame picked
+                Show-RowMenu 228 confirmRows
+                Send-WindowClick 500 270
+                Start-Sleep -Milliseconds 550
+                Save-Frame removed
+                Send-WindowKey 116
+                Start-Sleep -Milliseconds 700
+                Save-Frame returned
+                Send-WindowKey 117
+                Start-Sleep -Milliseconds 700
+                Save-Frame redone
+                Send-WindowKey 121
+                Start-Sleep -Milliseconds 900
+                Save-Frame savedRows
+            }elseif($resume){
                 Save-Frame reopened
-                if($Probe -eq 'save-keys'){Send-WindowKey 121}else{Send-WindowClick 1090 444}
+                if($Probe -eq 'save-keys'){Send-WindowKey 121}else{Send-WindowClick 1090 428}
                 Start-Sleep -Milliseconds 850
                 Save-Frame committed
             }else{
@@ -3633,7 +3696,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
                 if($Probe -in 'invalid','repair'){
                     Send-ChatText ' $\bogus{a}$ '
                     Start-Sleep -Milliseconds 630
-                    Send-WindowClick 1090 404
+                    Send-WindowClick 1090 388
                     if($Probe -eq 'repair'){Start-Sleep -Milliseconds 3400}
                     Start-Sleep -Milliseconds 1500
                     Save-Frame invalid
@@ -5856,6 +5919,28 @@ f'(x)&=2x
         if($Probe -eq 'currency'){
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-currency
             if($LASTEXITCODE){throw 'Unexpected currency conversion'}
+            return
+        }
+        if($Probe -eq 'arrows'){
+            Compare-Region priorHeading nextText .29 .34 .04 .025 $false
+            Compare-Region nextText backToTitle .29 .34 .04 .025 $false
+            Compare-Region backToTitle downToText .29 .34 .04 .025 $false
+            Compare-Region downToText backAgain .29 .34 .04 .025 $false
+            Compare-Region priorHeading backAgain .29 .34 .02 .025
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-arrows
+            if($LASTEXITCODE){throw 'Heading navigation failed'}
+            return
+        }
+        if($Probe -eq 'rows'){
+            Compare-Region unlevelled numbered .291 .29 .05 .02 $false
+            Compare-Region numbered levelThree .291 .29 .05 .02 $false
+            Compare-Region unlevelled cancelledPick .291 .284 .1 .038
+            Compare-Region picked cancelledPick .31 .29 .035 .015 $false
+            Compare-Region picked cancelledPick .31 .34 .035 .015 $false
+            Compare-Region removed returned .29 .29 .20 .032 $false
+            Compare-Region removed redone .29 .29 .20 .032
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-rows
+            if($LASTEXITCODE){throw 'Paragraph selection or undo failed'}
             return
         }
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-draft

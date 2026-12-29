@@ -608,7 +608,17 @@ impl Workspace {
         }
         if matches!(
             k,
-            "enter" | "escape" | "backspace" | "delete" | "z" | "y" | "s"
+            "enter"
+                | "escape"
+                | "backspace"
+                | "delete"
+                | "z"
+                | "y"
+                | "s"
+                | "left"
+                | "right"
+                | "up"
+                | "down"
         ) && self.revision_key(&event.keystroke, w, cx)
         {
             w.prevent_default();

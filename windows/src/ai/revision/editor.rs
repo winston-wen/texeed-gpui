@@ -56,6 +56,9 @@ pub(in crate::ai) struct Editing {
     pub(super) math: Option<math::Equations>,
     pub(super) saving: bool,
     pub(super) error: String,
+    pub(super) focus: FocusHandle,
+    pub(super) selecting: Option<HashSet<usize>>,
+    active: (usize, usize),
     field: Option<FieldState>,
     undo: Vec<Snapshot>,
     redo: Vec<Snapshot>,
@@ -124,6 +127,9 @@ impl Workspace {
                     math: None,
                     saving: false,
                     error: String::new(),
+                    focus: cx.focus_handle(),
+                    selecting: None,
+                    active: (0, 0),
                     field: None,
                     undo: vec![],
                     redo: vec![],
@@ -173,13 +179,14 @@ impl Workspace {
         let Some(state) = chat.revisions.get_mut(&n) else {
             return;
         };
-        if state.saving {
+        if state.saving || state.selecting.is_some() {
             return;
         }
         let Some(row) = state.draft.rows.get(index).filter(|r| !r.locked) else {
             return;
         };
         let input = field_content(row);
+        state.active = (index, at);
         let at = encoded_offset(row, at);
         let entity = cx.new(|cx| {
             let mut f = TextareaState::new(w, cx).auto_grow(1, 256);
@@ -200,6 +207,10 @@ impl Workspace {
                     .as_ref()
                     .is_some_and(|f| f.entity.entity_id() == id)
             {
+                if let Some(field) = &state.field {
+                    let e = field.entity.read(cx);
+                    state.active = (field.index, decode_offset(e.tokens(), e.cursor()));
+                }
                 state.field = None;
                 state.rerender(i, n, cx);
                 resize(chat, n);
@@ -316,11 +327,11 @@ impl Workspace {
         resize(c, n);
         self.save_chat_later(cx)
     }
-    pub(super) fn revise_block(
+    pub(super) fn set_level(
         &mut self,
         key: (usize, usize),
         index: usize,
-        level: Option<u8>,
+        level: u8,
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
@@ -333,21 +344,84 @@ impl Workspace {
         else {
             return;
         };
-        if s.saving || s.draft.rows.get(index).is_none_or(|r| r.locked) {
+        if s.saving
+            || s.selecting.is_some()
+            || s.draft
+                .rows
+                .get(index)
+                .is_none_or(|r| r.locked || r.level == level)
+        {
             return;
         }
-        s.push(index, 0);
-        let next = if let Some(l) = level {
-            s.draft.rows[index].level = l;
-            Some((index, 0))
-        } else {
-            s.draft.remove(index, true)
-        };
+        let at = if index == s.active.0 { s.active.1 } else { 0 };
+        s.push(index, at);
+        s.draft.rows[index].level = level;
         s.rerender(i, n, cx);
         self.store_revision(i, n, cx);
-        if let Some((index, at)) = next {
-            self.focus_revision(key, index, at, w, cx)
+        self.focus_revision(key, index, at, w, cx)
+    }
+    pub(super) fn toggle_paragraph_mode(
+        &mut self,
+        (i, n): (usize, usize),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(c) = self.ai.chats.get_mut(&i) else {
+            return;
+        };
+        let Some(s) = c.revisions.get_mut(&n) else {
+            return;
+        };
+        if s.saving {
+            return;
         }
+        s.focus.focus(w, cx);
+        // A context menu can take focus before the deferred editor activation.
+        // Retire the editor now, even if it never received a blur event.
+        if let Some(field) = s.field.take() {
+            let e = field.entity.read(cx);
+            s.active = (field.index, decode_offset(e.tokens(), e.cursor()));
+            s.rerender(i, n, cx);
+        }
+        s.selecting = s.selecting.is_none().then(HashSet::new);
+        s.last = None;
+        resize(c, n);
+        cx.notify()
+    }
+    pub(super) fn delete_paragraphs(
+        &mut self,
+        (i, n): (usize, usize),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(s) = self
+            .ai
+            .chats
+            .get_mut(&i)
+            .and_then(|c| c.revisions.get_mut(&n))
+        else {
+            return;
+        };
+        if s.saving || s.selecting.as_ref().is_none_or(|v| v.is_empty()) {
+            return;
+        }
+        let Some(picked) = s.selecting.take() else {
+            return;
+        };
+        s.push(s.active.0, s.active.1);
+        s.draft.delete_selection(&picked);
+        s.active = (
+            s.draft
+                .rows
+                .iter()
+                .position(|r| !r.locked)
+                .unwrap_or_default(),
+            0,
+        );
+        s.focus.focus(w, cx);
+        s.rerender(i, n, cx);
+        self.store_revision(i, n, cx);
+        cx.notify()
     }
     pub(crate) fn revision_key(
         &mut self,
@@ -355,33 +429,50 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> bool {
-        let Some((i, n, index, entity)) = self.ai.chats.iter().find_map(|(&i, c)| {
+        let Some((i, n, index, entity, pos)) = self.ai.chats.iter().find_map(|(&i, c)| {
             c.revisions.iter().find_map(|(&n, s)| {
-                let f = s.field.as_ref()?;
-                f.entity
-                    .focus_handle(cx)
+                if let Some(f) = s
+                    .field
+                    .as_ref()
+                    .filter(|f| f.entity.focus_handle(cx).is_focused(w))
+                {
+                    let e = f.entity.read(cx);
+                    return (!e.is_composing()).then(|| {
+                        (
+                            i,
+                            n,
+                            f.index,
+                            Some(f.entity.clone()),
+                            decode_offset(e.tokens(), e.cursor()),
+                        )
+                    });
+                }
+                s.focus
                     .is_focused(w)
-                    .then(|| (i, n, f.index, f.entity.clone()))
+                    .then_some((i, n, s.active.0, None, s.active.1))
             })
         }) else {
             return false;
         };
-        let input = entity.read(cx);
-        if input.is_composing() {
-            return false;
-        }
-        let selected = input.selected_range();
-        let tokens = input.tokens();
-        let selection = decode_offset(tokens, selected.start)..decode_offset(tokens, selected.end);
-        let left = tokens.partition_point(|s| s.range().end <= selected.start);
-        let pos = decode_offset(tokens, input.cursor());
         let key = k.key.as_str();
         if k.modifiers == Modifiers::control() && key == "s" {
             self.commit_revision(i, n, w, cx);
             return true;
         }
         if !k.modifiers.modified() && key == "escape" {
-            self.ai.chats[&i].viewport.focus.focus(w, cx);
+            let state = &self.ai.chats[&i].revisions[&n];
+            if state.selecting.is_some() {
+                self.toggle_paragraph_mode((i, n), w, cx)
+            } else if entity.is_some() {
+                let c = self.ai.chats.get_mut(&i).unwrap();
+                let s = c.revisions.get_mut(&n).unwrap();
+                s.active = (index, pos);
+                s.focus.focus(w, cx);
+                s.field = None;
+                s.rerender(i, n, cx);
+                resize(c, n);
+                cx.notify()
+            }
             return true;
         }
         let s = self
@@ -407,12 +498,52 @@ impl Workspace {
                 index,
                 at: pos,
             });
+            s.selecting = None;
             Some((p.index, p.at))
         } else {
+            let Some(entity) = entity else { return false };
+            let input = entity.read(cx);
+            let selected = input.selected_range();
+            let tokens = input.tokens();
+            let selection =
+                decode_offset(tokens, selected.start)..decode_offset(tokens, selected.end);
+            let left = tokens.partition_point(|s| s.range().end <= selected.start);
             let plain = !k.modifiers.modified();
-            let back = key == "backspace" && selection.is_empty() && pos == 0;
+            if plain && selected.is_empty() && matches!(key, "left" | "right" | "up" | "down") {
+                let forward = matches!(key, "down" | "right");
+                let edge = if forward { input.text().len() } else { 0 };
+                let at = input.cursor();
+                if at != edge {
+                    if matches!(key, "left" | "right") {
+                        return false;
+                    }
+                    let Some((line, last)) = input
+                        .range_to_bounds(&(at..at))
+                        .zip(input.range_to_bounds(&(edge..edge)))
+                    else {
+                        return false;
+                    };
+                    if (line.top() - last.top()).abs() >= px(1.) {
+                        return false;
+                    }
+                }
+                let Some(to) = index.checked_add_signed(if forward { 1 } else { -1 }) else {
+                    return false;
+                };
+                let Some(row) = s.draft.rows.get(to) else {
+                    return false;
+                };
+                if row.locked {
+                    s.focus.focus(w, cx);
+                    return true;
+                }
+                let end = if forward { 0 } else { row.text.len() };
+                self.focus_revision((i, n), to, end, w, cx);
+                return true;
+            }
+            let back = key == "backspace" && selected.is_empty() && input.cursor() == 0;
             let forward =
-                key == "delete" && selection.is_empty() && pos == s.draft.rows[index].text.len();
+                key == "delete" && selected.is_empty() && input.cursor() == input.text().len();
             if !plain || !(back || forward || key == "enter") {
                 return false;
             }
@@ -436,8 +567,10 @@ impl Workspace {
 
 impl Editing {
     pub(super) fn field_focused(&self, w: &Window, cx: &App) -> bool {
-        self.field
-            .as_ref()
-            .is_some_and(|f| f.entity.focus_handle(cx).is_focused(w))
+        self.focus.is_focused(w)
+            || self
+                .field
+                .as_ref()
+                .is_some_and(|f| f.entity.focus_handle(cx).is_focused(w))
     }
 }

@@ -166,32 +166,79 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) {
+        let (i, n) = key;
+        let Some(s) = self.ai.chats.get(&i).and_then(|c| c.revisions.get(&n)) else {
+            return;
+        };
+        let Some(row) = s.draft.rows.get(index) else {
+            return;
+        };
+        if s.saving {
+            return;
+        }
+        let current = (!row.locked).then_some(row.level);
+        let count = s.selecting.as_ref().map(HashSet::len);
         let owner = cx.weak_entity();
-        let m = PopupMenu::build(w, cx, move |mut menu, _, _| {
-            for (level, label) in [
-                "正文",
-                "一级标题",
-                "二级标题",
-                "三级标题",
-                "四级标题",
-                "五级标题",
-                "六级标题",
-                "删除这一段",
-            ]
-            .iter()
-            .enumerate()
+        let m = PopupMenu::build(w, cx, move |mut menu, w, cx| {
+            if count.is_none()
+                && let Some(current) = current
             {
                 let owner = owner.clone();
-                if level == 7 {
-                    menu = menu.separator()
-                }
-                menu = menu.item(PopupMenuItem::new(*label).on_click(move |_, w, cx| {
-                    let _ = owner.update(cx, |ws, cx| {
-                        ws.revise_block(key, index, (level < 7).then_some(level as u8), w, cx)
-                    });
-                }))
+                menu = menu.submenu("段落类型", w, cx, move |mut child, _, _| {
+                    for level in 0..=6 {
+                        let label = if level == 0 {
+                            "正文".to_owned()
+                        } else {
+                            format!("{level} 级标题")
+                        };
+                        let owner = owner.clone();
+                        child = child.item(
+                            PopupMenuItem::new(label)
+                                .checked(current == level)
+                                .on_click(move |_, w, cx| {
+                                    let _ = owner.update(cx, |ws, cx| {
+                                        ws.set_level(key, index, level, w, cx)
+                                    });
+                                }),
+                        )
+                    }
+                    child
+                });
             }
-            menu
+            let toggle = owner.clone();
+            menu = menu.item(
+                PopupMenuItem::new(if count.is_some() {
+                    "取消选择"
+                } else {
+                    "选择段落"
+                })
+                .on_click(move |_, w, cx| {
+                    let _ = toggle.update(cx, |ws, cx| ws.toggle_paragraph_mode(key, w, cx));
+                }),
+            );
+            if let Some(count) = count {
+                let delete = owner.clone();
+                menu = menu.item(
+                    PopupMenuItem::new(format!("删除所选 {count} 段"))
+                        .disabled(count == 0)
+                        .on_click(move |_, w, cx| {
+                            let _ = delete.update(cx, |ws, cx| ws.delete_paragraphs(key, w, cx));
+                        }),
+                );
+            }
+            menu.item(PopupMenuItem::new("取消整理").on_click(move |_, w, cx| {
+                let _ = owner.update(cx, |ws, cx| {
+                    if ws
+                        .ai
+                        .chats
+                        .get(&i)
+                        .and_then(|c| c.revisions.get(&n))
+                        .is_some_and(|s| !s.saving)
+                    {
+                        ws.cancel_revision(i, n, w, cx)
+                    }
+                });
+            }))
         });
         self.open_context(m, pos, w, cx)
     }
@@ -204,7 +251,7 @@ impl Workspace {
     ) -> Div {
         let p = self.p;
         let mut levels = [0usize; 6];
-        let mut rows = v_flex().w_full().gap(px(12.));
+        let mut rows = v_flex().track_focus(&state.focus).w_full().gap(px(12.));
         for (index, r) in state.draft.rows.iter().enumerate() {
             let mut row = h_flex()
                 .id(("paragraph", index))
@@ -224,10 +271,23 @@ impl Workspace {
                 row = row.child(
                     div()
                         .text_color(p.heading)
-                        .child(format!("[{}:{number}]", n + 1)),
+                        .id(("revision-heading", index))
+                        .when(
+                            !state.saving && state.selecting.is_none() && !r.locked,
+                            |d| {
+                                d.cursor_text().on_click(cx.listener(move |ws, _, w, cx| {
+                                    ws.focus_revision((i, n), index, 0, w, cx)
+                                }))
+                            },
+                        )
+                        .child(if state.input(index).is_some() {
+                            "#".repeat(l)
+                        } else {
+                            format!("[{}:{number}]", n + 1)
+                        }),
                 )
             }
-            if !r.locked && !state.saving {
+            if !state.saving {
                 row =
                     row.capture_any_mouse_down(cx.listener(move |ws, e: &MouseDownEvent, w, cx| {
                         if e.button == MouseButton::Right {
@@ -237,15 +297,43 @@ impl Workspace {
                         }
                     }))
             }
+            if let Some(picked) = &state.selecting
+                && !state.saving
+                && !r.locked
+            {
+                row = row
+                    .cursor_pointer()
+                    .when(picked.contains(&index), |r| r.bg(p.selected))
+                    .when(!picked.contains(&index), |r| {
+                        r.hover(move |r| r.bg(p.hover))
+                    })
+                    .on_click(cx.listener(move |ws, _, w, cx| {
+                        if let Some(s) = ws
+                            .ai
+                            .chats
+                            .get_mut(&i)
+                            .and_then(|c| c.revisions.get_mut(&n))
+                            && !s.saving
+                            && let Some(picked) = &mut s.selecting
+                        {
+                            if !picked.insert(index) {
+                                picked.remove(&index);
+                            }
+                            s.focus.focus(w, cx);
+                            cx.notify()
+                        }
+                    }));
+            }
             if let Some(field) = state.input(index) {
                 row = row.child(
                     div()
                         .relative()
                         .flex_1()
                         .min_w_0()
-                        .ml(px(-10.))
+                        .ml(px(-4.))
                         .child(
                             Textarea::new(field)
+                                .xsmall()
                                 .appearance(false)
                                 .text_size(px(18.))
                                 .line_height(px(28.125))
@@ -271,7 +359,8 @@ impl Workspace {
                     Region {
                         i,
                         n,
-                        s: (!r.locked && !state.saving).then_some(index),
+                        s: (!r.locked && !state.saving && state.selecting.is_none())
+                            .then_some(index),
                     },
                     "draft",
                     &r.text,

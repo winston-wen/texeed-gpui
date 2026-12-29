@@ -36,12 +36,21 @@ select{border:1px solid var(--line);background:var(--panel);color:inherit;paddin
 footer{align-items:flex-end;flex-wrap:wrap}
 footer textarea{flex:1;min-width:180px}
 @media(max-width:600px){main{padding:12px 16px 190px}header{flex-wrap:wrap}}
+article{outline:none}
+section[role=button]{cursor:pointer}
+section:has(textarea){display:flex;gap:8px;align-items:baseline}section textarea{min-width:0;flex:1}
+section[aria-pressed=true]{background:color-mix(in srgb,var(--accent) 20%,transparent)}
+section[aria-pressed=false]:hover{background:var(--raise)}
+.levels{display:none;position:absolute;left:100%;top:0;background:var(--panel);border:1px solid var(--line);border-radius:6px;box-shadow:0 8px 16px #0002;padding:5px;min-width:145px}
+.levels.flip{left:auto;right:100%}.levels.show{display:block}
+.levels button:before{content:'　'}.levels button[aria-pressed=true]:before{content:'✓ '}
+menu button:disabled{opacity:.45;cursor:default}
 </style>
 <header><a href="annotate.html">‹ 文稿批注</a><span>原位整理</span><a href="project.html">项目权限 ›</a><button id="historyButton">编辑历史</button><button id="request">请 AI 改写</button></header>
 <main>
 <div class="question">怎样理解平均速度？</div>
 <div class="bar"><b>[1]</b><hr>答复</div>
-<article></article>
+<article tabindex="-1"></article>
 <div class="bar" id="actions"></div>
 <div id="decision" aria-live="polite"></div>
 </main>
@@ -62,30 +71,71 @@ function change(i,p,task){record(i,p);const [k,pos]=task();persist();draw(k,pos)
 function edit(i,p){draft??=structuredClone(latest());persist();draw(i,p)}
 function finish(keep){
  if(keep&&JSON.stringify(draft)!==JSON.stringify(latest()))data.versions.push({by:'用户',rows:draft});
- draft=null;undo=[];redo=[];persist();draw()
+ picked=null;draft=null;undo=[];redo=[];persist();draw()
 }
 function button(label,act,cls=''){const b=el('button',label);b.className=cls;b.onclick=act;return b}
 function remove(i){
  if(draft.length===1)draft[0][1]='';else draft.splice(i,1);
  return i?[i-1,draft[i-1][1].length]:[0,0]
 }
+let picked=null;
+function togglePick(){
+ picked=picked?null:new Set();draw();$('article').focus({preventScroll:true})
+}
 function menu(ev,i,p){
- ev.preventDefault();const m=$('menu');m.hidden=false;m.replaceChildren(button('整理这一段',()=>edit(i,p)),button('请 AI 改写',()=>$('#request').click()),button('编辑历史',()=>$('#historyButton').click()));
- if(draft){
-  for(let n=0;n<=6;n++)m.append(button(n?n+' 级标题':'正文',()=>change(i,p,()=>{draft[i][0]=n;return [i,p]})));
-  m.append(button('删除这一段',()=>change(i,p,()=>remove(i))))
+ ev.preventDefault();
+ const m=$('menu');m.hidden=false;m.replaceChildren();
+ if(!draft){
+  m.append(button('整理这一段',()=>edit(i,p)),button('请 AI 改写',()=>$('#request').click()),button('编辑历史',()=>$('#historyButton').click()))
+ }else{
+  if(!picked){
+   const levels=el('div','');levels.className='levels';
+   const main=button('段落类型　›',ev=>{ev.stopPropagation();levels.classList.add('show');levels.querySelector('button').focus()});
+   main.onmouseenter=()=>levels.classList.add('show');
+   for(let n=0;n<=6;n++){
+    const b=button(n?n+' 级标题':'正文',()=>{if(draft[i][0]!==n)change(i,p,()=>{draft[i][0]=n;return [i,p]})});
+    b.setAttribute('aria-pressed',draft[i][0]===n);levels.append(b)
+   }
+   m.append(main,levels)
+  }
+  const mode=button(picked?'取消选择':'选择段落',togglePick);
+  mode.onmouseenter=()=>m.querySelector('.levels')?.classList.remove('show');
+  m.append(mode);
+  if(picked){
+   const del=button('删除所选 '+picked.size+' 段',()=>{
+    if(!picked?.size)return;
+    record(i,0);draft=draft.filter((_,n)=>!picked.has(n));if(!draft.length)draft=[[0,'']];
+    picked=null;persist();draw();$('article').focus({preventScroll:true})
+   });
+   del.disabled=!picked.size;m.append(del)
+  }
+  m.append(button('取消整理',()=>finish(false)))
  }
- m.style.left=Math.max(0,Math.min(innerWidth-m.offsetWidth,ev.clientX))+'px';
- m.style.top=Math.max(0,Math.min(innerHeight-m.offsetHeight,ev.clientY))+'px'
+ const x=Math.max(0,Math.min(innerWidth-m.offsetWidth,ev.clientX));
+ m.style.left=x+'px';m.style.top=Math.max(0,Math.min(innerHeight-m.offsetHeight,ev.clientY))+'px';
+ const levels=m.querySelector('.levels');
+ if(levels){
+  levels.classList.toggle('flip',x+m.offsetWidth+160>innerWidth);
+  levels.style.top=Math.min(0,innerHeight-m.getBoundingClientRect().top-262)+'px'
+ }
 }
 document.addEventListener('click',()=>{$('menu').hidden=true});
-document.addEventListener('keydown',e=>{if(e.key==='Escape')$('menu').hidden=true});
+document.addEventListener('keydown',e=>{
+ if(e.key==='Escape'&&!$('menu').hidden){$('menu').hidden=true;return}
+ if(e.defaultPrevented||!draft||e.isComposing||!$('article').contains(e.target))return;
+ if(e.key==='Escape'&&picked){togglePick();e.preventDefault()}
+ if(e.ctrlKey&&['z','y','s'].includes(e.key)){
+  e.preventDefault();picked=null;
+  if(e.key==='s')finish(true);else if(e.key==='z')jump(undo,redo,0,0);else jump(redo,undo,0,0)
+ }
+});
 function draw(k=-1,p=0){
  active=k;group=-1;const a=$('article');a.replaceChildren();let seq=[];
  (draft||latest()).forEach(([level,text],i)=>{
   const part=el('section','');
   if(level){seq.length=level;seq[level-1]=(seq[level-1]||0)+1}
   if(i===k){
+   if(level)part.append(el('b','#'.repeat(level)+' '));
    const box=el('textarea','');box.rows=1;box.value=text;part.append(box);
    box.onbeforeinput=()=>{if(group!==i){record(i,box.selectionStart);group=i}};
    box.oninput=()=>{draft[i][1]=box.value;persist()};
@@ -99,6 +149,18 @@ function draw(k=-1,p=0){
     if(e.key==='Escape'){e.preventDefault();draw();return}
     if(e.key==='Enter'){e.preventDefault();change(i,start,()=>{draft[i][1]=v.slice(0,start);draft.splice(i+1,0,[0,v.slice(end)]);return [i+1,0]});return}
     if(start!==end)return;
+    if(!e.ctrlKey&&!e.shiftKey&&!e.altKey&&!e.metaKey&&e.key.startsWith('Arrow')){
+     const backwards=e.key==='ArrowLeft'||e.key==='ArrowUp',j=i+(backwards?-1:1);
+     if(!draft[j])return;
+     const line=e.key==='ArrowUp'||e.key==='ArrowDown';
+     if(line){
+      const mirror=el('section','');mirror.style.cssText='visibility:hidden;position:absolute;width:'+box.clientWidth+'px';
+      const pos=el('span','\u200b');mirror.append(v.slice(0,start),pos,v.slice(start));a.append(mirror);
+      const boundary=backwards?pos.offsetTop<15:pos.offsetTop+35>=mirror.clientHeight;mirror.remove();
+      if(!boundary)return
+     }else if(start!==(backwards?0:v.length))return;
+     e.preventDefault();draw(j,backwards?draft[j][1].length:0);return
+    }
     const back=e.key==='Backspace'&&!start&&i>0,del=e.key==='Delete'&&end===v.length&&i+1<draft.length;
     if(back||del){e.preventDefault();change(i,start,()=>{
      if(!v){draft.splice(i,1);return back?[i-1,draft[i-1][1].length]:[i,0]}
@@ -109,14 +171,19 @@ function draw(k=-1,p=0){
    if(level)part.append(el('b','[1:'+Array.from(seq,n=>n||0).join('.')+'] '));
    const body=el('span',text);part.append(body);
    const hit=e=>{const r=document.caretRangeFromPoint(e.clientX,e.clientY);return r&&body.contains(r.startContainer)?r.startOffset:0};
-   part.oncontextmenu=e=>menu(e,i,hit(e));part.onclick=e=>{if(draft&&getSelection().isCollapsed)edit(i,hit(e))}
+   part.oncontextmenu=e=>menu(e,i,hit(e));
+   if(picked){
+    part.tabIndex=0;part.setAttribute('role','button');part.setAttribute('aria-pressed',picked.has(i));
+    part.onclick=()=>{if(picked.has(i))picked.delete(i);else picked.add(i);part.setAttribute('aria-pressed',picked.has(i));part.focus({preventScroll:true})};
+    part.onkeydown=e=>{if([' ','Enter'].includes(e.key)){e.preventDefault();part.click()}}
+   }else part.onclick=e=>{if(draft&&getSelection().isCollapsed)edit(i,hit(e))}
   }
   a.append(part)
  });
  const ops=$('#actions');ops.replaceChildren(el('span',draft?'Enter 分段，Esc 回到排版，Ctrl+S 保存':'右击正文可从所选位置开始整理'));
  if(draft)ops.append(button('放弃整理',()=>finish(false)),button('完成整理',()=>finish(true),'primary'));
  else ops.append(button('整理这一轮',()=>edit(0,0)));
- if(k>=0){const box=$('article textarea');box.focus();box.setSelectionRange(p,p)}
+ if(k>=0){const box=$('article textarea');box.focus();box.setSelectionRange(p,p)}else if(draft)$('article').focus({preventScroll:true})
 }
 $('#historyButton').onclick=()=>{
  const v=$('#versions');v.replaceChildren();data.versions.forEach(({by,rows},i)=>{v.prepend(el('pre',rows.map(([n,t])=>(n?'#'.repeat(n)+' ':'')+t).join('\n\n')));v.prepend(el('b',by+' · 版本 '+(i+1)))});$('dialog').showModal()

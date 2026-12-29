@@ -634,7 +634,19 @@ if (action==='serve'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,action==='revision-review'?'请改写第 1 轮：未发送':'未发送');
         assert.equal(t.Segments[0].Text,t.Answer);
-        if(action==='revision-repair'){
+        if(action==='revision-arrows'){
+            const kept=source.replace('## 速度','## 速度大小');
+            assert.equal(t.Answer,kept);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Sources.s1),[source,kept]);
+            assert.ok(!t.UserRevisionDraft);
+        }else if(action==='revision-rows'){
+            const kept=source.replace('导语。先检查前提。\n\n## 速度\n\n','');
+            assert.equal(t.Answer,kept);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Author),['ai','user']);
+            assert.deepEqual(t.RevisionHistory.map(h=>h.Sources.s1),[source,kept]);
+            assert.ok(!t.UserRevisionDraft);
+        }else if(action==='revision-repair'){
             const req=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
             assert.equal(req.text.format.name,'texeed_inline_math_repair');
             assert(!req.tools);assert.equal(req.input.length,1);
