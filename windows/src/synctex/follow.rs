@@ -27,15 +27,46 @@ struct Pending {
 }
 #[derive(Default)]
 pub struct Follow {
+    gesture: u64,
     owner: Option<Key>,
     timer: Option<Task<()>>,
     query: Option<Task<()>>,
     intent: Option<Intent>,
     deferred: HashMap<Key, Pending>,
+    sources: HashMap<PathBuf, Pending>,
     down: Option<(usize, Point<Pixels>)>,
 }
 impl Follow {
+    // A PDF may reference a chapter which has never had an editor. Coalesce
+    // viewport movement by path, preserving an earlier click in the same PDF.
+    fn remember_source(&mut self, path: PathBuf, mut next: Pending) {
+        if let Target::Text(_, ref mut caret) = next.target
+            && caret.is_none()
+            && let Some(prior) = self.sources.get(&path)
+            && prior.entry == next.entry
+            && prior.generation == next.generation
+            && let Target::Text(_, previous) = prior.target
+        {
+            *caret = previous;
+        }
+        self.sources.insert(path, next);
+    }
+    fn take_source(&mut self, path: &Path) -> Option<Pending> {
+        if self.sources.is_empty() {
+            return None;
+        }
+        if let Some(p) = self.sources.remove(path) {
+            return Some(p);
+        }
+        let original = self
+            .sources
+            .keys()
+            .find(|p| storage::same(p, path))?
+            .clone();
+        self.sources.remove(&original)
+    }
     pub fn cancel(&mut self) {
+        self.gesture = self.gesture.wrapping_add(1);
         self.intent = None;
         self.query = None;
         self.timer = None;
@@ -136,7 +167,9 @@ impl Workspace {
         if self.follow.owner != Some(key) {
             self.follow.cancel();
         }
-        self.follow.deferred.remove(&key);
+        if let Some(t) = self.tabs.get(i) {
+            self.follow.take_source(&t.doc.path);
+        }
         self.follow.owner = Some(key);
     }
     pub fn source_changed(
@@ -191,6 +224,7 @@ impl Workspace {
         }
     }
     pub fn paper_scroll(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
+        self.follow.gesture = self.follow.gesture.wrapping_add(1);
         let key = Key::Preview(i);
         if self.follow.owner != Some(key) {
             self.follow.cancel()
@@ -256,47 +290,46 @@ impl Workspace {
         });
         self.follow.query = Some(cx.spawn_in(w, async move |weak, cx| {
             let _guard = guard;
-            let Some((source, mut target)) = result.await else {
+            let Some((source, target)) = result.await else {
                 return;
             };
             let _ = weak.update_in(cx, |this, w, cx| {
                 if !this.current_pdf(i, generation) {
                     return;
                 }
+                let pending = Pending {
+                    entry: i,
+                    generation,
+                    target,
+                };
                 let key = if let Some(doc) = source {
-                    let Some(j) = this
+                    let index = this
                         .tabs
                         .iter()
-                        .position(|t| storage::same(&t.doc.path, &doc.path))
-                    else {
-                        return;
-                    };
-                    if this.tabs[j].dirty || this.tabs[j].doc.text != doc.text {
-                        return;
-                    }
-                    Key::Source(j)
-                } else {
-                    Key::Preview(i)
-                };
-                if !this.shown(key) && this.settings.follow_mode == BOTH {
-                    if let Target::Text(_, ref mut caret) = target
-                        && caret.is_none()
-                        && let Some(previous) = this.follow.deferred.get(&key)
-                        && previous.generation == generation
-                        && let Target::Text(_, prior) = previous.target
+                        .position(|t| storage::same(&t.doc.path, &doc.path));
+                    if let Some(j) = index
+                        && (this.tabs[j].dirty || this.tabs[j].doc.text != doc.text)
                     {
-                        *caret = prior
+                        return;
                     }
-                    this.follow.deferred.insert(
-                        key,
-                        Pending {
-                            entry: i,
-                            generation,
-                            target,
-                        },
-                    );
-                    return;
-                }
+                    if let Some(j) = index
+                        && this.shown(Key::Source(j))
+                    {
+                        Key::Source(j)
+                    } else {
+                        if this.settings.follow_mode == BOTH {
+                            this.follow.remember_source(doc.path, pending)
+                        }
+                        return;
+                    }
+                } else {
+                    let key = Key::Preview(i);
+                    if !this.shown(key) && this.settings.follow_mode == BOTH {
+                        this.follow.deferred.insert(key, pending);
+                        return;
+                    }
+                    key
+                };
                 if this.shown(key) {
                     this.apply_follow(key, target, w, cx)
                 }
@@ -315,23 +348,118 @@ impl Workspace {
             })
     }
     pub fn restore_follow(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(pending) = self.follow.deferred.remove(&key) else {
+        let location = match key {
+            Key::Source(j) => self
+                .tabs
+                .get(j)
+                .and_then(|t| self.follow.take_source(&t.doc.path)),
+            _ => self.follow.deferred.remove(&key),
+        };
+        let Some(pending) = location else {
             return;
         };
         if self.settings.follow_mode != BOTH {
             return;
         }
+        self.reveal_follow(key, pending, 2, w, cx)
+    }
+    fn reveal_follow(
+        &mut self,
+        key: Key,
+        pending: Pending,
+        retries: u8,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
         let weak = cx.weak_entity();
+        let gesture = self.follow.gesture;
         w.on_next_frame(move |w, cx| {
             let _ = weak.update(cx, |this, cx| {
-                if this.shown(key)
-                    && this.current_pdf(pending.entry, pending.generation)
-                    && this.follow.owner != Some(key)
+                if gesture != this.follow.gesture
+                    || !this.shown(key)
+                    || !this.current_pdf(pending.entry, pending.generation)
+                    || this.follow.owner == Some(key)
+                    || this.settings.follow_mode != BOTH
                 {
-                    this.apply_follow(key, pending.target, w, cx)
+                    return;
+                }
+                // A newly attached editor has no wrapped rows until its first layout.
+                if let Key::Source(j) = key
+                    && this.tabs[j].editor.read(cx).input_bounds().size.height <= px(0.)
+                {
+                    if retries > 0 {
+                        this.reveal_follow(key, pending, retries - 1, w, cx);
+                        cx.notify()
+                    }
+                    return;
+                }
+                if this.source_matches(key, pending.entry) {
+                    this.apply_follow(key, pending.target, w, cx);
+                    if let (Key::Source(i), Target::Text(at, _)) = (key, pending.target) {
+                        let version = this.tabs[i].editor.read(cx).display_map().version();
+                        this.settle_source(i, pending, at, (version, 5), w, cx)
+                    }
                 }
             });
         })
+    }
+    // GPUI initially estimates offscreen wrapping and refines the display map
+    // incrementally. Recenter by source position only while that map changes.
+    fn settle_source(
+        &mut self,
+        i: usize,
+        pending: Pending,
+        at: Position,
+        (version, left): (usize, u8),
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let weak = cx.weak_entity();
+        let gesture = self.follow.gesture;
+        w.on_next_frame(move |w, cx| {
+            let _ = weak.update(cx, |this, cx| {
+                let key = Key::Source(i);
+                if this.follow.gesture != gesture
+                    || !this.shown(key)
+                    || this.settings.follow_mode != BOTH
+                    || this.tabs[i].dirty
+                    || !this.current_pdf(pending.entry, pending.generation)
+                {
+                    return;
+                }
+                let editor = this.tabs[i].editor.read(cx);
+                let current = editor.display_map().version();
+                if current != version {
+                    this.apply_follow(key, Target::Text(at, None), w, cx);
+                } else if editor
+                    .visible_row_range()
+                    .is_some_and(|r| r.contains(&(at.line as usize)))
+                {
+                    return;
+                }
+                if left > 1 {
+                    this.settle_source(i, pending, at, (current, left - 1), w, cx);
+                    cx.notify()
+                }
+            });
+        })
+    }
+    fn source_matches(&self, key: Key, entry: usize) -> bool {
+        let Key::Source(j) = key else { return true };
+        let Some(t) = self.tabs.get(j) else {
+            return false;
+        };
+        if t.dirty {
+            return false;
+        }
+        let Some(inputs) = self.tabs.get(entry).and_then(|t| t.inputs.as_ref()) else {
+            return false;
+        };
+        inputs
+            .sources
+            .iter()
+            .find(|(path, _)| storage::same(path, &t.doc.path))
+            .is_some_and(|(_, digest)| Sha256::digest(t.doc.text.as_bytes())[..] == digest[..])
     }
     fn apply_follow(&mut self, key: Key, target: Target, w: &mut Window, cx: &mut Context<Self>) {
         let Some(tab) = self.tabs.get_mut(key.index()) else {
@@ -365,5 +493,42 @@ impl Workspace {
             _ => return,
         }
         cx.notify()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn pending_click_and_scroll_stay_with_their_source_and_preview_generation() {
+        let mut f = Follow::default();
+        let a = PathBuf::from("Chapter.TEX");
+        let b = PathBuf::from("another.tex");
+        let click = Position::new(65, 3);
+        let view = Position::new(105, 0);
+        let event = |entry, generation, caret| Pending {
+            entry,
+            generation,
+            target: Target::Text(view, caret),
+        };
+        f.remember_source(a.clone(), event(0, 12, Some(click)));
+        f.remember_source(b.clone(), event(0, 12, None));
+        f.remember_source(a.clone(), event(0, 12, None));
+        assert!(matches!(
+            f.take_source(&b).unwrap().target,
+            Target::Text(_, None)
+        ));
+        assert!(
+            matches!(f.take_source(Path::new("chapter.tex")).unwrap().target,Target::Text(p,Some(c)) if p==view && c==click)
+        );
+        assert!(f.take_source(&a).is_none());
+        for (i, generation) in [(0, 13), (1, 12)] {
+            f.remember_source(a.clone(), event(0, 12, Some(click)));
+            f.remember_source(a.clone(), event(i, generation, None));
+            assert!(matches!(
+                f.take_source(&a).unwrap().target,
+                Target::Text(_, None)
+            ));
+        }
     }
 }

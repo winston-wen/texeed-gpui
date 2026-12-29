@@ -82,7 +82,7 @@ try {
     & "$PSScriptRoot/test-window.ps1" -Scene table -WaitMs 1450 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene table -Probe grid -WaitMs 1450 -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene code -WaitMs 1450 -LightTheme:$LightTheme
-    foreach($mode in 0..3){
+    foreach($mode in 'chapter','replaced',0,1,2,3){
         & "$PSScriptRoot/test-window.ps1" -Scene follow -Probe "$mode" -WaitMs 5500 -LightTheme:$LightTheme
     }
     & "$PSScriptRoot/test-window.ps1" -Scene print -WaitMs 5500 -Probe keys -LightTheme

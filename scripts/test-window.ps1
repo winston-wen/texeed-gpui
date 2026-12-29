@@ -21,6 +21,7 @@ if($Scene -eq 'source'){
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
 if($Scene -eq 'annotate' -and $Probe){$fixture+="-$Probe"}
+if($Scene -eq 'follow' -and $Probe -in 'chapter','replaced'){$fixture+="-$Probe"}
 if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'answers'){
     $fixture+='-answers'
@@ -289,13 +290,19 @@ Next paragraph
         Set-Content "$project/other.tex" $original.Replace('A New Beginning','Second Document').Replace('\input{section/solo}','')
     }
     if($Scene -eq 'follow'){
-        $config.FollowMode=[int]$Probe
+        $chapter=$Probe -in 'chapter','replaced'
+        $config.FollowMode=if($chapter){3}else{[int]$Probe}
         $config.AutoCropPdf=$false
         Set-Content "$fixture/follow-test" 'Keyboard navigation'
         $lines=@('\documentclass{article}','\usepackage[margin=24mm]{geometry}','\begin{document}')
         foreach($pg in 1..4){
             if($pg -gt 1){$lines+='\newpage'}
             foreach($n in 1..28){$lines+="Page $pg paragraph $n. Sample text for follow mode.\par"}
+        }
+        if($chapter){
+            New-Item "$project/.texeed" -ItemType Directory -Force|Out-Null
+            Set-Content "$project/part.tex" $lines[3..($lines.Count-1)] -Encoding utf8NoBOM
+            $lines=$lines[0..2]+@('\input{part}')
         }
         $lines+='\end{document}'
         Set-Content $file $lines -Encoding utf8NoBOM
@@ -2110,7 +2117,43 @@ try{
         Save-Frame 'margin'
         Send-WindowKey 27
     }
-    if($Scene -eq 'follow'){
+    if($Scene -eq 'follow' -and $chapter){
+        Send-WindowClick 20 94
+        Send-WindowClick 786 740
+        Send-ChatText '3'
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 1050
+        Send-WindowClick 851 184
+        Start-Sleep -Milliseconds 950
+        Send-WindowKey 35
+        Start-Sleep -Milliseconds 1250
+        Set-Content "$fixture/center.txt" ''
+        Send-WindowKey 122
+        Start-Sleep -Milliseconds 300
+        $center=(Get-Content "$fixture/center.txt" -Raw).Trim()
+        if(!$center.StartsWith('4:')){throw "PDF viewport not on page four at $center"}
+        Push-Location $project
+        try{
+            $sync=synctex edit -o $center
+            $row=[int](($sync|Where-Object {$_ -match '^Line:'}|Select-Object -First 1) -replace '^Line:','')-1
+            if($row -lt 87 -or $row -gt 114){throw "Unexpected source row $row for $center"}
+        }finally{Pop-Location}
+        Send-WindowKey 123
+        Save-Frame before
+        $before=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        if($before.tabs -ne 1){throw 'Bidirectional follow opened an editor before the user requested it'}
+        if($Probe -eq 'replaced'){Set-Content "$project/part.tex" ('% changed'+[Environment]::NewLine+(Get-Content "$project/part.tex" -Raw))}
+        Send-WindowClick 115 242
+        Start-Sleep -Milliseconds 1150
+        Send-WindowKey 123
+        Save-Frame after
+        $after=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+        Write-Host "Opened $($after.file), row=$($after.row) viewport=$($after.source_y) target=$row visible=$($after.visible.start)..$($after.visible.end)"
+        if($after.file -ne 'part.tex'){throw 'Chapter was not opened'}
+        if($Probe -eq 'replaced'){
+            if($after.row -ne 0 -or $after.source_y -ne 0){throw 'Outdated follow location applied to changed source'}
+        }elseif($after.row -lt 58 -or $after.row -gt 85 -or $after.source_y -ge -1450 -or $row -lt $after.visible.start -or $row -ge $after.visible.end){throw 'Expected click on page three and viewport on page four'}
+    }elseif($Scene -eq 'follow'){
         function Save-Follow([string]$label){
             Start-Sleep -Milliseconds 700
             Send-WindowKey 122

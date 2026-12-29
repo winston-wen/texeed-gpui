@@ -125,6 +125,10 @@ if k=="f11"{
     let offset=t.pages.scroll.offset();
     let sample=serde_json::json!({"page":hit.map(|p|p.page),"x":hit.map(|p|p.at.x),"y":hit.map(|p|p.at.y),
         "bands":pdf.pages[0].crop().bands.len(),"inset":pdf.pages[0].crop().left,"height":f32::from(b.size.height),"current":t.pages.current,"line":t.editor.read(cx).cursor_position().line,"source_y":t.editor.read(cx).scroll_y_f64(),"pdf_focus":t.pages.focus.is_focused(w),"pdf_y":f32::from(offset.y),"width":f32::from(b.size.width),"left":f32::from(b.left()+offset.x),"top":f32::from(b.top()+offset.y),"scale":t.pages.zoom.manual});
+    if std::path::Path::new("follow-test").is_file() && let Some(center)=t.hit(t.pages.scroll.bounds().center()){
+        let target=format!("{}:{:.4}:{:.4}:{}",center.page+1,center.at.x,center.at.y,pdf.file.display());
+        std::fs::write("center.txt",target).unwrap();
+    }
     std::fs::write("page.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return
@@ -179,6 +183,13 @@ if k == "f12" {
         (0..state.text().len().min(120)).filter_map(|o|state.range_to_bounds(&(o..o)).map(|b|[f32::from(b.left()),f32::from(b.center().y)])).collect::<Vec<_>>()
     }else{vec![]};
     let mut sample = serde_json::json!({"caret":caret,"readonly":state.presentation().is_readonly(),"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
+    if std::path::Path::new("follow-test").is_file(){
+        sample["file"]=serde_json::json!(self.current().unwrap().doc.path.file_name().unwrap().to_string_lossy());
+        sample["row"]=serde_json::json!(state.cursor_position().line);
+        sample["source_y"]=serde_json::json!(state.scroll_y_f64());
+        sample["visible"]=serde_json::json!(state.visible_row_range());
+        sample["tabs"]=serde_json::json!(self.tabs.len());
+    }
     if std::path::Path::new("multi-test").is_file(){
         sample["visible"]=serde_json::json!(state.visible_row_range());
         sample["points"]=serde_json::json!(points);
