@@ -4182,6 +4182,66 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Save-Frame uploadRestored
         }
     }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -in 'ownline','numbers'){
+        Save-Frame first
+        $pt=New-Object WindowCheck+Rect
+        if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+        $xy=(([int](580*$scale)+$pt.Left) -band 0xffff) -bor (([int](305*$scale)+$pt.Top) -shl 16)
+        if($Probe -eq 'numbers'){
+            Send-WindowClick 580 305
+            foreach($count in 12,82){
+                foreach($step in 1..$count){
+                    [void][WindowCheck]::PostMessage($hwnd,0x20a,(-120 -shl 16),$xy)
+                    Start-Sleep -Milliseconds 15
+                }
+                Start-Sleep -Milliseconds 520
+                Save-Frame "wheel$count"
+            }
+            Send-WindowClick 540 391
+            Send-ChatText 'X'
+            Save-Frame typed
+            Send-ChatText ('资料'*20)
+            Save-Frame lastLine
+        }else{
+            Send-WindowClick 1012 228
+            Send-ChatText 'one'
+            Send-WindowClick 996 319
+            Send-ChatText 'first'
+            Send-WindowKey 13
+            Send-ChatText 'second'
+            Send-WindowClick 996 481
+            Send-ChatText 'three'
+            Save-Frame wideAnswers
+            Send-WindowClick 476 555
+            Send-ChatText 'four'
+            Send-WindowClick 441 593
+            Send-ChatText 'five'
+            Send-Pointer 0x200 0 580 305
+            foreach($step in 1..11){
+                [void][WindowCheck]::PostMessage($hwnd,0x20a,(-120 -shl 16),$xy)
+                Start-Sleep -Milliseconds 15
+            }
+            Start-Sleep -Milliseconds 520
+            Save-Frame bottom
+            Send-WindowClick 428 433
+            Send-ChatText 'six'
+            Send-WindowClick 665 527
+            Send-ChatText 'seven'
+            Send-WindowClick 819 527
+            Send-ChatText 'eight'
+            Save-Frame cellsAnswered
+        }
+        $script:freeBounds=$true
+        [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int](785*$scale),[int](760*$scale),18)
+        Start-Sleep -Milliseconds 1200
+        Save-Frame reduced
+        Copy-Item "$fixture/reduced.png" "$fixture/$Probe-narrow.png" -Force
+        [void][WindowCheck]::SetWindowPos($hwnd,1,0,0,[int]($width*$scale),[int](760*$scale),18)
+        Start-Sleep -Milliseconds 1150
+        $script:freeBounds=$false
+        Save-Frame expanded
+        Copy-Item "$fixture/expanded.png" "$fixture/$Probe-expanded.png" -Force
+    }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'aliases'){
         Save-Frame aliasStart
         Send-WindowClick 399 321
@@ -6337,6 +6397,31 @@ f'(x)&=2x
         }
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Scene -eq 'unlock' -and $Probe -in 'ownline','numbers'){
+        $chat.Turns=@(@{Id='t1';Question='材料';Answer=@"
+前文保留
+{{text:soft}}
+中间保留
+{{textarea:softmulti}}
+结尾保留
+
+硬换行前$([string]'  ')
+{{text:hard}}$([string]'  ')
+硬换行后
+
+前缀 {{text:withbefore}}
+{{text:withafter}} 后缀
+**强调** {{text:withstrong}}
+
+| 独占单元格 | 同行有文字 |
+|---|---|
+| {{text:alone}} | 前缀 {{text:shared}} |
+"@;texeedFormProtocolVersion=1})
+        if($Probe -eq 'numbers'){
+            $chat.Turns[0].Answer="前文保留`n{{textarea:softmulti}}`n后文保留"
+            $chat.Turns[0].texeedFormDraftV1=@{'textarea:softmulti'=((1..200|ForEach-Object {"第 $_ 行"}) -join "`n")}
+        }
+    }
     if($Scene -eq 'unlock' -and $Probe -eq 'uploads'){
         $chat.Turns=@(@{Id='t1';Question='题目';Answer='{{file:source:核对资料}}';texeedFormProtocolVersion=1})
         $chat.__texeed_followups_v1=@{Version=1;Paused=$true;PauseReason='待核对';Items=@(@{Id='old';Kind='queue';State='pending';Prompt='待发';Entries=@()})}
@@ -6598,6 +6683,32 @@ f'(x)&=2x
     }
     if($Scene -eq 'unlock'){
         & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -in 'ownline','numbers'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state $Probe
+            if($LASTEXITCODE){throw "Wrong form data for $Probe"}
+            & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe field-return
+            if($Probe -eq 'numbers'){
+                foreach($frame in 'wheel12','wheel82','typed','expanded'){
+                    Compare-Region first $frame .286 .23 .075 .034
+                    Compare-Region first $frame .286 .557 .075 .034
+                }
+                Compare-Region first wheel12 .292 .285 .03 .24 $false
+                Compare-Region wheel12 wheel82 .292 .285 .03 .24 $false
+                Compare-Region wheel82 typed .375 .500 .031 .024 $false
+                Compare-Region lastLine expanded .289 .29 .56 .219
+                Compare-Region first restored .31 .292 .11 .204
+            }else{
+                Compare-Region first wideAnswers .29 .28 .051 .025 $false
+                Compare-Region first wideAnswers .32 .421 .067 .045 $false
+                Compare-Region bottom cellsAnswered .331 .56 .06 .021 $false
+                Compare-Region bottom cellsAnswered .301 .68 .044 .024 $false
+                Compare-Region bottom cellsAnswered .648 .68 .044 .024 $false
+                Compare-Region cellsAnswered expanded .297 .54 .343 .187
+            }
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state $Probe
+            if($LASTEXITCODE){throw "Fields changed after reopening $Probe"}
+            return
+        }
         if($Probe -eq 'uploads'){
             & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe upload-return
             return

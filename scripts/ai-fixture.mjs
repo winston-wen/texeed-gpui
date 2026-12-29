@@ -344,6 +344,18 @@ if (action==='serve'){
         console.log('Verified first link opened its original child.');
         db.close();process.exit(0);
     }
+    if(action==='numbers'||action==='ownline'){
+        assert.equal(Turns.length,1);
+        assert.equal(header.Draft,'未发送');
+        const expected=action==='ownline'?{
+            'text:soft':'one','textarea:softmulti':'first\nsecond','text:hard':'three',
+            'text:withbefore':'four','text:withafter':'five','text:withstrong':'six',
+            'text:alone':'seven','text:shared':'eight'
+        }:{'textarea:softmulti':Array.from({length:200},(_,n)=>'第 '+(n+1)+' 行').join('\n')+'X'+'资料'.repeat(20)};
+        assert.deepEqual(Turns[0].texeedFormDraftV1,expected);
+        console.log('Verified saved fields in '+action);
+        db.close();process.exit(0);
+    }
     if(action==='form-aliases'){
         assert.equal(Turns.length,1);
         assert.equal(header.Draft,'未发送');
