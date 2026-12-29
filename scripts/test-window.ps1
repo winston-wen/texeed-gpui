@@ -1,4 +1,4 @@
-param([ValidateSet('invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -188,7 +188,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -253,6 +253,12 @@ Next paragraph
             [IO.File]::WriteAllText($file,("line`n"*80))
             Set-Content "$project/second.tex" 'second'
         }else{[IO.File]::WriteAllText($file,"abcdef`nx`n123456`n"+('abcde '*65)+"`n")}
+    }
+    if($Scene -eq 'outlinepdf'){
+        $config.AutoCropPdf=$false
+        $config.FollowMode=0
+        Set-Content $file @('\documentclass{article}','\begin{document}','\section{First}','Page one.\newpage','\input{part}','\newpage','\section{Last}','Page three.','\end{document}') -Encoding utf8NoBOM
+        Set-Content "$project/part.tex" @('\section{Middle}','Second page.') -Encoding utf8NoBOM
     }
     if($Scene -eq 'outline'){
         $config.LivePreview=$false
@@ -1133,6 +1139,40 @@ try{
         Start-Sleep -Milliseconds 640
         }
         $sourceSaved=$true
+    }
+    if($Scene -eq 'outlinepdf'){
+        function Visit-Outline([int]$y,[string]$name){
+            $xy=([int](121*$scale))+([int]($y*$scale) -shl 16)
+            [void][WindowCheck]::PostMessage($hwnd,0x200,0,$xy)
+            foreach($click in 1..2){
+                [void][WindowCheck]::PostMessage($hwnd,0x201,1,$xy)
+                [void][WindowCheck]::PostMessage($hwnd,0x202,0,$xy)
+                Start-Sleep -Milliseconds 60
+            }
+            Start-Sleep -Milliseconds 985
+            Save-Frame $name
+        }
+        Send-Drag 806 56 514 262 merge
+        Save-Frame only
+        Visit-Outline 118 last
+        Visit-Outline 146 middle
+        Send-WindowClick 277 20
+        Send-WindowClick 315 178
+        $padding=1..46|ForEach-Object{"% newer line $_"}
+        Set-Content "$project/part.tex" ($padding+@('\section{Middle}','Second page.')+$padding) -Encoding utf8NoBOM
+        Start-Sleep -Milliseconds 1350
+        Save-Frame stale
+        Visit-Outline 146 fallback
+        $pt=New-Object WindowCheck+Rect
+        if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+        Send-Pointer 0x200 0 645 315
+        $xy=(([int](645*$scale)+$pt.Left) -band 0xffff) -bor (([int](315*$scale)+$pt.Top) -shl 16)
+        [void][WindowCheck]::PostMessage($hwnd,0x20a,(-480 -shl 16),$xy)
+        Start-Sleep -Milliseconds 650
+        Save-Frame moved
+        Start-Sleep -Milliseconds 570
+        Save-Frame released
+        Visit-Outline 90 first
     }
     if($Scene -eq 'outline' -and !$Restore){
         # Establish the same selection for both holds and keep hover color identical.
@@ -5152,6 +5192,39 @@ if($Scene -eq 'diagnostics'){
     Compare-Region closed-after-error reopened .300 .704 .096 .024 $false
     Compare-Region issues reopened .255 .704 .096 .024
     Compare-Region issues reopened .277 .75 .185 .03 $false
+}
+if($Scene -eq 'outlinepdf'){
+    Compare-Region only middle .35 .06 .10 .03
+    Compare-Region only last .35 .06 .10 .03
+    Compare-Region only middle (337/1200) (728/760) (27/1200) (22/760) $false
+    Compare-Region last middle (337/1200) (728/760) (27/1200) (22/760) $false
+    Compare-Region stale middle (709/1200) (302/760) (76/1200) (9/760) $false
+    Compare-Region stale fallback .46 .06 .08 .03 $false
+    Compare-Region first fallback .30 .11 .14 .09 $false
+    Compare-Region initial first .301 .142 .07 .014
+    Compare-Region fallback moved .30 .25 .121 .43 $false
+    Compare-Region moved released .30 .25 .121 .43
+    foreach($name in 'last','middle','fallback'){
+        $bitmap=[Drawing.Bitmap]::new("$fixture/$name.png")
+        try{
+            $scale=$bitmap.Width/1200
+            if($name -eq 'fallback'){
+                # Only the section command is red. Verify the real source
+                # around line 47, even on the first layout of a new tab.
+                $red=0
+                foreach($y in 391..409){
+                    foreach($x in 354..411){
+                        $c=$bitmap.GetPixel([int]($x*$scale),[int]($y*$scale))
+                        if($c.R -gt 145 -and $c.G -lt $c.R-62 -and $c.B -lt $c.R-42){$red++}
+                    }
+                }
+                if($red -lt 28){throw 'Missing centered source command'}
+            }else{
+                $gold=$bitmap.GetPixel([int](730*$scale),[int](305*$scale))
+                if($gold.R -lt $gold.B+48 -or $gold.G -lt $gold.B+24){throw "Missing outline marker in $name"}
+            }
+        }finally{$bitmap.Dispose()}
+    }
 }
 if($Scene -eq 'outline' -and !$Restore){
     # The title moves within the third row. Its siblings and the fixed leading markers do not.

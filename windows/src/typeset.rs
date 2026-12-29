@@ -14,6 +14,7 @@ use std::{
 };
 use tempfile::TempDir;
 mod cache;
+pub(crate) use cache::InputSnapshot;
 mod passes;
 
 #[derive(Clone, Copy, Hash, PartialEq, Eq)]
@@ -381,7 +382,7 @@ impl Workspace {
             .or(self.project.active_entry)
             .or(self.primary_entry())
     }
-    fn has_input_draft(&self, inputs: &latex::Inputs) -> bool {
+    pub(crate) fn has_input_draft(&self, inputs: &latex::Inputs) -> bool {
         self.tabs
             .iter()
             .any(|tab| tab.dirty && inputs.contains(&tab.doc.path))

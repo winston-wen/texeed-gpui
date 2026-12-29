@@ -5,6 +5,7 @@ use anyhow::{Context as _, ensure};
 use sha2::{Digest, Sha256};
 use std::{collections::HashMap, process::Command, time::Duration};
 pub mod follow;
+mod outline;
 type Sources = HashMap<PathBuf, [u8; 32]>;
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -96,6 +97,17 @@ fn forward(
     file: &Path,
     position: Position,
 ) -> Result<Marker> {
+    forward_optional(stop, custom, root, pdf, file, position)?
+        .context("此处没有对应的 PDF 位置，请检查 SyncTeX 设置。")
+}
+fn forward_optional(
+    stop: &typeset::StopSignal,
+    custom: &str,
+    root: &Path,
+    pdf: &Path,
+    file: &Path,
+    position: Position,
+) -> Result<Option<Marker>> {
     let query_text = format!(
         "{}:{}:{}",
         position.line + 1,
@@ -110,6 +122,9 @@ fn forward(
         &["view", "-i", &query_text, "-o", &pdf.to_string_lossy()],
     )?;
     let missing = "此处没有对应的 PDF 位置，请检查 SyncTeX 设置。";
+    if field(&output, "Page").is_none() {
+        return Ok(None);
+    }
     let page = field(&output, "Page")
         .and_then(|s| s.parse::<usize>().ok())
         .filter(|n| *n > 0)
@@ -122,13 +137,13 @@ fn forward(
     let height = number("H").unwrap_or(1.).max(1.);
     let left = number("h").or_else(|| number("x")).context(missing)?;
     let top = number("v").or_else(|| number("y")).context(missing)? - height;
-    Ok(Marker {
+    Ok(Some(Marker {
         page: page - 1,
         rect: Bounds::new(
             point(left.max(0.), top.max(0.)),
             size(number("W").unwrap_or(1.).max(1.), height),
         ),
-    })
+    }))
 }
 
 fn inverse(
@@ -252,6 +267,25 @@ enum Found {
 }
 
 impl Workspace {
+    fn highlight(&mut self, i: usize, m: Marker, generation: u64, cx: &mut Context<Self>) -> bool {
+        let tab = &mut self.tabs[i];
+        if tab.pdf.as_ref().is_none_or(|p| m.page >= p.pages.len()) {
+            return false;
+        }
+        tab.pages.highlight = Some(m);
+        tab.pages.clear_marker = Some(cx.spawn(async move |weak, cx| {
+            cx.background_executor().timer(Duration::from_secs(2)).await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Some(t) = this.tabs.get_mut(i)
+                    && t.pdf.as_ref().is_some_and(|p| p.generation == generation)
+                {
+                    t.pages.highlight = None;
+                    cx.notify()
+                }
+            });
+        }));
+        true
+    }
     pub fn locate(
         &mut self,
         reverse: Option<(usize, Hit)>,
@@ -336,22 +370,9 @@ impl Workspace {
                 }
                 match result {
                     Ok(Found::Paper(m)) => {
-                        let tab = &mut this.tabs[i];
-                        if tab.pdf.as_ref().is_none_or(|p| m.page >= p.pages.len()) {
+                        if !this.highlight(i, m, generation, cx) {
                             return;
                         }
-                        tab.pages.highlight = Some(m);
-                        tab.pages.clear_marker = Some(cx.spawn(async move |weak, cx| {
-                            cx.background_executor().timer(Duration::from_secs(2)).await;
-                            let _ = weak.update(cx, |this, cx| {
-                                if let Some(t) = this.tabs.get_mut(i)
-                                    && t.pdf.as_ref().is_some_and(|p| p.generation == generation)
-                                {
-                                    t.pages.highlight = None;
-                                    cx.notify()
-                                }
-                            });
-                        }));
                         if !this
                             .layout
                             .owner(Key::Preview(i))

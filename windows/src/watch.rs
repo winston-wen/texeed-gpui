@@ -127,6 +127,10 @@ pub struct Monitor {
     deferred: bool,
 }
 impl Monitor {
+    pub(crate) fn pending_changes(&self) -> bool {
+        let batch = self.pending.lock().unwrap();
+        self.deferred || batch.rescan || !batch.paths.is_empty()
+    }
     pub fn start(root: &Path, w: &mut Window, cx: &mut Context<Workspace>) -> Result<Self> {
         let (wake, rx) = async_channel::bounded(1);
         let pending = Arc::new(Mutex::new(Batch::default()));

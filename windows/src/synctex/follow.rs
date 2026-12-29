@@ -27,7 +27,7 @@ struct Pending {
 }
 #[derive(Default)]
 pub struct Follow {
-    gesture: u64,
+    pub(super) gesture: u64,
     owner: Option<Key>,
     timer: Option<Task<()>>,
     query: Option<Task<()>>,
@@ -65,6 +65,10 @@ impl Follow {
             .clone();
         self.sources.remove(&original)
     }
+    pub(super) fn begin_outline(&mut self, i: usize) {
+        self.cancel();
+        self.deferred.remove(&Key::Preview(i));
+    }
     pub fn cancel(&mut self) {
         self.gesture = self.gesture.wrapping_add(1);
         self.intent = None;
@@ -73,6 +77,19 @@ impl Follow {
         self.owner = None;
         self.down = None;
     }
+}
+
+pub(super) fn center_position(
+    e: &mut EditorState,
+    position: Position,
+    cx: &mut Context<EditorState>,
+) {
+    let n = e.text().position_to_offset(&position);
+    let row = e.display_map().offset_to_display_row(n, false);
+    let line = f32::from(e.line_height().unwrap_or(px(22.)));
+    let height = f32::from(e.input_bounds().size.height);
+    let y = ((row as f32 + 0.5) * line - height * 0.5).max(0.);
+    e.set_scroll_offset(point(e.scroll_offset().x, px(-y)), cx);
 }
 
 fn source_position(e: &EditorState, caret: bool) -> Option<(Position, bool)> {
@@ -166,6 +183,8 @@ impl Workspace {
         let key = Key::Source(i);
         if self.follow.owner != Some(key) {
             self.follow.cancel();
+        } else {
+            self.follow.gesture = self.follow.gesture.wrapping_add(1);
         }
         if let Some(t) = self.tabs.get(i) {
             self.follow.take_source(&t.doc.path);
@@ -482,12 +501,7 @@ impl Workspace {
                         let n = e.text().position_to_offset(&caret);
                         e.set_selected_range(n..n, cx);
                     }
-                    let n = e.text().position_to_offset(&position);
-                    let row = e.display_map().offset_to_display_row(n, false);
-                    let line = f32::from(e.line_height().unwrap_or(px(22.)));
-                    let height = f32::from(e.input_bounds().size.height);
-                    let y = ((row as f32 + 0.5) * line - height * 0.5).max(0.);
-                    e.set_scroll_offset(point(e.scroll_offset().x, px(-y)), cx);
+                    center_position(e, position, cx);
                 });
             }
             _ => return,

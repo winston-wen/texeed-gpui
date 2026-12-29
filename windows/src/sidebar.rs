@@ -317,7 +317,22 @@ impl Workspace {
         };
         let path = row.path.clone();
         let line = row.line;
-        if let Err(e) = self.open_source(&path, w, cx) {
+        self.navigation = None;
+        let outline = matches!(self.side, 0 | 3);
+        if outline && self.outline_preview(&path, line, w, cx) {
+            return;
+        }
+        self.index_source(&path, line, outline, w, cx)
+    }
+    pub(crate) fn index_source(
+        &mut self,
+        path: &Path,
+        line: u32,
+        outline: bool,
+        w: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        if let Err(e) = self.open_source(path, w, cx) {
             self.message = format!("{e:#}");
             cx.notify();
             return;
@@ -325,6 +340,10 @@ impl Workspace {
         self.run(Cmd::Jump(line), w, cx);
         if self.tabs[self.active].instant() {
             self.markdown_caret(self.active, w, cx)
+        } else if outline {
+            // Repeated navigation must resynchronize a manually scrolled
+            // preview even if neither the caret nor the viewport changed.
+            self.center_outline(line, w, cx);
         }
     }
     fn index_key(&mut self, e: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {

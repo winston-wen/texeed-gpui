@@ -286,6 +286,7 @@ fn resolve(root: &Path, dir: &Path, name: &str, kind: Kind, graphics: &[&str]) -
 
 #[derive(Default)]
 pub struct Inputs {
+    pub snapshot: Option<std::sync::Arc<crate::typeset::InputSnapshot>>,
     pub unresolved_bibliography: bool,
     paths: HashMap<PathBuf, PathBuf>,
     pub sources: std::sync::Arc<HashMap<PathBuf, [u8; 32]>>,
@@ -361,6 +362,7 @@ impl Inputs {
         Self {
             paths,
             sources: versions.into(),
+            snapshot: None,
             unresolved_bibliography: false,
         }
     }

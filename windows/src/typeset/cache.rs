@@ -27,6 +27,24 @@ struct Manifest {
     outputs: Fingerprints,
 }
 
+// Keep the fingerprints of the displayed build in memory. A different
+// window may already have published a newer cache for the same entry.
+pub(crate) struct InputSnapshot {
+    cache: Cache,
+    inputs: Fingerprints,
+}
+impl InputSnapshot {
+    pub(crate) fn current(&self, stop: &StopSignal) -> bool {
+        self.inputs.iter().all(|(name, hash)| {
+            !stop.load(Ordering::Acquire)
+                && self
+                    .cache
+                    .fingerprint(name)
+                    .is_ok_and(|(now, _)| now == *hash)
+        })
+    }
+}
+#[derive(Clone)]
 pub(super) struct Cache {
     root: PathBuf,
     main: PathBuf,
@@ -293,6 +311,10 @@ impl Cache {
             bail!("未能完整记录依赖。{e:#}")
         }
         ensure!(verified, "依赖无法核对或在编译期间改变");
+        inputs.snapshot = Some(Arc::new(InputSnapshot {
+            cache: self.clone(),
+            inputs: info.inputs,
+        }));
         Ok(())
     }
     fn verify(&self, m: &Manifest, inputs: &mut latex::Inputs) -> Result<()> {
@@ -348,6 +370,12 @@ impl Cache {
             let own = (i == 0).then_some(manifest.as_ref()).flatten();
             if let Ok((pdf, matched)) = copy_preview(&p, own, stop) {
                 let current = matched && own.is_some_and(|m| self.verify(m, &mut inputs).is_ok());
+                if current && let Some(m) = manifest {
+                    inputs.snapshot = Some(Arc::new(InputSnapshot {
+                        cache: self.clone(),
+                        inputs: m.inputs,
+                    }));
+                }
                 return Some((pdf, inputs, current));
             }
         }
@@ -452,6 +480,9 @@ mod tests {
             assert!(current && known.contains(&part));
             assert!(known.sources.contains_key(&part));
             assert!(inputs.sources.contains_key(&part));
+            for deps in [&inputs, &known] {
+                assert!(deps.snapshot.as_ref().unwrap().current(&stop));
+            }
             assert_eq!(fs::read(&restored.file)?, fs::read(&pdf.file)?);
             assert!(restored.file.with_extension("synctex.gz").exists());
             let other = Cache::new(&root, &root.join("nested/文章.tex"), engine, "")?;
@@ -464,6 +495,9 @@ mod tests {
                     .2
             );
             fs::write(&part, "two")?;
+            for deps in [&inputs, &known] {
+                assert!(!deps.snapshot.as_ref().unwrap().current(&stop));
+            }
             assert!(!c.load(source, &stop).unwrap().2);
             fs::write(&part, "one")?;
             assert!(c.load(source, &stop).unwrap().2);
