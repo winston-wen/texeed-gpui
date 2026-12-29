@@ -160,15 +160,10 @@ impl Workspace {
                         page.follow_code(editor.read(cx).cursor());
                     }
                 }
-                t.revision += 1;
                 t.dirty = text.as_ref() != t.doc.text;
                 this.project.index.dirty = true;
                 w.set_window_title(&this.caption());
-                if let Some(entry) = this.entry_for(i)
-                    && entry != i
-                {
-                    this.tabs[entry].revision += 1;
-                }
+                this.invalidate_source(i);
                 this.live(i, w, cx);
                 cx.notify()
             },

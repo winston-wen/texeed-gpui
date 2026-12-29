@@ -204,9 +204,6 @@ impl Workspace {
         if t.is_entry() {
             return Some(i);
         }
-        if storage::markdown(&t.doc.path) {
-            return None;
-        }
         let includes = |tab: &Tab| {
             tab.inputs
                 .as_ref()
@@ -216,8 +213,32 @@ impl Workspace {
             .active_entry
             .filter(|&n| includes(&self.tabs[n]))
             .or_else(|| self.tabs.iter().position(includes))
-            .or(self.project.active_entry)
-            .or(self.project.primary)
+            .or_else(|| {
+                if storage::markdown(&t.doc.path) {
+                    return None;
+                }
+                self.project.active_entry.or(self.project.primary)
+            })
+    }
+    /// An edit can invalidate several PDFs even though only one is targeted
+    /// by live typesetting. Include macro inputs from the last recorder.
+    pub(crate) fn invalidate_source(&mut self, slot: usize) {
+        let fallback = self.entry_for(slot);
+        let (left, rest) = self.tabs.split_at_mut(slot);
+        let Some((source, right)) = rest.split_first_mut() else {
+            return;
+        };
+        source.revision += 1;
+        for (i, tab) in left.iter_mut().enumerate().chain((slot + 1..).zip(right)) {
+            if Some(i) == fallback
+                || tab
+                    .inputs
+                    .as_ref()
+                    .is_some_and(|set| set.contains(&source.doc.path))
+            {
+                tab.revision += 1;
+            }
+        }
     }
     pub fn load_source(
         &mut self,

@@ -326,6 +326,9 @@ impl Workspace {
         tab.restoring = Some(cx.spawn_in(w, async move |this, cx| {
             let cached = job.await;
             let _ = this.update_in(cx, |ws, w, cx| {
+                let changed = cached
+                    .as_ref()
+                    .is_some_and(|(_, inputs, _)| ws.has_input_draft(inputs));
                 let Some(t) = ws.tabs.get_mut(i) else { return };
                 t.restoring = None;
                 if t.doc.path != target || t.pdf.is_some() {
@@ -333,7 +336,7 @@ impl Workspace {
                 }
                 let mut refresh = true;
                 if let Some((mut pdf, inputs, valid)) = cached {
-                    refresh = !valid || t.revision != revision || t.dirty;
+                    refresh = !valid || changed || t.revision != revision || t.dirty;
                     pdf.cached = true;
                     pdf.revision = if refresh { u64::MAX } else { revision };
                     pdf.set_style(Display::from_settings(&ws.settings));
@@ -368,6 +371,11 @@ impl Workspace {
         self.entry_for(self.active)
             .or(self.project.active_entry)
             .or(self.primary_entry())
+    }
+    fn has_input_draft(&self, inputs: &latex::Inputs) -> bool {
+        self.tabs
+            .iter()
+            .any(|tab| tab.dirty && inputs.contains(&tab.doc.path))
     }
     pub(super) fn live_project(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         if let Some(entry) = self.build_target() {
@@ -498,7 +506,12 @@ impl Workspace {
                 }
                 let finished = this.building.take().unwrap();
                 let path = finished.path;
+                let changed = this.has_input_draft(&inputs);
                 if let Some(tab) = this.tabs.iter_mut().find(|t| t.doc.path == path) {
+                    // A macro may first reveal a dependency after editing began.
+                    if changed && tab.revision == revision {
+                        tab.revision += 1;
+                    }
                     tab.inputs = Some(inputs);
                     match result {
                         Ok((mut pdf, log)) => {
@@ -551,12 +564,10 @@ impl Workspace {
         }
     }
     pub fn live(&mut self, index: usize, w: &mut Window, cx: &mut Context<Self>) {
-        let Some(tab) = self.tabs.get_mut(index) else {
-            return;
-        };
-        if !self.settings.live_preview || storage::markdown(&tab.doc.path) {
+        if !self.settings.live_preview || self.entry_for(index).is_none() {
             return;
         }
+        let tab = &mut self.tabs[index];
         let path = tab.doc.path.clone();
         self.pending.debounce(&path);
         let wait = cx.background_executor().timer(Duration::from_millis(

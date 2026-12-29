@@ -1,4 +1,4 @@
-param([ValidateSet('popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -174,7 +174,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -373,6 +373,16 @@ Next paragraph
         $file=Join-Path $project 'caret.tex'
         $config.LivePreview=$false
         [IO.File]::WriteAllText($file,'')
+    }
+    if($Scene -eq 'sharedinput'){
+        $config.DebounceMs=1000
+        $file=Join-Path $project 'first.tex'
+        $src='\documentclass{article}\begin{document} Entry: TITLE\par\def\chapterpath{shared.md}\input{\chapterpath}\par\input{piece.tex}\end{document}'
+        foreach($title in 'first','second'){Set-Content "$project/$title.tex" $src.Replace('TITLE',$title) -Encoding utf8NoBOM}
+        Set-Content "$project/shared.md" 'Dynamic chapter.' -Encoding utf8NoBOM
+        Set-Content "$project/notes.md" 'Standalone notes.' -Encoding utf8NoBOM
+        Set-Content "$project/piece.tex" 'Common text.' -Encoding utf8NoBOM
+        Set-Content "$fixture/sharedinput-test" 'shared'
     }
     if($Scene -eq 'popupkeys'){
         $file=Join-Path $project 'keys.md'
@@ -1253,6 +1263,71 @@ try{
         Show-CodePopup 'afterRedo'
         Send-WindowClick 502 202
         $sourceSaved=$true
+    }
+    if($Scene -eq 'sharedinput'){
+        function Read-Previews{
+            if(Test-Path "$fixture/shared.json"){Remove-Item -LiteralPath "$fixture/shared.json"}
+            Send-WindowKey 123
+            Get-Content "$fixture/shared.json" -Raw|ConvertFrom-Json
+        }
+        function Wait-Previews([int]$count,[long]$old,[int]$index=-1){
+            foreach($j in 1..35){
+                $s=Read-Previews
+                if($s.entries.Count -eq $count -and !$s.building -and !$s.dirty -and $s.entries[$index].generation -and $s.entries[$index].generation -ne $old){
+                    foreach($t in $s.entries){
+                        if(!$t.md -or !$t.tex -or $t.failed){throw "Missing TeX inputs $($s|ConvertTo-Json -Compress)"}
+                    }
+                    return $s
+                }
+                Start-Sleep -Milliseconds 460
+            }
+            throw "Failed to refresh $($s|ConvertTo-Json -Compress)"
+        }
+        $null=Wait-Previews 1 0
+        Send-WindowKey 119
+        $both=Wait-Previews 2 0
+        Save-Frame 'both'
+        foreach($e in @(@(115,'shared.md'),@(113,'piece.tex'))){
+            $key,$name=$e
+            Send-WindowKey $key
+            Start-Sleep -Milliseconds 450
+            $before=Read-Previews
+            if($before.current -ne $name){throw "Failed to open $name"}
+            Send-ChatText 'New'
+            $changed=Read-Previews
+            foreach($i in 0..1){
+                $t=$changed.entries[$i]
+                if($t.revision -le $before.entries[$i].revision -or $t.pdf -eq $t.revision){throw "Stale preview accepted $name $($changed|ConvertTo-Json -Compress)"}
+            }
+            Save-Frame "$name-changed"
+            $after=Wait-Previews 2 $before.entries[1].generation
+            if($after.entries[1].pdf -ne $after.entries[1].revision -or $after.entries[0].generation -ne $both.entries[0].generation -or (Get-Content "$project/$name" -Raw) -notmatch 'New'){throw "Wrong live target $($after|ConvertTo-Json -Compress)"}
+            Save-Frame "$name-refreshed"
+        }
+        Send-WindowKey 112
+        Start-Sleep -Milliseconds 410
+        Send-ChatText 'Note'
+        Start-Sleep -Milliseconds 2300
+        $note=Read-Previews
+        if(!$note.dirty -or $note.current -ne 'notes.md' -or $note.building -or ($note.entries|ConvertTo-Json -Compress) -ne ($after.entries|ConvertTo-Json -Compress)){throw "Notes affected compilation $($note|ConvertTo-Json -Compress)"}
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 410
+        $sourceSaved=$true
+        $saved=Read-Previews
+        if($saved.dirty -or $saved.building -or (Get-Content "$project/notes.md" -Raw) -notmatch 'NoteStandalone'){throw 'Wrong document saved'}
+        Send-WindowClick 812 57
+        Save-Frame stale
+        $stale=Read-Previews
+        if($stale.active -ne 0 -or $stale.status -notmatch '结果已过期' -or $stale.entries[0].export -notmatch '上次成功版本' -or $stale.entries[1].export -match '上次成功版本'){throw "Stale warning missing $($stale|ConvertTo-Json -Compress)"}
+        Send-WindowKey 114
+        Start-Sleep -Milliseconds 410
+        $jump=Read-Previews
+        if($jump.status -notmatch '源码已修改'){throw "Old preview accepted for SyncTeX $($jump|ConvertTo-Json -Compress)"}
+        Send-WindowClick 279 20
+        Send-WindowClick 279 57
+        $fresh=Wait-Previews 2 $both.entries[0].generation 0
+        if($fresh.entries[0].pdf -ne $fresh.entries[0].revision -or $fresh.entries[0].export -match '上次成功版本' -or $fresh.entries[1].generation -ne $after.entries[1].generation){throw 'Wrong manual target'}
+        Save-Frame fresh
     }
     if($Scene -eq 'popupkeys'){
         function Check-Popup([string]$name){
@@ -4081,7 +4156,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

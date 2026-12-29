@@ -494,6 +494,26 @@ impl Workspace {
             ),
         )
     }
+    fn select_preview(&mut self) {
+        let i = self.active;
+        if self.project.active_entry.replace(i) == Some(i) {
+            return;
+        }
+        let t = &mut self.tabs[i];
+        if let Some(pdf) = &mut t.pdf
+            && pdf.revision != t.revision
+        {
+            // Switching previews records the warning on that instance. Keep
+            // its last good PDF for export until a new result replaces it.
+            pdf.revision = u64::MAX;
+            let name = t
+                .doc
+                .path
+                .strip_prefix(&self.project.root)
+                .unwrap_or(&t.doc.path);
+            self.message = format!("当前预览：{} · 结果已过期，请重新编译", name.display());
+        }
+    }
     pub fn activate(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
         self.layout.open(key);
         self.focus_view(w, cx)
@@ -521,7 +541,7 @@ impl Workspace {
         } else if let Some(key) = self.layout.focused {
             self.active = key.index();
             if key.preview() {
-                self.project.active_entry = Some(self.active)
+                self.select_preview()
             }
             let t = &self.tabs[self.active];
             if key.preview() {
@@ -809,7 +829,7 @@ impl Workspace {
                                     this.active = key.index();
                                 }
                                 if key.preview() {
-                                    this.project.active_entry = Some(this.active)
+                                    this.select_preview()
                                 }
                                 cx.notify()
                             }

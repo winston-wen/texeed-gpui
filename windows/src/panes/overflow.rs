@@ -90,6 +90,9 @@ impl Workspace {
                     return String::new();
                 };
                 if key.preview() && Self::warn_preview(t) {
+                    if !t.failed {
+                        return "结果已过期，请重新编译。当前显示上次成功版本。".into();
+                    }
                     return "本次编译未生成有效预览，当前显示上次缓存的 PDF。请查看编译输出。"
                         .into();
                 }

@@ -1,4 +1,24 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f4"|"f8"|"f12") && std::path::Path::new("sharedinput-test").is_file() {
+    let root=&self.project.root;
+    let cmd=match k{
+        "f8"=>Cmd::Entry(root.join("second.tex")),
+        "f4"=>Cmd::File(root.join("shared.md")),
+        "f1"=>Cmd::File(root.join("notes.md")),
+        "f2"=>Cmd::File(root.join("piece.tex")),
+        "f12"=>{
+            let entries=self.tabs.iter().filter(|t|t.is_entry()).map(|t|{
+                let inputs=t.inputs.as_ref().unwrap();
+                serde_json::json!({"name":t.name(),"export":crate::export::label(t.export_version()),"md":inputs.contains(&root.join("shared.md")),"tex":inputs.contains(&root.join("piece.tex")),"revision":t.revision,"pdf":t.pdf.as_ref().map(|p|p.revision),"generation":t.pdf.as_ref().map(|p|p.generation),"failed":t.failed})
+            }).collect::<Vec<_>>();
+            let sample=serde_json::json!({"current":self.tabs[self.active].name(),"active":self.project.active_entry,"building":self.building.is_some(),"dirty":self.tabs[self.active].dirty,"entries":entries,"status":self.message});
+            std::fs::write("shared.json",sample.to_string()).unwrap();
+            cx.stop_propagation();return
+        }
+        _=>unreachable!()
+    };
+    self.run(cmd,w,cx);cx.stop_propagation();return
+}
 if std::path::Path::new("tabbar-test").is_file(){
     if k=="f8"{
         let dir=self.current().unwrap().doc.path.parent().unwrap().to_path_buf();
