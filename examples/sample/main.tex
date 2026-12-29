@@ -1,0 +1,31 @@
+\documentclass[UTF8,12pt]{ctexart}
+\usepackage[paperwidth=148mm,paperheight=210mm,margin=17mm]{geometry}
+\usepackage{amsmath}
+\pagestyle{empty}
+
+\begin{document}
+\section*{从 1 加到 $n$}
+
+把同一串数正着写一遍，再倒着写一遍。
+上下配对，每一对的和都是 $n+1$。
+
+\[
+\begin{aligned}
+  S &= 1 + 2 + \cdots + n \\
+  S &= n + (n-1) + \cdots + 1
+\end{aligned}
+\]
+
+两个式子相加，一共得到 $n$ 对数，因此
+\[
+  S = \frac{n(n+1)}{2}.
+\]
+
+% 把下面的 10 改成 20，再观察右侧预览。
+\newcommand{\N}{10}
+前 $\N$ 个正整数的和是
+\[
+  \frac{\N \times (\N+1)}{2}
+  = \the\numexpr\N*(\N+1)/2\relax .
+\]
+\end{document}

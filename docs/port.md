@@ -2,6 +2,12 @@
 
 对照版本为 TeXeed Windows 0.7.180（bcf37488814f3c243e88a6494c9cc2134d98acfa）。本仓库独立构建。开发版把配置和最近项目写入 %LOCALAPPDATA%\TeXeed-GPUI，可通过 TEXEED_GPUI_HOME 指定隔离目录。编辑器打开的是命令行或文件选择器给出的实际文件。用测试副本验收，TeX 默认开启实时保存和编译。
 
+## 本机试用
+
+PowerShell 7 运行 `./scripts/build-windows.ps1`，在 artifacts/release 下按程序校验值前 12 位和当天日期保存优化版。保留已有示例编辑。PDFium 安装在本机用户目录，TeX 引擎从本机查找。复制单个 exe 到其他电脑前还需在目标机准备这些依赖。
+
+`./scripts/test-build.ps1` 在独立桌面启动打包后的程序，分别打开欢迎页、notes.md 和 main.tex。仅使用临时配置和 examples/sample 的副本。检查窗口、即时编辑控件、源码控件、页码和实际加载的 PDFium，保存三张窗口截图并验证退出。截图位于脚本输出的 artifacts/checks/package-*。核对中文 PDF 中公式的 55，修改源码中定义 N 的 10 为 20 后应得到 210。编译验证覆盖 XeLaTeX，未覆盖其他引擎的中文字体配置。
+
 ## 视觉依据
 
 参考 Zed 653d9b9 的 crates/ui/src/components/button/button_like.rs、tab.rs 及 context_menu，采用 22、28 和 32 DIP 的控件高度，小圆角、紧凑的菜单行及 32 DIP 标签栏。保留 TeXeed 的顶部菜单顺序、40 DIP 标题栏和欢迎页切换条件。配色来自 windows/assets 下两套原始主题。PDF 深色页面依据原版 PdfDocument.ColorRamp 逐通道转换显示像素，保留 alpha 和原 PDF。
