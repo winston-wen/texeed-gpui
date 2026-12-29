@@ -807,7 +807,10 @@ impl Workspace {
     }
     pub(super) fn dispatch_queue(&mut self, i: usize, w: &mut Window, cx: &mut Context<Self>) {
         let chat = &self.ai.chats[&i];
-        if chat.pending.is_some() || chat.rows.iter().any(|r| r.form.waiting) {
+        if chat.pending.is_some()
+            || chat.rows.iter().any(|r| r.form.waiting)
+            || chat.form_reads.ready().is_err()
+        {
             return;
         }
         let b = self.ai.book.as_ref().unwrap();
@@ -850,6 +853,7 @@ impl Workspace {
         w: &mut Window,
         cx: &mut Context<Self>,
     ) -> Result<()> {
+        self.ai.chats[&i].form_reads.ready()?;
         let mut conn = self
             .ai
             .connection

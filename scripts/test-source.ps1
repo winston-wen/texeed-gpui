@@ -33,6 +33,16 @@ try {
         if($code.Split($key).Length -ne 2){throw 'Could not locate keyboard dispatch'}
         $bridge=Get-Content "$PSScriptRoot/source-probe.rs" -Raw
         $code.Replace($key,($key+[Environment]::NewLine+$bridge))|Set-Content $path -NoNewline
+        # Substitute only the file dialog and hold worker reads at known boundaries.
+        $path=Join-Path $folder 'windows/src/ai/attachments.rs'
+        $code=Get-Content $path -Raw
+        $picker='let chosen = match kind {'
+        $read='for handle in chosen {'
+        if($code.Split($picker).Length -ne 2 -or $code.Split($read).Length -ne 2){throw 'Could not locate file picker'}
+        $end=$code.IndexOf('.unwrap_or_default()', $code.IndexOf($picker))
+        $code=$code.Insert($end,'}').Replace($picker,'let chosen = if let Ok(s)=std::fs::read_to_string("form-upload-test"){let name=s.trim(); if name=="cancel"{None}else{Some(vec![rfd::FileHandle::from(std::env::current_dir().unwrap().join(name))])}}else{ match kind {')
+        $code=$code.Replace($read,$read+'if std::path::Path::new("form-upload-test").is_file(){for _ in 0..500 {if !handle.path().with_extension("hold").exists(){break}std::thread::sleep(std::time::Duration::from_millis(40));}}')
+        ($code+[Environment]::NewLine+(Get-Content "$PSScriptRoot/upload-probe.rs" -Raw))|Set-Content $path -NoNewline
         $path=Join-Path $folder 'windows/src/ai/paste.rs'
         $code=Get-Content $path -Raw
         $key='cx.read_from_clipboard()'
@@ -51,6 +61,7 @@ try {
         (Get-FileHash "$root/target/debug/texeed-source-test.exe" -Algorithm SHA256).Hash|Set-Content "$root/target/debug/texeed-source-test.login"
     }
     if($BuildOnly){return}
+    & "$PSScriptRoot/test-window.ps1" -Scene unlock -Probe uploads -WaitMs 1900 -LightTheme:$LightTheme
     foreach($variant in 'welcome','tex','md'){
         & "$PSScriptRoot/test-window.ps1" -Scene menumap -Probe $variant -WaitMs 2000 -LightTheme:$LightTheme
     }

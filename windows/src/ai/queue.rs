@@ -34,6 +34,19 @@ fn checked(q: &Value) -> Result<Value> {
     );
     Ok(q.clone())
 }
+pub(super) fn pause_for_upload(q: &mut Value, added: bool) -> Result<Option<&'static str>> {
+    if !visible(q).any(pending) {
+        return Ok(None);
+    }
+    checked(q)?;
+    let reason = if added {
+        "表单附件已添加，已有排队消息不包含新附件，请检查后决定是否继续。"
+    } else {
+        "表单附件未能添加，请检查后决定是否继续排队。"
+    };
+    pause(q, reason);
+    Ok(Some(reason))
+}
 pub(super) fn pause_for_answers(q: &mut Value) -> Result<bool> {
     if q["Paused"] == true || !visible(q).any(pending) {
         return Ok(false);
@@ -306,6 +319,9 @@ impl Workspace {
         let source = self.composer_source(i);
         let b = self.ai.book.as_mut().unwrap();
         let chat = self.ai.chats.get_mut(&i).unwrap();
+        if matches!(action, Action::Resume | Action::Add(_) | Action::Convert) {
+            chat.form_reads.ready()?;
+        }
         let mut header = b.header(i).clone();
         let mut q = checked(&header[KEY])?;
         let target = chat.pending.as_ref().map(|(n, _)| &b.turns(i)[*n]["Id"]);

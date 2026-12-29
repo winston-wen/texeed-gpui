@@ -1,4 +1,8 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f3"|"f4"|"f5"|"f6"|"f7"|"f8"|"f12") && std::path::Path::new("form-upload-test").is_file(){
+    self.upload_probe(k,w,cx);
+    cx.stop_propagation();return
+}
 if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8") && std::path::Path::new("emphasis-test").is_file(){
     match k{
         "f4"=>{

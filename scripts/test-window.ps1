@@ -3,6 +3,10 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
 $fixture=Join-Path $root "artifacts/checks/$Scene"
+if($Scene -eq 'unlock' -and $Probe -in 'uploads','upload-return'){
+    $fixture+='-uploads'
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+}
 if($Scene -eq 'menumap'){
     if($Probe -notin 'welcome','tex','md'){throw 'Unknown menu scenario'}
     $fixture+="-$Probe"
@@ -4113,6 +4117,71 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Start-Sleep -Milliseconds 510
         Save-Frame "$Probe-after"
     }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -in 'uploads','upload-return'){
+        function Read-UploadState([int]$Pending,[int]$Entries,[string]$Reason,[bool]$Paused=$true){
+            $path="$fixture/upload.json"
+            if(Test-Path $path){Remove-Item -LiteralPath $path}
+            Send-WindowKey 123
+            $until=(Get-Date).AddSeconds(5)
+            while(!(Test-Path $path) -and (Get-Date) -lt $until){Start-Sleep -Milliseconds 60}
+            $snap=Get-Content $path -Raw|ConvertFrom-Json
+            if($snap.pending -ne $Pending -or $snap.reads -ne $Pending -or $snap.entries.Count -ne $Entries -or
+                $snap.queue.Paused -ne $Paused -or $snap.queue.PauseReason -notmatch $Reason -or $snap.queue.Items.Count -ne 1 -or
+                $snap.queue.Items[0].Id -ne 'old' -or $snap.queue.Items[0].State -ne 'pending' -or
+                $snap.queue.Items[0].Prompt -ne '待发' -or $snap.queue.Items[0].Entries.Count -ne 0 -or
+                $snap.draft -ne '未发送' -or $snap.locked -or $snap.turns -ne 1){
+                throw "Upload state mismatch ($Pending / $Entries / $Reason) in $path"
+            }
+            foreach($entry in $snap.entries){
+                $origin=$entry.__texeed_form_attachment_origin_v1
+                if($origin.TurnId -ne 't1' -or $origin.ConversationId -ne 'c1' -or $origin.FieldId -ne 'source' -or
+                    $origin.Purpose -ne '核对资料' -or !$entry.Selected -or $entry.Files.Count -ne 1){throw "Wrong attachment origin in $path"}
+            }
+            $snap
+        }
+        function Start-Upload([string]$Name){
+            Set-Content "$fixture/form-upload-test" "$Name.txt"
+            Set-Content "$fixture/$Name.hold" 'wait'
+            if($Name -ne 'missing'){Set-Content "$fixture/$Name.txt" "fixture $Name"}
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 425
+        }
+        function Complete-Upload([string]$Name){
+            Remove-Item -LiteralPath "$fixture/$Name.hold"
+            Start-Sleep -Milliseconds 750
+        }
+        Set-Content "$fixture/form-upload-test" 'cancel'
+        if($Probe -eq 'uploads'){
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 440
+            $null=Read-UploadState 0 0 '待核对'
+            Start-Upload one
+            Send-WindowKey 113
+            if((Read-UploadState 1 0 '待核对').status -notmatch '读取表单附件'){throw 'Resume not blocked'}
+            Send-WindowKey 115
+            Send-WindowKey 114
+            $null=Read-UploadState 1 0 '待核对' $false
+            foreach($key in 116..119){
+                Send-WindowKey $key
+                if((Read-UploadState 1 0 '待核对' $false).status -notmatch '读取表单附件'){throw "Action $key not blocked"}
+            }
+            Save-Frame pending
+            Complete-Upload one
+            $null=Read-UploadState 0 1 '不包含新附件'
+            Save-Frame added
+            Start-Upload missing
+            Start-Upload second
+            $null=Read-UploadState 2 1 '不包含新附件'
+            Complete-Upload missing
+            $null=Read-UploadState 1 1 '不包含新附件'
+            Complete-Upload second
+            $null=Read-UploadState 0 2 '未能添加'
+            Save-Frame failed
+        }else{
+            $null=Read-UploadState 0 2 '未能添加'
+            Save-Frame uploadRestored
+        }
+    }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'aliases'){
         Save-Frame aliasStart
         Send-WindowClick 399 321
@@ -6268,6 +6337,10 @@ f'(x)&=2x
         }
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Scene -eq 'unlock' -and $Probe -eq 'uploads'){
+        $chat.Turns=@(@{Id='t1';Question='题目';Answer='{{file:source:核对资料}}';texeedFormProtocolVersion=1})
+        $chat.__texeed_followups_v1=@{Version=1;Paused=$true;PauseReason='待核对';Items=@(@{Id='old';Kind='queue';State='pending';Prompt='待发';Entries=@()})}
+    }
     if($Probe -eq 'emoji'){
         $chat.Draft='A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F'
         $turns[0].texeedFormProtocolVersion=1
@@ -6525,6 +6598,10 @@ f'(x)&=2x
     }
     if($Scene -eq 'unlock'){
         & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -eq 'uploads'){
+            & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe upload-return
+            return
+        }
         if($Probe -eq 'aliases'){
             & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe alias-return
             foreach($x in .288,.330,.368){

@@ -962,7 +962,8 @@ impl Workspace {
                     .child(chat.status.clone()),
             )
         }
-        if chat.reading > 0 {
+        if chat.reading > 0 && (chat.pending.is_some() || chat.status != attachments::FORM_READING)
+        {
             panel = panel.child(
                 div()
                     .px_3()

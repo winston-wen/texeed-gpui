@@ -17,10 +17,17 @@ b{font-weight:400;color:var(--accent)}#pending{border-top:1px solid var(--line);
 section{border-top:1px solid var(--muted);padding:8px 14px 0;background:var(--panel)}aside{display:grid;gap:6px}aside button{font-size:20px}
 textarea{flex:1;font:15px/22px monospace;color:var(--ink);resize:none;border:0;background:transparent;caret-color:#38bca4;outline-color:var(--accent)}
 #send{background:var(--accent);color:var(--panel)}#heading{justify-content:space-between}#heading button{color:var(--ink)}
+#upload{margin:0;padding:6px 14px;display:flex;align-items:center;flex-wrap:wrap;gap:6px;border:0;border-top:1px solid var(--line);min-width:0}
+#upload label{font-weight:500}#upload input{font:inherit;width:82px;max-width:100%;color:transparent}
+#upload input::file-selector-button{font:inherit;background:var(--code);color:var(--ink);border:1px solid var(--line);border-radius:4px;padding:2px 8px}
+#upload output{color:var(--muted);overflow-wrap:anywhere}#upload small{flex-basis:100%}
 </style>
 <link rel="stylesheet" href="reading.css">
 <header><a href="index.html">‹ 会话表单</a><span>排队与引导</span><small>本地模拟</small><button id="finish">完成当前任务</button><button id="fail">模拟中断</button></header>
 <main id="transcript"></main>
+<fieldset id="upload" aria-label="核对资料"><label for="files">核对资料</label>
+<input type="file" id="files" multiple><output id="names"></output>
+<small role="status" id="notice"></small></fieldset>
 <div id="pending"><div class="row" id="heading"></div><div id="list"></div></div>
 <section><textarea id="draft" rows="3" aria-label="对话输入" placeholder="输入下一步或补充说明"></textarea><aside>
 <button id="guide" title="引导当前任务">⤴</button><button id="enqueue" title="排队作为下一轮">≣↓</button></aside></section>
@@ -29,6 +36,28 @@ textarea{flex:1;font:15px/22px monospace;color:var(--ink);resize:none;border:0;b
 const key='texeed-gpui:queue-v1', $=id=>document.getElementById(id)
 const get=()=>JSON.parse(localStorage.getItem(key))
 let state=get()??{turns:[{text:'帮我检查这篇文稿。',guidance:[],running:true}],items:[{text:'列出需要补充的参考文献。',id:'a'},{text:'整理最后一节。',id:'b'}],draft:'',paused:false}
+state.files??=[]
+let pending=0,failed=false
+const canSend=()=>!pending&&(state.draft.trim()||state.files.length)
+$('files').onchange=async event=>{
+ const files=[...event.target.files]
+ event.target.value=''
+ if(!files.length)return
+ if(!pending)failed=false
+ pending++;render()
+ const reads=await Promise.allSettled(files.map(async f=>{
+   for await(const chunk of f.stream()){ /* Only file names persist in the offline prototype. */ }
+   return f.name
+ }))
+ const added=reads.filter(r=>r.status==='fulfilled').map(r=>r.value)
+ state.files.push(...added)
+ failed||=!added.length
+ if(!--pending&&state.items.length){
+   state.paused=true
+   state.reason=failed?'表单附件未能添加，请检查后决定是否继续排队。':'表单附件已添加，已有排队消息不包含新附件，请检查后决定是否继续。'
+ }
+ render()
+}
 const last=()=>state.turns.at(-1),busy=()=>last()?.running,save=()=>localStorage.setItem(key,JSON.stringify(state))
 if(get()&&busy()){last().running=false;last().answer='程序中止'}
 if(get()&&state.items.length)state.paused=true
@@ -36,13 +65,14 @@ $('draft').value=state.draft
 const el=(tag,text)=>Object.assign(document.createElement(tag),{textContent:text})
 function button(text,click){return Object.assign(el('button',text),{onclick:click})}
 function add(text){state.turns.push({text,guidance:[],running:true})}
-function advance(){if(!state.paused&&!busy()&&state.items.length)add(state.items.shift().text);render()}
+function advance(){if(!pending&&!state.paused&&!busy()&&state.items.length)add(state.items.shift().text);render()}
 function stop(reason){last().running=false;last().answer=reason;state.paused=!!state.items.length;render()}
 $('finish').onclick=()=>{last().running=false;last().answer='任务完成。';advance()}
 $('fail').onclick=()=>stop('程序中止')
 function compose(mode){
- const text=state.draft.trim()
- if(!text)return
+ if(!canSend())return
+ const text=[state.draft.trim(),...state.files.map(name=>'附件 · '+name)].filter(Boolean).join('\n')
+ state.files=[]
  if(mode==='queue')state.items.push({id:crypto.randomUUID(),text})
  if(mode==='guide')last().guidance.push(text)
  if(mode==='new')add(text)
@@ -51,7 +81,7 @@ function compose(mode){
  $('draft').value=''
  render()
 }
-$('draft').oninput=e=>{state.draft=e.target.value;save();$('send').disabled=!busy()&&!state.draft.trim()}
+$('draft').oninput=e=>{state.draft=e.target.value;save();$('send').disabled=!busy()&&!canSend()}
 $('guide').onclick=()=>compose('guide')
 $('enqueue').onclick=()=>compose('queue')
 $('send').onclick=()=>busy()?stop('用户中止'):compose('new')
@@ -74,9 +104,11 @@ function render(){
    main.append(a)
  })
  main.scrollTop=main.scrollHeight
+ $('names').textContent=state.files.length?'已添加 · '+state.files.join('、'):''
+ $('notice').textContent=pending?'正在读取表单附件，请等待读取完成后再发送或排队。':(state.items.length&&state.paused&&state.reason)||'本地模拟只保留文件名'
  $('pending').hidden=!state.items.length
  $('heading').replaceChildren(el('span','待处理消息'+(state.paused?' · 已暂停':'')))
- if(state.paused)$('heading').append(button('继续排队',()=>{state.paused=false;advance()}))
+ if(state.paused)$('heading').append(Object.assign(button('继续排队',()=>{state.reason='';state.paused=false;advance()}),{disabled:!!pending}))
  $('list').replaceChildren()
  state.items.forEach((m,i)=>{
    const r=el('div',''),label=el('span',(busy()?'':'排队 · 等待　')+m.text)
@@ -92,12 +124,13 @@ function render(){
       r.replaceChildren(e,button('保存',()=>{if(e.value.trim()){m.text=e.value;render()}}))
       e.focus()
    }))
-   if(busy())r.append(button('转为引导',()=>{last().guidance.push(m.text);state.items.splice(i,1);render()}))
+   if(busy())r.append(Object.assign(button('转为引导',()=>{last().guidance.push(m.text);state.items.splice(i,1);render()}),{disabled:!!pending}))
    r.append(button('×',()=>{state.items.splice(i,1);render()}))
    $('list').append(r)
  })
- for(const id of ['finish','fail','enqueue','guide'])$(id).disabled=!busy()
- $('send').textContent=busy()?'停止':'发送';$('send').disabled=!busy()&&!state.draft.trim()
+ for(const id of ['finish','fail'])$(id).disabled=!busy()
+ for(const id of ['enqueue','guide'])$(id).disabled=!busy()||!!pending
+ $('send').textContent=busy()?'停止':'发送';$('send').disabled=!busy()&&!canSend()
 }
 render()
 </script>

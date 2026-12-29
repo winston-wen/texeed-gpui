@@ -820,6 +820,27 @@ impl Workspace {
                     .map(|p| vec![p]),
             }
             .unwrap_or_default();
+            // Canceling the picker starts no upload. Only a form upload
+            // changes what a queued answer can include.
+            let tracked = kind == Kind::Upload && !entry[ORIGIN].is_null() && !chosen.is_empty();
+            if tracked
+                && !this
+                    .update(cx, |ws, _| {
+                        let Some(chat) = ws
+                            .ai
+                            .chats
+                            .get_mut(&i)
+                            .filter(|c| c.composer.entity_id() == owner)
+                        else {
+                            return false;
+                        };
+                        chat.form_reads.begin();
+                        true
+                    })
+                    .unwrap_or(false)
+            {
+                return;
+            }
             let (files, errors) = cx
                 .background_spawn(async move {
                     let mut files = vec![];
@@ -848,11 +869,10 @@ impl Workspace {
                 if !errors.is_empty() {
                     this.message = errors.join(" ")
                 }
-                if files.is_empty() {
-                    return;
-                }
                 let b = this.ai.book.as_mut().unwrap();
-                if !entry[ORIGIN].is_null()
+                let added = if files.is_empty() {
+                    false
+                } else if !entry[ORIGIN].is_null()
                     && (!b.active(i)
                         || !b.turns(i).iter().enumerate().any(|(n, t)| {
                             matches_form(&entry, b.header(i), t)
@@ -864,28 +884,116 @@ impl Workspace {
                         }))
                 {
                     this.message = "会话已切换或表单已提交，请在目标会话中重新添加附件。".into();
-                    return;
-                }
-                entry["Files"] = Value::Array(files);
-                let entries = &mut b.edit_header(i)["Entries"];
-                if entries.is_null() {
-                    *entries = json!([])
-                }
-                let Some(list) = entries.as_array_mut() else {
-                    this.message = "附件列表损坏".into();
-                    return;
+                    false
+                } else {
+                    entry["Files"] = Value::Array(files);
+                    let entries = &mut b.edit_header(i)["Entries"];
+                    if entries.is_null() {
+                        *entries = json!([])
+                    }
+                    if let Some(list) = entries.as_array_mut() {
+                        list.push(entry);
+                        true
+                    } else {
+                        this.message = "附件列表损坏".into();
+                        false
+                    }
                 };
-                list.push(entry);
-                this.update_files(i, cx)
+                let mut paused = false;
+                if tracked && let Some(complete) = chat.form_reads.finish(added) {
+                    if chat.status == FORM_READING {
+                        chat.status.clear();
+                    }
+                    if b.active(i) && queue::visible(&b.header(i)[queue::KEY]).any(queue::pending) {
+                        match queue::pause_for_upload(&mut b.edit_header(i)[queue::KEY], complete) {
+                            Ok(Some(reason)) => {
+                                chat.status = reason.into();
+                                paused = true;
+                            }
+                            Ok(None) => {}
+                            Err(e) => this.message = format!("{e:#}"),
+                        }
+                    }
+                }
+                if added {
+                    this.update_files(i, cx)
+                }
+                // Include any invalidated grades in the same save as the new files.
+                if paused && let Err(error) = this.ai.book.as_mut().unwrap().save() {
+                    this.message = format!("保存附件和队列失败。{error:#}")
+                }
             });
         })
         .detach()
     }
 }
 
+// The final callback must still report a failure in an earlier parallel
+// read. Form field identifiers are scoped to one chat, as is this batch.
+#[derive(Default)]
+pub(super) struct FormReads {
+    pending: usize,
+    failed: bool,
+}
+pub(super) const FORM_READING: &str = "正在读取表单附件，请等待读取完成后再发送或排队。";
+impl FormReads {
+    fn begin(&mut self) {
+        self.pending += 1;
+    }
+    pub(super) fn ready(&self) -> Result<()> {
+        ensure!(self.pending == 0, FORM_READING);
+        Ok(())
+    }
+    fn finish(&mut self, added: bool) -> Option<bool> {
+        self.failed |= !added;
+        self.pending -= 1;
+        if self.pending != 0 {
+            return None;
+        }
+        Some(!std::mem::take(&mut self.failed))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[::core::prelude::v1::test]
+    fn form_read_batch_keeps_failure_and_existing_message_snapshot() {
+        let mut batch = FormReads::default();
+        let other = FormReads::default();
+        let item = json!({"Id":"old","Kind":"queue","Prompt":"待发","State":"pending","Entries":[{"Id":"kept"}]});
+        let mut q = json!({"Version":1,"Items":[item.clone()],"Paused":false});
+        batch.begin();
+        batch.begin();
+        assert!(batch.ready().is_err() && other.ready().is_ok());
+        assert_eq!(batch.finish(false), None);
+        assert!(batch.ready().is_err());
+        let success = batch.finish(true).unwrap();
+        assert!(!success);
+        assert!(batch.ready().is_ok());
+        assert!(
+            queue::pause_for_upload(&mut q, success)
+                .unwrap()
+                .unwrap()
+                .contains("未能添加")
+        );
+        assert!(queue::next(&q).is_none());
+        assert_eq!(q["Items"][0], item);
+        batch.begin();
+        let success = batch.finish(true).unwrap();
+        assert!(success);
+        assert!(
+            queue::pause_for_upload(&mut q, success)
+                .unwrap()
+                .unwrap()
+                .contains("不包含新附件")
+        );
+        assert_eq!(q["Items"][0], item);
+        q["Items"][0]["Kind"] = json!("steer");
+        let old = q.clone();
+        assert_eq!(queue::pause_for_upload(&mut q, false).unwrap(), None);
+        assert_eq!(q, old);
+    }
     #[::core::prelude::v1::test]
     fn batch_limit_counts_source_anchor_and_serialized_exercises() {
         let entries =
