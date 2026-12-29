@@ -1,4 +1,22 @@
 // Inject only in the temporary keyboard test executable.
+if std::path::Path::new("invert-test").is_file() && matches!(k,"f1"|"f2"|"f3"|"f4"|"f12"){
+    match k {
+        "f1"=>w.defer(cx,|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-i").unwrap(),cx);}),
+        "f2"=>self.key(&KeyDownEvent{keystroke:Keystroke::parse("ctrl-i").unwrap(),is_held:true,prefer_character_input:false},w,cx),
+        // Simulate a different compile target without changing keyboard focus.
+        "f3"=>{let other=self.tabs.iter().position(|t|t.name()=="other.tex").unwrap();self.project.active_entry=Some(other);self.active=other;},
+        "f4"=>self.run(Cmd::Theme(None),w,cx),
+        _=>{
+            let states=self.tabs.iter().filter(|t|t.is_entry()).map(|t|{
+                let p=&t.pages;
+                serde_json::json!({"file":t.name(),"inverted":p.temporary_inversion,"page":p.current,
+                    "offset":[f32::from(p.scroll.offset().x),f32::from(p.scroll.offset().y)],"zoom":p.zoom.manual})
+            }).collect::<Vec<_>>();
+            std::fs::write("invert.json",serde_json::json!({"focused":self.focused_pdf(w,cx).map(|i|self.tabs[i].name()),"active":self.current().map(|t|t.name()),"papers":states}).to_string()).unwrap();
+        }
+    }
+    cx.stop_propagation();return
+}
 if matches!(k,"f1"|"f2"|"f4"|"f8"|"f12") && std::path::Path::new("sharedinput-test").is_file() {
     let root=&self.project.root;
     let cmd=match k{

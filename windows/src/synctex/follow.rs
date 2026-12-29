@@ -110,7 +110,7 @@ impl Tab {
     }
 }
 impl Workspace {
-    fn shown(&self, k: Key) -> bool {
+    pub(crate) fn shown(&self, k: Key) -> bool {
         self.layout
             .owner(k)
             .is_some_and(|(_, group)| group.active == k)

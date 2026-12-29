@@ -39,7 +39,6 @@ pub enum Cmd {
     Exit,
     Find,
     Replace,
-    Invert,
     Mode,
     Table,
     Indent,
@@ -585,8 +584,18 @@ impl Workspace {
                 ("enter", false) if self.current().is_some_and(Tab::editing_cell) => return,
                 ("enter", false) => Cmd::Build,
                 ("j", false) => Cmd::Sync,
-                ("i", false) if self.current().is_some_and(|t| t.pages.focused(w, cx)) => {
-                    Cmd::Invert
+                ("i", false) => {
+                    let Some(i) = self.focused_pdf(w, cx) else {
+                        return;
+                    };
+                    if !event.is_held {
+                        let pages = &mut self.tabs[i].pages;
+                        pages.temporary_inversion = !pages.temporary_inversion;
+                        cx.notify()
+                    }
+                    w.prevent_default();
+                    cx.stop_propagation();
+                    return;
                 }
                 ("p", _) => Cmd::Print,
                 ("h", false) => Cmd::Replace,
@@ -621,12 +630,14 @@ impl Workspace {
                 _ => return,
             });
         } else if !m.modified()
-            && self
-                .tabs
-                .get_mut(self.active)
-                .is_some_and(|t| t.pages.key(k, w, cx))
+            && matches!(
+                k,
+                "home" | "end" | "left" | "right" | "up" | "down" | "pageup" | "pagedown"
+            )
+            && let Some(i) = self.focused_pdf(w, cx)
+            && self.tabs[i].pages.key(k, w, cx)
         {
-            self.paper_scroll(self.active, w, cx);
+            self.paper_scroll(i, w, cx);
         } else if k == "f11" && !m.modified() {
             cmd = Some(Cmd::Fullscreen)
         } else {

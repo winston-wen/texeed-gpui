@@ -218,7 +218,16 @@ impl Navigation {
             )
             .child(format!("/ {count} 页"))
             .when(self.temporary_inversion, |d| {
-                d.child("已反色，按 Ctrl+I 还原")
+                const HINT: &str = "已反色，按 Ctrl+I 还原";
+                d.child(
+                    div()
+                        .id(("pdf-inverted", id))
+                        .ml(px(6.))
+                        .min_w_0()
+                        .truncate()
+                        .child(HINT)
+                        .tooltip(|w, cx| gpui_component::tooltip::Tooltip::new(HINT).build(w, cx)),
+                )
             })
     }
 }
@@ -410,5 +419,25 @@ impl Tab {
         self.pages
             .anchor(&pdf.pages, self.pages.scroll.bounds().center())
             .map(|a| a.page + 1)
+    }
+}
+
+impl Workspace {
+    // A page input may have focus in a different pane from the compile target.
+    pub(crate) fn focused_pdf(&self, w: &Window, cx: &App) -> Option<usize> {
+        self.tabs.iter().enumerate().find_map(|(i, t)| {
+            (t.pdf.as_ref().is_some_and(|pdf| !pdf.pages.is_empty())
+                && t.pages.focused(w, cx)
+                && self.shown(Key::Preview(i)))
+            .then_some(i)
+        })
+    }
+    pub(crate) fn preview_colors(&mut self, inverted: bool) {
+        if self.settings.invert_pdf_colors != inverted {
+            self.settings.invert_pdf_colors = inverted;
+            for t in &mut self.tabs {
+                t.pages.temporary_inversion = false;
+            }
+        }
     }
 }

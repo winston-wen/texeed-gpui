@@ -277,7 +277,7 @@ impl Options {
         };
         let _ = self.owner.update(cx, |ws, cx| {
             ws.settings.auto_width_maximum_cm = limit;
-            ws.settings.invert_pdf_colors = self.invert;
+            ws.preview_colors(self.invert);
             ws.settings.auto_crop_pdf = self.crop;
             ws.settings.compress_pdf_whitespace = self.compress;
             if let Some(i) = self.entry {
@@ -310,7 +310,7 @@ impl Options {
         }
         let _ = self.owner.update(cx, |ws, cx| {
             ws.settings.auto_width_maximum_cm = self.original.auto_width_maximum_cm;
-            ws.settings.invert_pdf_colors = self.original.invert_pdf_colors;
+            ws.preview_colors(self.original.invert_pdf_colors);
             ws.settings.auto_crop_pdf = self.original.auto_crop_pdf;
             ws.settings.compress_pdf_whitespace = self.original.compress_pdf_whitespace;
             if let Some(i) = self.entry {

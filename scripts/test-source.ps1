@@ -93,6 +93,9 @@ try {
     }
     & "$PSScriptRoot/test-window.ps1" -Scene print -WaitMs 5500 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene crop -WaitMs 5500 -LightTheme:$LightTheme
+    foreach($theme in $false,$true){
+        & "$PSScriptRoot/test-window.ps1" -Scene invert -WaitMs 4200 -LightTheme:$theme
+    }
     & "$PSScriptRoot/test-window.ps1" -Scene zoom -WaitMs 5500 -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene sync -WaitMs 5500 -Probe keys -LightTheme:$LightTheme
 }finally{Pop-Location}

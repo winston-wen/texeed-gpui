@@ -524,6 +524,7 @@ impl Workspace {
                 self.selected.clear()
             }
             Cmd::Theme(selection) => {
+                let was_inverted = self.settings.invert_pdf_colors;
                 let change_pdf = selection.is_some();
                 let id = selection.unwrap_or_else(|| self.settings.theme_id.clone());
                 let theme = palette::themes::load(&id)?;
@@ -538,7 +539,9 @@ impl Workspace {
                 for t in &mut self.tabs {
                     t.editor
                         .update(cx, |e, cx| syntax::install(e, &t.doc.path, cx));
-                    t.pages.temporary_inversion = false;
+                    if was_inverted != self.settings.invert_pdf_colors {
+                        t.pages.temporary_inversion = false;
+                    }
                 }
                 self.editor_font = options::editor_font(&self.settings, cx);
                 self.update_profile_palette(cx)
@@ -602,11 +605,6 @@ impl Workspace {
             Cmd::Export(i, version) => {
                 if let Some(v) = version {
                     self.choose_export(i, *v, w, cx)
-                }
-            }
-            Cmd::Invert => {
-                if let Some(tab) = self.tabs.get_mut(self.active) {
-                    tab.pages.temporary_inversion = !tab.pages.temporary_inversion
                 }
             }
             Cmd::Preview => {

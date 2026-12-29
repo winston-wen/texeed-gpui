@@ -1,4 +1,4 @@
-param([ValidateSet('unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -592,14 +592,37 @@ if($Scene -eq 'corners'){
     $file=Join-Path $state 'renamed/main.tex'
     $startArgs.ArgumentList='"'+$file+'"'
 }
-if($Scene -eq 'legacy'){
+if($Scene -in 'legacy','invert'){
     if(!$Restore){
         $config.LivePreview=$false
         $config|ConvertTo-Json|Set-Content "$state/settings.json" -Encoding utf8NoBOM
         & "$PSScriptRoot/legacy-fixture.ps1" -State $state
         if($Probe -eq 'send'){Set-Content "$state/legacy-test" 'send'}
+        if($Scene -eq 'invert'){
+            Set-Content "$fixture/invert-test" 'invert'
+            $config.AutoCropPdf=$false
+            $config|ConvertTo-Json|Set-Content "$state/settings.json" -Encoding utf8NoBOM
+            $history=Get-Item "$state/reading-history/*.json"|Select-Object -First 1
+            $profile=Get-Content -LiteralPath $history.FullName -Raw|ConvertFrom-Json
+            $left,$right=$profile.RightTabs
+            $profile.LeftTabs=@($profile.Entry,$left)
+            $profile.LeftActive=$left
+            $profile.RightTabs=@($right)
+            $profile.RightActive=$right
+            $profile.ActivePreviewEntry=$profile.MainEntries[1]
+            $profile.PreviewDocks=@()
+            $profile.PreviewPositions=@{}
+            $profile.SidebarExpanded=$false
+            $profile.DockLayout=@{Rows=$false;Share=0.5;First=@{Group=0};Second=@{Group=1}}
+            $profile|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $history.FullName -Encoding utf8NoBOM
+            Push-Location "$state/renamed"
+            try{
+                xelatex -no-shell-escape -halt-on-error -interaction=batchmode other.tex|Out-Null
+                if($LASTEXITCODE){throw 'Could not prepare second preview'}
+            }finally{Pop-Location}
+        }
     }
-    $file=Join-Path $state $(if($Restore){'renamed/main.tex'}else{'renamed/note.md'})
+    $file=Join-Path $state $(if($Restore -or $Scene -eq 'invert'){'renamed/main.tex'}else{'renamed/note.md'})
     $startArgs.ArgumentList='"'+$file+'"'
 }
 if($Scene -eq 'title'){
@@ -4142,6 +4165,57 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowClick 864 412
         Save-Frame 'reopened'
     }
+    if($Scene -eq 'invert'){
+        function Read-Colors{
+            if(Test-Path "$fixture/invert.json"){Remove-Item -LiteralPath "$fixture/invert.json"}
+            Send-WindowKey 123
+            Get-Content "$fixture/invert.json" -Raw|ConvertFrom-Json
+        }
+        $paths=@("$state/renamed/main.pdf","$state/renamed/other.pdf","$state/settings.json")
+        $hashes=(Get-FileHash -LiteralPath $paths).Hash -join ','
+        Send-WindowClick 242 223
+        $before=Read-Colors
+        if($before.focused -ne 'main.tex'){throw 'Left preview lacks focus'}
+        Send-WindowKey 112
+        Send-WindowKey 113
+        Start-Sleep -Milliseconds 950
+        Save-Frame left
+        $a=Read-Colors
+        if(!($a.papers|Where-Object file -eq 'main.tex').inverted -or ($a.papers|Where-Object file -eq 'other.tex').inverted){throw "Repeat or wrong preview $($a|ConvertTo-Json -Depth 6)"}
+        foreach($n in 0,1){
+            if(($a.papers[$n].offset -join ',') -ne ($before.papers[$n].offset -join ',') -or $a.papers[$n].zoom -ne $before.papers[$n].zoom){throw 'Temporary colors moved a preview'}
+        }
+        Send-WindowClick 98 740
+        Start-Sleep -Milliseconds 440
+        Send-ChatText 2
+        Send-WindowKey 13
+        Start-Sleep -Milliseconds 750
+        Save-Frame next
+        Send-WindowClick 98 740
+        Start-Sleep -Milliseconds 380
+        Send-WindowKey 114
+        $field=Read-Colors
+        if(($field.papers|Where-Object file -eq 'main.tex').page -ne 2){throw 'Page change did not reach page two'}
+        if($field.active -ne 'other.tex' -or $field.focused -ne 'main.tex'){throw "Wrong target $($field|ConvertTo-Json -Depth 5)"}
+        Send-WindowKey 112
+        Start-Sleep -Milliseconds 740
+        Save-Frame returned
+        $after=Read-Colors
+        if(($after.papers|Where-Object file -eq 'main.tex').page -ne ($field.papers|Where-Object file -eq 'main.tex').page -or ($after.papers|Where-Object inverted)){throw 'Page field did not toggle its own preview'}
+        Send-WindowClick 696 57
+        Send-WindowKey 112
+        Start-Sleep -Milliseconds 790
+        Save-Frame right
+        Send-WindowClick 96 56
+        Send-WindowKey 112
+        Save-Frame source
+        $b=Read-Colors
+        if($b.focused -or !($b.papers|Where-Object file -eq 'other.tex').inverted){throw 'Source key changed PDF'}
+        if(((Get-FileHash -LiteralPath $paths).Hash -join ',') -ne $hashes){throw 'Temporary colors wrote settings or PDF'}
+        Send-WindowKey 115
+        Save-Frame refreshTheme
+        if(!((Read-Colors).papers|Where-Object file -eq 'other.tex').inverted){throw 'Theme refresh reset the override'}
+    }
     if($Scene -eq 'pages' -and !$Restore){
         Send-WindowClick 787 739
         [void][WindowCheck]::PostMessage($hwnd,0x102,51,1)
@@ -4547,6 +4621,30 @@ if($Scene -eq 'legacy'){
     & "$PSScriptRoot/legacy-fixture.ps1" -State $state -Verify
     if(!$Restore -and $Probe -ne 'send'){
         & $PSCommandPath -Scene legacy -WaitMs 3500 -Restore $state -LightTheme:$LightTheme
+    }
+}
+if($Scene -eq 'invert'){
+    Compare-Region initial left .09 .19 .33 .46 $false
+    Compare-Region initial left .55 .19 .39 .46
+    Compare-Region left next .12 .17 .2 .2 $false
+    Compare-Region left next .143 .967 .118 .024
+    Compare-Region initial left .143 .967 .118 .024 $false
+    Compare-Region initial returned .143 .967 .118 .024
+    Compare-Region returned right .09 .19 .33 .46
+    Compare-Region returned right .55 .19 .39 .46 $false
+    Compare-Region right source .55 .19 .39 .46
+    Compare-Region right refreshTheme .55 .19 .39 .46
+    foreach($frame in 'initial','left','next','returned','right','source','refreshTheme'){
+        $bitmap=[Drawing.Bitmap]::new("$fixture/$frame.png")
+        try{
+            foreach($x in 180,980){
+                if($x -eq 180 -and $frame -in 'source','refreshTheme'){continue}
+                $temporary=if($x -eq 180){$frame -in 'left','next'}else{$frame -in 'right','source','refreshTheme'}
+                $paper=if($temporary -eq $LightTheme){'2C2525'}else{'FFFFFF'}
+                $sample=$bitmap.GetPixel([int]($x*$scale),[int](127*$scale)).Name.Substring(2)
+                if($sample -ne $paper){throw "$frame x=$x expected $paper, observed $sample"}
+            }
+        }finally{$bitmap.Dispose()}
     }
 }
 if($Scene -eq 'pages'){
