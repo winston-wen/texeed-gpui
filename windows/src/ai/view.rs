@@ -1,5 +1,7 @@
 //! A single schema feeds both practice and decision forms. The component library
 //! owns editing, selection, focus, and the field grid, including table cells.
+mod grid;
+mod traversal;
 use super::*;
 use attachments::Kind;
 use form::{Control, Segment};
@@ -14,8 +16,10 @@ use gpui_component::{
     radio::{Radio, RadioGroup},
     v_flex,
 };
+pub(super) use grid::Grids;
 use models::Choice;
 use std::ops::Range;
+pub(super) use traversal::Traversal;
 
 fn file_menu(
     button: Button,
@@ -87,7 +91,13 @@ struct Section<'a> {
     owner: WeakEntity<Workspace>,
 }
 impl Section<'_> {
-    fn control(&self, group: &[&Control], cx: &Context<Workspace>) -> AnyElement {
+    fn control(
+        &self,
+        group: &[&Control],
+        alone: bool,
+        table: Option<&ScrollHandle>,
+        cx: &Context<Workspace>,
+    ) -> AnyElement {
         let Self {
             i,
             n,
@@ -97,6 +107,7 @@ impl Section<'_> {
             ..
         } = *self;
         let c = group[0];
+        let stretch = (c.block || alone) && matches!(c.kind(), "text" | "textarea");
         let key = c.key.clone();
         let value = if let Some(snapshot) = &segment.frozen {
             text(&snapshot["Values"][&key])
@@ -187,13 +198,13 @@ impl Section<'_> {
                 .text_size(px(15.))
                 .line_height(px(22.))
                 .text_color(self.p.ink)
-                .when(c.block, |d| d.w_full())
+                .when(stretch, |d| d.w_full())
                 .child(if value.is_empty() { "未填写" } else { value }.to_string())
                 .into_any_element(),
             _ => match &row.fields[&(s, start)].0 {
                 Field::Single(e) => div()
-                    .when(c.block, |d| d.w_full())
-                    .when(!c.block, |d| d.w(px(138.)).max_w_full())
+                    .when(stretch, |d| d.w_full())
+                    .when(!stretch, |d| d.w(px(138.)).max_w_full())
                     .child(Input::new(e).readonly(disabled))
                     .into_any_element(),
                 Field::Multi(e) => editor(e, cx).readonly(disabled).into_any_element(),
@@ -203,7 +214,7 @@ impl Section<'_> {
             && let Some((mark, detail)) = row.form.feedback.get(&c.key)
         {
             let detail = detail.clone();
-            let stretch = c.block && matches!(c.kind(), "text" | "textarea");
+
             h_flex()
                 .when(stretch, |d| d.w_full())
                 .gap(px(5.))
@@ -223,24 +234,23 @@ impl Section<'_> {
             widget
         };
         if !disabled {
-            return div()
-                .when(c.block && matches!(c.kind(), "text" | "textarea"), |d| {
-                    d.w_full()
-                })
-                .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
-                .child(widget)
+            return self
+                .chat
+                .traversal
+                .wrap(
+                    (n, s, start),
+                    div()
+                        .when(stretch, |d| d.w_full())
+                        .on_mouse_down(MouseButton::Middle, |_, _, cx| cx.stop_propagation())
+                        .child(widget),
+                    table,
+                    cx,
+                )
                 .into_any_element();
         }
         if row.form.locked && segment.frozen.is_none() {
             let gate = &row.locks[&(s, start)];
-            gate.wrap(
-                widget,
-                (i, n, self.chat),
-                start,
-                c.block && matches!(c.kind(), "text" | "textarea"),
-                self.p,
-                cx,
-            )
+            gate.wrap(widget, (i, n, self.chat), start, stretch, self.p, cx)
         } else {
             widget
         }
@@ -277,7 +287,12 @@ impl Section<'_> {
             text.to_string().into_any_element()
         }
     }
-    fn line(&self, range: Range<usize>, cx: &Context<Workspace>) -> Div {
+    fn line(
+        &self,
+        range: Range<usize>,
+        table: Option<&ScrollHandle>,
+        cx: &Context<Workspace>,
+    ) -> Div {
         let items = self
             .segment
             .controls
@@ -285,6 +300,10 @@ impl Section<'_> {
             .filter(|c| range.contains(&c.range.start))
             .collect::<Vec<_>>();
         let mut out = h_flex().w_full().min_w_0().flex_wrap().gap_2();
+        let alone = table.is_some()
+            && items.len() == 1
+            && self.segment.text[range.clone()].trim_matches([' ', '\t', '|', '\r'])
+                == &self.segment.text[items[0].range.clone()];
         let mut pos = range.start;
         let mut j = 0;
         while j < items.len() {
@@ -304,7 +323,7 @@ impl Section<'_> {
             {
                 j += 1
             }
-            out = out.child(self.control(&items[start..j], cx));
+            out = out.child(self.control(&items[start..j], alone, table, cx));
             pos = items[j - 1].range.end
         }
         let tail = self.segment.text[pos..range.end].trim_matches([' ', '\t', '|', '\r']);
@@ -313,7 +332,7 @@ impl Section<'_> {
         }
         out
     }
-    fn render(&self, cx: &Context<Workspace>) -> Div {
+    fn render(&self, w: &Window, cx: &Context<Workspace>) -> Div {
         let s = self.segment;
         let mut out = v_flex().w_full().gap_2();
         let mut pos = 0;
@@ -346,7 +365,7 @@ impl Section<'_> {
                 let closed = self.sections[&h.key] == true;
                 let key = h.key.clone();
                 let caption = if s.controls.iter().any(|c| h.title.contains(&c.range.start)) {
-                    self.line(h.title.clone(), cx).into_any_element()
+                    self.line(h.title.clone(), None, cx).into_any_element()
                 } else {
                     self.prose("caption", h.title.clone(), cx)
                         .selectable(false)
@@ -400,26 +419,7 @@ impl Section<'_> {
                 if !s.text[plain..pos].trim().is_empty() {
                     out = out.child(markdown(plain..pos))
                 }
-                let width = table.iter().map(Vec::len).max().unwrap_or(1).max(1);
-                let mut grid = v_flex().w_full();
-                for (row, cells) in table.iter().enumerate() {
-                    let mut form = v_form().columns(width).small().gap_0();
-                    for col in 0..width {
-                        let content = cells.get(col).map(|range| self.line(range.clone(), cx));
-                        form = form
-                            .child(field().child(h_flex().min_h(px(34.)).px_2().children(content)))
-                    }
-                    grid = grid.child(
-                        div()
-                            .w_full()
-                            .py_1()
-                            .border_b_1()
-                            .border_color(self.p.line)
-                            .when(row == 0, |d| d.bg(self.p.panel))
-                            .child(form),
-                    )
-                }
-                out = out.child(grid);
+                out = out.child(self.grid(pos, table, w, cx));
                 let last = table.iter().flatten().next_back().map_or(end, |c| c.end);
                 pos = s.text[last..]
                     .find('\n')
@@ -434,11 +434,11 @@ impl Section<'_> {
                     if !s.text[plain..pos].trim().is_empty() {
                         out = out.child(markdown(plain..pos))
                     }
-                    out = out.child(
-                        v_form()
-                            .small()
-                            .child(field().child(self.line(pos..end, cx))),
-                    );
+                    out = out.child(v_form().small().child(field().child(self.line(
+                        pos..end,
+                        None,
+                        cx,
+                    ))));
                     plain = next;
                 }
                 pos = next
@@ -451,7 +451,7 @@ impl Section<'_> {
     }
 }
 impl Workspace {
-    fn reading_turn(&self, i: usize, ix: usize, cx: &Context<Self>) -> AnyElement {
+    fn reading_turn(&self, i: usize, ix: usize, w: &Window, cx: &Context<Self>) -> AnyElement {
         let p = self.p;
         let Some(chat) = self.ai.chats.get(&i) else {
             return Empty.into_any_element();
@@ -560,7 +560,7 @@ impl Workspace {
                                 owner: cx.weak_entity(),
                                 p,
                             }
-                            .render(cx),
+                            .render(w, cx),
                         ),
                     )
                 }
@@ -592,7 +592,7 @@ impl Workspace {
                             owner: cx.weak_entity(),
                             p,
                         }
-                        .render(cx)
+                        .render(w, cx)
                     });
                 block = block.child(
                     div()
@@ -812,8 +812,8 @@ impl Workspace {
                 .any(|e| selected(e) && !attachments::waiting_entry(e, header, turns));
         let stop = chat.pending.is_some() || waiting.is_some() && !sendable;
         let view = cx.weak_entity();
-        let reading = list(chat.viewport.list.clone(), move |n, _, cx| {
-            view.update(cx, |this, cx| this.reading_turn(i, n, cx))
+        let reading = list(chat.viewport.list.clone(), move |n, w, cx| {
+            view.update(cx, |this, cx| this.reading_turn(i, n, w, cx))
                 .unwrap_or_else(|_| Empty.into_any_element())
         })
         .size_full();

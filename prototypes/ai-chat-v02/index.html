@@ -12,7 +12,9 @@ input,button,textarea{color:inherit;accent-color:var(--accent);font:15px/22px "S
 label{margin-right:10px;font-size:15px}input[type=text]{max-width:138px}textarea{width:100%;resize:none;field-sizing:content;min-height:76px;max-height:186px}
 button{font:inherit;font-size:14px;cursor:pointer}button:disabled{opacity:.5;cursor:default}button[type=submit]{background:var(--accent);color:var(--bg)}
 form,fieldset{margin:0;padding:0;border:0}fieldset:disabled{color:var(--muted)}form{padding:6px 0}p{margin:8px 0}aside{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 10px}th{background:var(--panel);font-weight:400}
+aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}fieldset{min-width:0}.exercise-grid{overflow-x:auto;scrollbar-width:thin;scrollbar-color:var(--muted) transparent;padding-bottom:7px}
+input.stretch[type=text]{width:100%;max-width:none}
+table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 9px;overflow-wrap:anywhere}th{background:var(--panel);font-weight:400}
 .message{background:var(--code);border-radius:6px;padding:8px}[hidden]{display:none!important}.number{cursor:pointer;color:#d8c09b;display:flex;gap:12px;align-items:center}.number:after{content:"";flex:1;height:1px;background:var(--line)}
 .number button{color:var(--muted);font-size:12.8px;background:none;border:0;padding:0;display:flex;gap:8px;align-items:center}.number button:before{content:"";width:72px;height:1px;background:var(--line)}
 @media(prefers-color-scheme:light){.number{color:#8b6428}}
@@ -177,12 +179,14 @@ function fields(parent,string,values){
     const [kind,id,option,label]=token[1].split(':'),name=kind+':'+id;
     const choice=['radio','checkbox'].includes(kind);
     const box=choice?make('label','',parent):parent;
-    const el=make(kind==='textarea'?'textarea':'input','',box);
-    if(kind==='textarea')el.rows=3;else el.type=kind;
+    const alone=string.trim()===token[0],multi=kind==='textarea'&&alone&&parent.tagName==='P';
+    const el=make(multi?'textarea':'input','',box);
+    if(multi)el.rows=3;else el.type=choice?kind:'text';
+    if(!choice&&alone)el.className='stretch';
     el.name=name;el.setAttribute('aria-label',label||option||id);
     if(choice){el.value=option;el.checked=values[name]===(kind==='radio'?option:'true');box.append(label||option)}
     else el.value=values[name]||'';
-    if(kind==='textarea')numberRows(el);
+    if(multi)numberRows(el);
     el.oninput=()=>{values[name]=kind==='checkbox'?String(el.checked):el.value;status();save()};
   }
   parent.append(string.slice(at));
@@ -197,13 +201,14 @@ function lockPractice(form,body,index){
     try{localStorage.setItem(key,JSON.stringify(next))}
     catch{notice.textContent='解锁失败，原答案仍已锁定。';notice.hidden=false;return}
     const where=reading.scrollTop;
-    panel.hidePopover();Object.assign(state,next);render();reading.scrollTop=where;
+    suppress=true;panel.hidePopover();Object.assign(state,next);render();reading.scrollTop=where;
   });
   action.title='保留已提交的答案，重新填写本轮题目';
   function place(){
     if(!panel.matches(':popover-open'))return;
     const r=anchor.getBoundingClientRect(),v=reading.getBoundingClientRect();
-    if(r.bottom<v.top||r.top>v.bottom){panel.hidePopover();return}
+    const h=anchor.closest('.exercise-grid')?.getBoundingClientRect()||v;
+    if(r.bottom<v.top||r.top>v.bottom||r.right<h.left||r.left>h.right){panel.hidePopover();return}
     panel.style.left=Math.max(6,Math.min(innerWidth-panel.offsetWidth-6,r.left))+'px';
     panel.style.top=(r.bottom+panel.offsetHeight>innerHeight?r.top-panel.offsetHeight:r.bottom)+'px';
   }
@@ -216,10 +221,11 @@ function lockPractice(form,body,index){
   }
   function cancel(e){
     if(e.key!=='Escape'||!panel.matches(':popover-open'))return;
-    e.preventDefault();e.stopPropagation();panel.hidePopover();
-    suppress=true;anchor.focus({preventScroll:true});suppress=false;
+    e.preventDefault();e.stopPropagation();suppress=true;panel.hidePopover();
+    anchor.focus({preventScroll:true});suppress=false;
   }
   reading.onscroll=place;window.onresize=place;
+  for(const grid of body.querySelectorAll('.exercise-grid'))grid.onscroll=place;
   action.onkeydown=cancel;
   for(const el of body.querySelectorAll('input,textarea')){
     const choice=['checkbox','radio'].includes(el.type);
@@ -238,17 +244,38 @@ function lockPractice(form,body,index){
     }
   }
 }
+function sizeGrid(table){
+  const measure=document.createElement('canvas').getContext('2d');
+  measure.font=getComputedStyle(table).font;
+  const widths=[];
+  for(const row of table.rows)for(const cell of row.cells){
+    const pieces=[...cell.childNodes].filter(n=>n.nodeType===1||n.textContent.trim());
+    const width=pieces.reduce((n,p)=>n+(p.nodeType===1?(p.matches('input[type=text]')?138:p.getBoundingClientRect().width):measure.measureText(p.textContent).width),0);
+    widths[cell.cellIndex]=Math.max(widths[cell.cellIndex]||80,Math.min(width+18,360));
+  }
+  const total=widths.reduce((a,b)=>a+b,0);
+  const cols=document.createElement('colgroup');
+  for(const width of widths)make('col','',cols).style.width=100*width/total+'%';
+  table.prepend(cols);
+  table.style.minWidth=total+'px';
+}
 function card(item,index){
   const form=make('form','',reading),body=make('fieldset','',form);
   const values=state.answers[index]??={};
   body.disabled=index<state.step||state.ended;
   let table;
   for(const line of item.answer.split('\n').filter(Boolean)){
-    if(!line.startsWith('|')){fields(make('p','',body),line,values);continue}
+    if(!line.startsWith('|')){table=null;fields(make('p','',body),line,values);continue}
     if(/^[|\s-]+$/.test(line))continue;
-    const tag=table?'td':'th';table??=make('table','',body);const row=make('tr','',table);
+    const tag=table?'td':'th';
+    if(!table){
+      const grid=make('div','',body);grid.className='exercise-grid';
+      table=make('table','',grid);
+    }
+    const row=make('tr','',table);
     for(const cell of line.split('|').slice(1,-1))fields(make(tag,'',row),cell.trim(),values);
   }
+  for(const grid of body.querySelectorAll('table'))sizeGrid(grid);
   form.onsubmit=e=>e.preventDefault();
   if(item.wait&&!body.disabled){
     const actions=make('aside','等待你确认答案',form);
@@ -288,12 +315,14 @@ document.addEventListener('keydown', e=>{
   }
 });
 function render(){
+  const offsets=Array.from(reading.querySelectorAll('.exercise-grid'),g=>g.scrollLeft);
   reading.onscroll=null;window.onresize=null;
   reading.replaceChildren();make('div','先解释这道题。',reading).className='message';make('div','[1]',reading).className='number';
   for(let i=0;i<=Math.min(state.step,2);i++)card(scenarios[i],i);
   if(state.ended)make('aside','用户中止',reading);
   state.history.forEach((m,i)=>{make('div',m,reading).className='message';make('div','['+(i+2)+']',reading).className='number';make('p',scenarios[3].answer,reading)});
   reveal=attachTurnGroups(key,reading);
+  reading.querySelectorAll('.exercise-grid').forEach((g,i)=>{g.scrollLeft=offsets[i]||0});
   scan(false);
   status();
 }

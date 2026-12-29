@@ -337,6 +337,16 @@ if (action==='serve'){
     const {Turns}=JSON.parse(row.body);
     const journal=['crash','journal'].includes(action)?db.prepare('SELECT * FROM gpui_stream').all():null;
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='wide-form'){
+        const [q,reply]=Turns;
+        const original=reply.texeedFormSubmissionsV1[0];
+        assert.equal(q.texeedFormManualReopenV1,reply.Id);
+        assert.equal(header.Draft,'未发送');
+        assert.equal(original.Values['textarea:g'],'70');
+        assert.deepEqual(q.texeedFormDraftV1,{...original.Values,'textarea:g':'707'});
+        console.log('Verified final column edit, unchanged previous submission, other answers and draft.');
+        db.close();process.exit(0);
+    }
     if(action==='mention'||action==='mention-sent'){
         const file='@"notes folder/lesson.txt"',folder='@"notes folder/"';
         const tokens=entries=>entries.map(e=>e.__texeed_mention_token_v1);

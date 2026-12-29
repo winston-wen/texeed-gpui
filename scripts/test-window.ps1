@@ -11,7 +11,7 @@ if($Scene -eq 'login'){
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'reading' -and $Probe -eq 'find'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -41,6 +41,10 @@ if($Scene -eq 'reading' -and $fixture.EndsWith('reading-measure') -and $Probe -i
 }
 if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){$fixture+="-measure"}
 if($Scene -in 'reading','mdmath','media','ink' -and $Probe -in 'base','current'){
+    $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
+}
+if($Scene -eq 'unlock' -and $Probe -in 'base','current'){
+    $fixture+='-measure'
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
 }
 if($Scene -eq 'measure'){
@@ -3313,7 +3317,47 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Write-Output 'Verified wrapped TeX, full selection, references and jump.'
         }
     }
-    if($Scene -eq 'unlock' -and $Restore){
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -in 'base','current'){
+        $x=if($Probe -eq 'base'){778}else{645}
+        foreach($step in 1..22){
+            Send-WindowClick $x 291
+            Start-Sleep -Milliseconds 140
+        }
+        Start-Sleep -Milliseconds 510
+        Save-Frame "$Probe-after"
+    }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'keys'){
+        Send-WindowClick 571 244
+        Send-WindowKey 9
+        Send-WindowKey 13
+        Send-WindowClick 571 244
+        Save-Frame tabStart
+        foreach($step in 1..6){
+            Send-WindowKey 9
+            Start-Sleep -Milliseconds 135
+        }
+        Save-Frame tabEnd
+        Send-WindowKey 35
+        Send-ChatText '7'
+        foreach($step in 1..6){
+            Send-WindowKey 115
+            Start-Sleep -Milliseconds 135
+        }
+        Save-Frame tabBack
+    }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'wide'){
+        Send-Drag 465 267 1080 267 slide
+        Send-WindowClick 1090 244
+        Save-Frame last
+        Send-WindowKey 9
+        Send-WindowKey 13
+        Save-Frame wideReopened
+        Send-WindowClick 1090 244
+        Send-ChatText '7'
+        Send-WindowClick 444 675
+        Save-Frame wideEdited
+    }
+    if($Scene -eq 'unlock' -and $Restore -and !$Probe){
         foreach($field in @(@('text',795,244),@('reason',466,302),@('radio',357,380),@('check',358,409),@('file',395,441))){
             $name,$x,$y=$field
             Send-WindowClick $x $y
@@ -4005,7 +4049,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame 'exercise'
         Send-WindowClick 837 488
         Send-ChatText '42'
-        Send-WindowClick 778 535
+        Send-WindowClick 645 535
         Send-WindowClick 455 665
         if($Probe -ne 'answers'){Send-ChatText 'check'}
         Save-Frame 'filled'
@@ -4028,9 +4072,9 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
             Save-Frame 'unlockAgain'
             Send-WindowKey 13
         }else{
-            Send-WindowClick 778 332
+            Send-WindowClick 645 332
             Save-Frame 'unlockCheck'
-            Send-WindowClick 874 370
+            Send-WindowClick 745 356
         }
         Save-Frame 'unlocked'
         Send-WindowClick 839 285
@@ -4892,13 +4936,13 @@ if($Scene -eq 'ai' -and !$Restore){
     if($LASTEXITCODE){throw "AI request or database mismatch"}
     Compare-Region first valid 0.26 0.26 0.22 0.2 $false
     # Restrict comparison to the field interior. A focus ring can appear.
-    if(!$Probe){Compare-Region filled protectedAnswer .68 .633 .03 .018}
-    Compare-Region submitted unlock .647 .405 .123 .031 $false
-    Compare-Region submitted unlockDismissed .647 .405 .123 .031
+    if(!$Probe){Compare-Region filled protectedAnswer .538 .62 .03 .018}
+    Compare-Region submitted unlock .537 .398 .123 .031 $false
+    Compare-Region submitted unlockDismissed .537 .398 .123 .031
     Compare-Region submitted unlocked .282 .55 .37 .19
-    if($LightTheme){Compare-Region unlockDismissed unlockAgain .647 .405 .123 .031 $false}
-    else{Compare-Region unlockDismissed unlockCheck .647 .47 .123 .028 $false}
-    Compare-Region submitted unlocked 0.635 0.345 0.13 0.11 $false
+    if($LightTheme){Compare-Region unlockDismissed unlockAgain .537 .398 .123 .031 $false}
+    else{Compare-Region unlockDismissed unlockCheck .537 .453 .123 .028 $false}
+    Compare-Region submitted unlocked 0.528 0.345 0.13 0.11 $false
     if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
     & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -Probe $Probe -LightTheme:$LightTheme
     # Status light on the chat tab is independent of the button in the composer.
@@ -5039,8 +5083,27 @@ f'(x)&=2x
 {{file:file:上传资料}}
 "@
         $values=@{'text:answer'='42';'textarea:reason'='原来的解答';'radio:choice'='yes';'checkbox:check'='true'}
+        if($Probe -in 'wide','keys'){
+            if($Probe -eq 'keys'){Set-Content "$fixture/form-test" 'keys'}
+            $answer=@"
+| 编号 | 判断依据 | 第一项 | 第二项 | 第三项 | 第四项 | 第五项 | 第六项 | 第七项 |
+|---|---|---|---|---|---|---|---|---|
+| 1 | 观察填空 | {{text:answer}} | {{text:b}} | {{text:c}} | {{text:d}} | {{text:e}} | {{text:f}} | {{textarea:g}} |
+
+请依次填写各列。
+"@
+            $values=@{'text:answer'='42';'text:b'='2';'text:c'='3';'text:d'='4';'text:e'='5';'text:f'='6';'textarea:g'='70'}
+        }
         $turns=@(@{Id='t1';Question='题目';Answer=$answer;texeedFormProtocolVersion=1},
             @{Id='t2';Question='提交填写的答案';Answer='收到。';texeedFormSubmissionsV1=@(@{TurnId='t1';Values=$values})})
+        if($Probe -in 'base','current'){
+            $turns=@(@{Id='t1';Question='题目';Answer=@"
+| 步骤 | 结果 |
+|---|---|
+| 代入 | {{text:result}} |
+| 复核 | {{checkbox:detail:已复核}} |
+"@;texeedFormProtocolVersion=1})
+        }
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
     if($Scene -eq 'paste' -and $Probe -eq 'photo'){$chat.Draft=''}
@@ -5215,8 +5278,29 @@ f'(x)&=2x
         return
     }
     if($Scene -eq 'unlock'){
-        & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme
-        foreach($target in @(@('text',778,267),@('reason',356,363),@('radio',356,394),@('check',356,425),@('file',356,460))){
+        & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
+        if($Probe -in 'base','current'){return}
+        if($Probe -eq 'keys'){
+            Compare-Region tabStart tabEnd .31 .239 .57 .042 $false
+            Compare-Region tabBack tabEnd .31 .239 .57 .042 $false
+            Compare-Region tabBack tabStart .29 .375 .29 .042
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state wide-form
+            if($LASTEXITCODE){throw 'Keyboard entry went to a different field'}
+            return
+        }
+        if($Probe -eq 'wide'){
+            Compare-Region restored slide .299 .235 .36 .10 $false
+            Compare-Region slide last .861 .352 .11 .031 $false
+            Compare-Region slide wideReopened .33 .243 .6 .04
+            Compare-Region wideReopened wideEdited .865 .305 .031 .022 $false
+            foreach($frame in 'slide','last','wideReopened','wideEdited'){
+                Compare-Region restored $frame .29 .377 .29 .042
+            }
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state wide-form
+            if($LASTEXITCODE){throw 'Column edit was lost or changed another answer'}
+            return
+        }
+        foreach($target in @(@('text',645,267),@('reason',356,363),@('radio',356,394),@('check',356,425),@('file',356,460))){
             $name,$x,$y=$target
             Compare-Region $name "$name-closed" ($x/1200) ($y/760) 0.119 0.034 $false
             Compare-Region restored "$name-closed" ($x/1200) ($y/760) 0.119 0.034

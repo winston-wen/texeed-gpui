@@ -95,6 +95,30 @@ impl Equations {
     pub fn owns(&self, identity: &Arc<()>) -> bool {
         Arc::ptr_eq(&self.data.target.identity, identity)
     }
+    /// Ready formula boxes in source order, in the same units as inline glyphs.
+    pub(crate) fn inline_extents<'a>(
+        &'a self,
+        segment: usize,
+        em: f32,
+        cx: &'a App,
+    ) -> impl Iterator<Item = (Range<usize>, f32, f32)> + 'a {
+        self.data
+            .tokens
+            .iter()
+            .filter(move |t| t.segment == segment)
+            .filter_map(move |t| {
+                let key = t.formula.as_ref().filter(|key| !key.display)?;
+                let a = cache::ready(key, cx)?;
+                let mut left = 0.;
+                let mut widest = 0f32;
+                for x in a.cuts.iter().map(|&(_, x)| x).chain([a.width]) {
+                    let padding = (u8::from(left == 0.) + u8::from(x == a.width)) as f32;
+                    widest = widest.max((x - left) * em + padding);
+                    left = x;
+                }
+                Some((t.range.clone(), a.width * em + 2., widest))
+            })
+    }
     pub(crate) fn projected(
         &self,
         segment: usize,

@@ -1,4 +1,4 @@
-param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography,[switch]$Markdown,[switch]$Media,[switch]$CodeBlocks)
+param([string]$Base='3a21bc8',[string]$Current,[switch]$Direct3D,[switch]$Reading,[switch]$CompareTypography,[switch]$Markdown,[switch]$Media,[switch]$CodeBlocks,[switch]$FormTable)
 $oldCapture=$env:TEXEED_GPUI_CAPTURE
 $ErrorActionPreference='Stop'
 $PSNativeCommandUseErrorActionPreference=$true
@@ -53,7 +53,7 @@ try{
         }
         ($code+[Environment]::NewLine+'mod probe;') | Set-Content $p -NoNewline
         Copy-Item "$PSScriptRoot/frame-probe.rs" "$folder/windows/src/probe.rs"
-        if($variant -eq 'current'){
+        if($variant -eq 'current' -or $FormTable){
             $ai=Join-Path $folder 'windows/src/ai/mod.rs'
             $code=Get-Content $ai -Raw
             $field='        row.form.values.insert(key.into(), value.clone());'
@@ -91,15 +91,23 @@ try{
         }
     }
     & "$PSScriptRoot/test-window.ps1" -Scene ai -Probe current -WaitMs 1400 | Format-List
-    $sample=Get-Content "$root/artifacts/checks/ai-measure/probe.txt"
-    $frame=$sample|Where-Object {$_ -match '^(true|false),'}|ConvertFrom-Csv -Header 'Checked','FirstUs','SecondUs','AllocatedBytes'
-    $end=$sample|Where-Object {$_ -match '^saved,'}|ConvertFrom-Csv -Header 'Tag','Checked','SavedUs','TotalBytes'
-    if($frame.Count -ne 23 -or $end.Count -ne 23){throw "Incomplete samples. Frames $($frame.Count), saves $($end.Count)"}
-    $result=for($i=0;$i -lt $frame.Count;$i++){
-        if($frame[$i].Checked -ne $end[$i].Checked){throw 'Mismatch in delayed sample'}
-        [pscustomobject]@{Checked=$frame[$i].Checked;FirstUs=$frame[$i].FirstUs;SecondUs=$frame[$i].SecondUs;AllocatedBytes=$frame[$i].AllocatedBytes;SavedUs=$end[$i].SavedUs;TotalBytes=$end[$i].TotalBytes}
+    function Export-FormSample($sample,$name,$expected){
+        $frame=$sample|Where-Object {$_ -match '^(true|false),'}|ConvertFrom-Csv -Header 'Checked','FirstUs','SecondUs','AllocatedBytes'
+        $end=$sample|Where-Object {$_ -match '^saved,'}|ConvertFrom-Csv -Header 'Tag','Checked','SavedUs','TotalBytes'
+        if($frame.Count -ne $expected -or $end.Count -ne $expected){throw "Incomplete samples. Frames $($frame.Count), saves $($end.Count)"}
+        $result=for($i=0;$i -lt $frame.Count;$i++){
+            if($frame[$i].Checked -ne $end[$i].Checked){throw 'Mismatch in delayed sample'}
+            [pscustomobject]@{Checked=$frame[$i].Checked;FirstUs=$frame[$i].FirstUs;SecondUs=$frame[$i].SecondUs;AllocatedBytes=$frame[$i].AllocatedBytes;SavedUs=$end[$i].SavedUs;TotalBytes=$end[$i].TotalBytes}
+        }
+        $result|Export-Csv "$capture/$name.csv" -NoTypeInformation
     }
-    $result|Export-Csv "$capture/forms.csv" -NoTypeInformation
+    Export-FormSample (Get-Content "$root/artifacts/checks/ai-measure/probe.txt") forms 23
+    if($FormTable){
+        foreach($variant in 'base','current'){
+            & "$PSScriptRoot/test-window.ps1" -Scene unlock -Probe $variant -WaitMs 1600 | Format-List
+            Export-FormSample (Get-Content "$root/artifacts/checks/unlock-measure/stdout.txt") "table-$variant" 22
+        }
+    }
     if($Reading){
         & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe measure -WaitMs 1500 -CompareTypography:$CompareTypography | Format-List
         foreach($variant in 'base','current'){

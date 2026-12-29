@@ -80,6 +80,7 @@ struct Chat {
     composer: Entity<EditorState>,
     _subscription: Subscription,
     rows: Vec<Row>,
+    traversal: view::Traversal,
     viewport: reading::Reading,
     lock_focus: Option<(usize, (usize, usize))>,
     unlock: Option<unlock::Prompt>,
@@ -91,6 +92,7 @@ struct Chat {
     edit_queue: Option<(String, Entity<input::TextareaState>)>,
 }
 struct Row {
+    grids: view::Grids,
     live: live::Preview,
     math: Option<math::Equations>,
     form: Schema,
@@ -304,6 +306,7 @@ impl Row {
         let locks = unlock::gates(&form, &fields, i, n, w, cx);
         let retry = send::can_retry(turns, n).then(|| cx.focus_handle());
         Self {
+            grids: Default::default(),
             live: live::Preview::default(),
             math: math::Equations::new(
                 cx.weak_entity(),
@@ -338,6 +341,9 @@ impl Workspace {
                 .and_then(|row| row.math.as_ref())
                 .is_some_and(|e| e.owns(identity))
         {
+            if let Some(row) = chat.rows.get(n) {
+                row.grids.invalidate();
+            }
             let item = folding::visible(&chat.viewport.items, n);
             chat.viewport.list.remeasure_items(item..item + 1);
             self.resume_unlock(i, n, cx);
@@ -440,6 +446,7 @@ impl Workspace {
                 links: branch_links::Links::build(b, i, &rows),
                 composer,
                 _subscription: sub,
+                traversal: Default::default(),
                 viewport: reading::Reading::new(b, i, &rows, cx)?,
                 rows,
                 lock_focus: None,
@@ -515,7 +522,7 @@ impl Workspace {
         if chat.unlock.as_ref().is_some_and(|u| u.turn == n) {
             chat.unlock = None;
         }
-        let row = Row::new(i, n, self.ai.book.as_ref().unwrap(), w, cx);
+        let mut row = Row::new(i, n, self.ai.book.as_ref().unwrap(), w, cx);
         if n == chat.rows.len() {
             let count = chat.viewport.items.len();
             std::rc::Rc::make_mut(&mut chat.viewport.items).push(folding::Item::single(n));
@@ -524,7 +531,21 @@ impl Workspace {
         } else {
             let ix = folding::visible(&chat.viewport.items, n);
             chat.viewport.list.remeasure_items(ix..ix + 1);
-            chat.rows[n] = row
+            // Form submissions and manual unlocks rebuild the controls. Reuse
+            // offsets only while the same source tables occupy those slots.
+            let previous = &mut chat.rows[n];
+            if row.form.segments.len() == previous.form.segments.len()
+                && row
+                    .form
+                    .segments
+                    .iter()
+                    .zip(&previous.form.segments)
+                    .all(|(a, b)| a.id == b.id && a.text == b.text)
+            {
+                row.grids = std::mem::take(&mut previous.grids);
+                row.grids.invalidate();
+            }
+            *previous = row
         }
         if let Some(s) = &mut chat.search {
             s.refresh(self.ai.book.as_ref().unwrap().turns(i), cx)

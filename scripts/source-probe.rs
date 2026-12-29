@@ -60,7 +60,7 @@ if std::path::Path::new("tabbar-test").is_file(){
         cx.stop_propagation();return
     }
 }
-if matches!(k,"f8"|"f4") && std::path::Path::new("flow-test").is_file(){
+if matches!(k,"f8"|"f4") && (std::path::Path::new("flow-test").is_file() || std::path::Path::new("form-test").is_file()){
     let key=if k=="f8"{"shift-enter"}else{"shift-tab"};
     w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});
     cx.stop_propagation();
