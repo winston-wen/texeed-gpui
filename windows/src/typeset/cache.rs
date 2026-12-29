@@ -51,7 +51,7 @@ fn local_drive(path: &Path) -> bool {
     // SAFETY: the UTF-16 drive name is NUL-terminated for this call.
     unsafe { windows_sys::Win32::Storage::FileSystem::GetDriveTypeW(drive.as_ptr()) == 3 }
 }
-fn hex(hash: &[u8]) -> String {
+pub(super) fn hex(hash: &[u8]) -> String {
     use std::fmt::Write;
     let mut out = String::with_capacity(hash.len() * 2);
     for byte in hash {
@@ -59,7 +59,7 @@ fn hex(hash: &[u8]) -> String {
     }
     out
 }
-fn digest(mut src: impl Read, mut dst: impl Write) -> Result<String> {
+pub(super) fn digest(mut src: impl Read, mut dst: impl Write) -> Result<String> {
     let mut hash = Sha256::new();
     let mut buf = vec![0; 65536];
     loop {
@@ -229,7 +229,7 @@ impl Cache {
         let recorded = self.recorder(&pdf.file, &mut keys);
         // No recorder (e.g. Tectonic) still produces a usable last-good
         // preview, but it must not suppress the next automatic compilation.
-        let mut verified = recorded.is_ok();
+        let mut verified = recorded.is_ok() && !inputs.unresolved_bibliography;
         let mut after = Fingerprints::new();
         for k in keys {
             ensure!(!stop.load(Ordering::Acquire), "已停止编译");

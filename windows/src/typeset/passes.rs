@@ -1,6 +1,7 @@
 //! Direct LaTeX engines need a bibliography pass between typesetting runs.
 //! Keep auxiliary files local to this invocation. Never execute a program
 //! name taken from a document or reuse a previous invocation's PDF.
+mod reuse;
 use super::*;
 use crate::safe_path::checked;
 use regex::Regex;
@@ -70,16 +71,33 @@ struct Request {
     key: [u8; 32],
     aux: BTreeMap<PathBuf, String>,
     resources: Vec<PathBuf>,
+    cacheable: bool,
+}
+fn resolve(wd: &Path, name: &str, suffix: &str) -> Result<PathBuf> {
+    let name = name.trim().trim_matches('"');
+    let mut p = std::path::absolute(wd.join(name))?;
+    if !p
+        .extension()
+        .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
+    {
+        p = std::path::absolute(wd.join(format!("{name}.{suffix}")))?;
+    }
+    Ok(p)
 }
 fn inspect(build: &Path, wd: &Path) -> Result<Option<Request>> {
     let mut hash = Sha256::new();
     let mut pending = vec![build.join("preview.aux")];
     let mut aux = BTreeMap::new();
     let mut bibtex = false;
-    let mut resources = vec![];
+    let mut resources = std::collections::BTreeSet::new();
+    let mut cacheable = true;
     let mut total = 0;
     while let Some(path) = pending.pop() {
-        if aux.contains_key(&path) || !path.try_exists()? {
+        if !path.try_exists()? {
+            cacheable = false;
+            continue;
+        }
+        if aux.contains_key(&path) {
             continue;
         }
         ensure!(aux.len() < 1024, "辅助文件依赖过多");
@@ -87,12 +105,25 @@ fn inspect(build: &Path, wd: &Path) -> Result<Option<Request>> {
         total += data.len();
         ensure!(total <= 32 * 1024 * 1024, "辅助文件总量过大");
         let text = tool_output(&data);
-        hash.update(path.as_os_str().as_encoded_bytes());
+        hash.update(path.strip_prefix(build)?.as_os_str().as_encoded_bytes());
+        hash.update([0]);
         for m in DIRECTIVE.captures_iter(&text) {
             hash.update(m[0].as_bytes());
             match &m[1] {
                 "@input" => pending.push(local(build, m[2].trim())?),
-                "bibdata" => bibtex = true,
+                "bibdata" | "bibstyle" => {
+                    let is_data = &m[1] == "bibdata";
+                    bibtex |= is_data;
+                    for name in m[2].split(',') {
+                        let p = resolve(wd, name, if is_data { "bib" } else { "bst" })?;
+                        if p.is_file() {
+                            resources.insert(p);
+                        } else if is_data || name.contains(['/', '\\', ':']) {
+                            // Only a bare distribution style may remain unresolved.
+                            cacheable = false;
+                        }
+                    }
+                }
                 _ => {}
             }
         }
@@ -109,24 +140,34 @@ fn inspect(build: &Path, wd: &Path) -> Result<Option<Request>> {
             ensure!(!name.contains("://"), "文献处理仅支持本地文件");
             let p = std::path::absolute(wd.join(name))?;
             if p.is_file() {
-                resources.push(p)
+                resources.insert(p);
+            } else {
+                cacheable = false;
             }
         }
         "biber"
     } else {
         return Ok(None);
     };
+    hash.update(tool);
+    cacheable &= !resources.is_empty();
+    for file in &resources {
+        if reuse::resource(&mut hash, file).is_err() {
+            cacheable = false;
+        }
+    }
     Ok(Some(Request {
         tool,
         key: hash.finalize().into(),
         aux,
-        resources,
+        cacheable,
+        resources: resources.into_iter().collect(),
     }))
 }
 
 // BibTeX cannot reliably open Unicode names or names with spaces. Stage
 // rewritten copies of the aux graph and point them at ASCII aliases.
-fn prepare(request: &mut Request, build: &Path, wd: &Path, run: &Path) -> Result<()> {
+fn prepare(request: &Request, build: &Path, wd: &Path, run: &Path) -> Result<()> {
     let mut aliases = BTreeMap::<PathBuf, String>::new();
     for (path, text) in &request.aux {
         let target = run.join(path.strip_prefix(build)?);
@@ -146,14 +187,7 @@ fn prepare(request: &mut Request, build: &Path, wd: &Path, run: &Path) -> Result
                 if i > 0 {
                     next.push(',')
                 }
-                let name = raw.trim().trim_matches('"');
-                let mut p = std::path::absolute(wd.join(name))?;
-                if !p
-                    .extension()
-                    .is_some_and(|s| s.eq_ignore_ascii_case(suffix))
-                {
-                    p = std::path::absolute(wd.join(format!("{name}.{suffix}")))?;
-                }
+                let p = resolve(wd, raw, suffix)?;
                 if !p.is_file() {
                     next.push_str(raw);
                     continue;
@@ -163,7 +197,6 @@ fn prepare(request: &mut Request, build: &Path, wd: &Path, run: &Path) -> Result
                     let mut source = checked(&p, false)?;
                     let mut target = fs::File::create_new(run.join(format!("{alias}.{suffix}")))?;
                     std::io::copy(&mut source.file, &mut target)?;
-                    request.resources.push(p.clone());
                     aliases.insert(p.clone(), alias);
                 }
                 next.push_str(&aliases[&p]);
@@ -175,10 +208,13 @@ fn prepare(request: &mut Request, build: &Path, wd: &Path, run: &Path) -> Result
     Ok(())
 }
 
-fn bibliography(r: &mut Request, build: &Path, wd: &Path, stop: &StopSignal) -> Result<String> {
-    let exe = engine::Tools::detect()
-        .find(r.tool)
-        .with_context(|| format!("未找到文献处理工具 {}。", r.tool))?;
+fn bibliography(
+    r: &Request,
+    exe: &Path,
+    build: &Path,
+    wd: &Path,
+    stop: &StopSignal,
+) -> Result<String> {
     let mut cmd = Command::new(exe);
     let output = build.join("preview.bbl");
     let log = if r.tool == "bibtex" {
@@ -214,8 +250,11 @@ pub(super) fn run(
     build: &Path,
     cmd: &mut Command,
     stop: &StopSignal,
-) -> Result<String> {
+    home: Option<&Path>,
+) -> Result<(String, Option<reuse::Pending>)> {
     let wd = source.parent().unwrap();
+    let output = build.join("preview.bbl");
+    let mut pending = None;
     let mut key = None;
     let mut processed = HashSet::new();
     let mut previous = state(build)?;
@@ -245,20 +284,39 @@ pub(super) fn run(
         let next = state(build)?;
         let mut again = previous != next || RERUN.is_match(&pass_log);
         previous = next;
-        if let Some(mut r) = inspect(build, wd)? {
+        if let Some(r) = inspect(build, wd)? {
+            inputs.unresolved_bibliography |= !r.cacheable;
             let request = pass_log
                 .to_ascii_lowercase()
                 .contains(&format!("run {}", r.tool));
-            if Some(r.key) != key || request && !processed.contains(&r.key) {
+            let current = bytes(&output)
+                .ok()
+                .map(|data| (r.key, Sha256::digest(data)));
+            if key.is_none() || key != current || request && !processed.contains(&r.key) {
                 ensure!(pass < 4, "第 4 遍后文献依赖仍未稳定，请检查引用和配置。");
                 ensure!(!stop.load(Ordering::Acquire), "已停止编译");
-                let result = bibliography(&mut r, build, wd, stop)?;
-                log.push_str(&format!("{}\n{result}\n", r.tool));
+                let exe = engine::Tools::detect()
+                    .find(r.tool)
+                    .with_context(|| format!("未找到文献处理工具 {}。", r.tool))?;
+                let slot = home
+                    .filter(|_| r.cacheable)
+                    .and_then(|home| reuse::Slot::new(home, source, cmd, &r, &exe).ok());
+                // A fresh build directory has no bbl on pass one. Honor a
+                // persistent rerun request after LaTeX has read the restored file.
+                let reused = pass == 1 && slot.as_ref().is_some_and(|s| s.restore(&output).is_ok());
+                if reused {
+                    log.push_str(&format!("文献输入未改变，复用 {} 结果。\n", r.tool));
+                } else {
+                    let result = bibliography(&r, &exe, build, wd, stop)?;
+                    log.push_str(&format!("{}\n{result}\n", r.tool));
+                    processed.insert(r.key);
+                }
+                let data = bytes(&output)?;
+                key = Some((r.key, Sha256::digest(&data)));
+                pending = slot.filter(|_| !reused).map(|s| s.pending(&data));
                 for p in r.resources {
                     inputs.record(p)
                 }
-                key = Some(r.key);
-                processed.insert(r.key);
                 again = true;
             }
         }
@@ -267,7 +325,7 @@ pub(super) fn run(
             break;
         }
     }
-    Ok(log)
+    Ok((log, pending))
 }
 
 #[cfg(test)]
@@ -299,7 +357,27 @@ mod tests {
                 &main,
                 format!("\\documentclass{{article}}\n{body}\n\\end{{document}}"),
             )?;
-            let (pdf, log) = compile(&main, &StopSignal::default(), 2, "")?;
+            let home = folder.path().join("state");
+            let resource = if tool == "bibtex" {
+                root.join("文献.bib")
+            } else {
+                root.join("refs.bib")
+            };
+            let build = || -> Result<_> {
+                let mut inputs = latex::Inputs::scan(&root, &main, &fs::read_to_string(&main)?);
+                let result = compile_project(
+                    &main,
+                    &StopSignal::default(),
+                    2,
+                    "",
+                    &mut inputs,
+                    Some(&home),
+                )?;
+                assert!(inputs.contains(&resource));
+                assert!(!inputs.unresolved_bibliography);
+                Ok(result)
+            };
+            let (pdf, log) = build()?;
             let data = tool_output(&bytes(&pdf.file.with_extension("bbl"))?);
             assert!(data.contains("Trial"), "{data}");
             let last = tool_output(&bytes(&pdf.file.with_extension("log"))?);
@@ -312,6 +390,21 @@ mod tests {
             assert!(pdf.pages.len() >= 2);
             assert_eq!(fs::read_to_string(root.join("文献.bib"))?, entry);
             assert_eq!(fs::read_dir(&root)?.count(), 4);
+            fs::write(
+                root.join("chap/one.tex"),
+                r"\section{Text}\label{label} Revised paper \cite{work}.",
+            )?;
+            let (same, log) = build()?;
+            assert!(log.contains(&format!("复用 {tool} 结果")), "{log}");
+            assert!(!log.lines().any(|s| s == tool), "{log}");
+            assert_eq!(bytes(&same.file.with_extension("bbl"))?, data.as_bytes());
+            fs::write(&resource, entry.replace("Trial", "Castle"))?;
+            let (changed, log) = build()?;
+            assert_eq!(log.lines().filter(|&s| s == tool).count(), 1, "{log}");
+            assert!(!log.contains("复用"));
+            assert!(tool_output(&bytes(&changed.file.with_extension("bbl"))?).contains("Castle"));
+            fs::write(resource, entry)?;
+            fs::write(root.join("chap/one.tex"), r"Paper \cite{work}.")?;
         }
         Ok(())
     }

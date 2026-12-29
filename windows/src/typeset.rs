@@ -234,7 +234,7 @@ pub fn compile(
     custom: &str,
 ) -> Result<(Pdf, String)> {
     let mut inputs = latex::Inputs::scan(path.parent().unwrap(), path, &Document::load(path)?.text);
-    compile_project(path, stop, index, custom, &mut inputs)
+    compile_project(path, stop, index, custom, &mut inputs, None)
 }
 fn compile_project(
     path: &Path,
@@ -242,6 +242,7 @@ fn compile_project(
     index: usize,
     custom: &str,
     inputs: &mut latex::Inputs,
+    home: Option<&Path>,
 ) -> Result<(Pdf, String)> {
     let dir = tempfile::Builder::new().prefix("texeed-").tempdir()?;
     for input in inputs.files() {
@@ -259,13 +260,20 @@ fn compile_project(
     let engine = tools.resolve(index, custom)?;
     let (mut cmd, passes, file) = engine.command(path, dir.path())?;
     ensure!(!stop.load(Ordering::Acquire), "已停止编译");
-    let log = if passes == 1 {
-        execute(&mut cmd, stop, dir.path())?
+    let (log, bibliography) = if passes == 1 {
+        (execute(&mut cmd, stop, dir.path())?, None)
     } else {
-        passes::run(path, inputs, dir.path(), &mut cmd, stop)?
+        passes::run(path, inputs, dir.path(), &mut cmd, stop, home)?
     };
     ensure!(file.is_file(), "未生成 PDF");
-    Ok((analyze(file, dir, stop)?, log))
+    let pdf = analyze(file, dir, stop)?;
+    if let Some(pending) = bibliography
+        && !stop.load(Ordering::Acquire)
+    {
+        // A failed local cache write cannot invalidate a successful PDF.
+        let _ = pending.save();
+    }
+    Ok((pdf, log))
 }
 fn analyze(file: PathBuf, dir: TempDir, stop: &StopSignal) -> Result<Pdf> {
     static GENERATION: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -474,7 +482,14 @@ impl Workspace {
             let started = std::time::SystemTime::now();
             let cache = cache::Cache::new(&root, &path, engine, &custom)
                 .and_then(|store| Ok((store.before(&inputs)?, store)));
-            let mut result = compile_project(&path, &stop, engine, &custom, &mut inputs);
+            let mut result = compile_project(
+                &path,
+                &stop,
+                engine,
+                &custom,
+                &mut inputs,
+                Some(&storage::home()),
+            );
             if let Ok((pdf, log)) = &mut result
                 && let Err(e) = cache.and_then(|(before, store)| {
                     store.publish(pdf, &mut inputs, before, started, &stop)
@@ -598,7 +613,7 @@ pub(crate) fn cached_example(
     let started = std::time::SystemTime::now();
     let before = store.before(&inputs)?;
     let stop = StopSignal::default();
-    let (pdf, _) = compile_project(path, &stop, 0, "", &mut inputs)?;
+    let (pdf, _) = compile_project(path, &stop, 0, "", &mut inputs, None)?;
     store.publish(&pdf, &mut inputs, before, started, &stop)?;
     drop(pdf);
     let (pdf, restored, current) = store.load(source, &stop).context("缓存未加载")?;
