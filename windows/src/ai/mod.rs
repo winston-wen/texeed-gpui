@@ -351,16 +351,12 @@ impl Workspace {
             .turns(i)
             .iter()
             .enumerate()
-            .filter(|(_, t)| {
-                t["EndReason"] == "input-resuming"
-                    || (t["EndReason"].is_null()
-                        && t["Incomplete"] == true
-                        && t["AnsweredAt"].is_null())
-            })
+            .filter(|(_, t)| store::interrupted(t))
             .map(|(n, _)| n)
             .collect::<Vec<_>>();
         for n in interrupted {
             let t = &mut b.edit_turns(i)[n];
+            activity::interrupt(t);
             t["EndReason"] = json!("program");
             t["InputAttemptId"] = Value::Null;
             t["EndedAt"] = array(&t["InputReplies"])

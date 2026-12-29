@@ -310,10 +310,18 @@ impl Connection {
             let files = catalog.enabled();
             let (abort, cancel) = futures_channel::oneshot::channel();
             let (sender, receiver) = futures_channel::mpsc::unbounded();
-            owner.update_in(cx, |workspace, _, _| {
+            let sender = owner.update_in(cx, |workspace, _, _| {
                 let chat = workspace.ai.chats.get_mut(&i).unwrap();
                 chat.abort = Some(abort);
                 chat.live.clear();
+                let n = chat.pending.as_ref().unwrap().0;
+                let journal = workspace.ai.book.as_ref().unwrap().journal(i, n);
+                if round > 1
+                    && let Some(j) = &journal
+                {
+                    j.record(None)
+                }
+                transport::Stream::tracked(sender, journal)
             })?;
             let correcting = proof.correcting();
             let revisions = !waiting && editor.as_ref().is_some_and(|r| r.enabled());
@@ -1028,7 +1036,7 @@ impl Workspace {
         self.ai.tray = None;
         let (mut input, history) = budget::History::assemble(b, i, n);
         let editor = revision::runner::Runner::start(b, i, n, &mut input);
-        let allowed = grading::manifest(&b.turns(i)[..=n], &mut input);
+        let allowed = grading::manifest(&b.turns(i)[..=n], &mut input, conn.window);
         let catalog = Arc::new(Catalog::from_history(
             b.inherited(i).iter().chain(&b.turns(i)[..=n]),
             &b.header(i)[queue::KEY],

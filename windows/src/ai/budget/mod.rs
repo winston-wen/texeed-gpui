@@ -13,6 +13,9 @@ use summary::{Stage, summarize};
 use textual::{cost, record};
 type Status = futures_channel::mpsc::UnboundedSender<String>;
 const MEMORY: &str = "gpuiContextMemory";
+pub(super) fn grading_budget(window: Option<u64>) -> usize {
+    (Budget::new(window).limit / 4).clamp(1024, 24000)
+}
 pub(super) fn inline_budget(window: Option<u64>, input: &[Value]) -> usize {
     (Budget::new(window).limit / 2).saturating_sub(estimate(&record(input)))
 }

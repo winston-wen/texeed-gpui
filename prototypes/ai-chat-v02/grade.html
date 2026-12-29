@@ -63,6 +63,17 @@ $('#practice').oninput=e=>{
 $('#open').onclick=()=>{data.locked=false;render();$('#sum').focus()}
 $('#grade').onclick=()=>{
  const {sum,odd}=data.values
+ // Match the default model window and UTF-16 budget used by the conversation.
+ const limit=Math.min(24000,Math.max(1024,Math.floor(128000*.75/4)))
+ const snapshot=JSON.stringify({turn:'1',submission:String(data.log.length+2),question:'请出两道练习题。',answer:'2 + 2 = {{text:sum}} {{checkbox:odd:3 是奇数}}',values:{'text:sum':sum,'checkbox:odd':String(odd)},attachments:[]})
+ const reserve=JSON.stringify({unavailable:['1']}).length+120
+ if(snapshot.length+1+reserve+'可供判题的最近表单快照。这是历史资料，当前消息中更新的提交优先。资料不完整时不要猜测。\n'.length>limit){
+   data.locked=true
+   data.marks={}
+   data.log.push({question:'请批改',answer:'源题超出预算或不可用，请缩小范围。',values:{...data.values}})
+   render()
+   return
+ }
  data.marks={
   sum:sum.trim()==='4'?{symbol:'✓',note:'正确'}:sum.trim()?{symbol:'✕',note:'试着把两对物品放在一起。'}:{symbol:'?',note:'尚未填写'},
   odd:odd?{symbol:'✓',note:'3 是奇数。'}:{symbol:'✕',note:'3 除以 2 的余数是 1。'}

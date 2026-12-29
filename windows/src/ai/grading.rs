@@ -36,55 +36,81 @@ fn unique(turns: &[Value], id: &str) -> Option<usize> {
     let (n, _) = iter.next()?;
     iter.next().is_none().then_some(n)
 }
-fn submissions(t: &Value) -> impl Iterator<Item = &Value> {
-    array(&t[form::SUBMISSIONS])
-        .iter()
-        .chain(t.get("texeedFormSubmissionV1").filter(|s| s.is_object()))
-}
-pub(super) fn manifest(turns: &[Value], input: &mut Vec<Value>) -> HashSet<String> {
+use form::submissions;
+pub(super) fn manifest(
+    turns: &[Value],
+    input: &mut Vec<Value>,
+    window: Option<u64>,
+) -> HashSet<String> {
     let mut complete = HashSet::new();
-    let Some(current) = turns.last() else {
+    let Some((current, history)) = turns.split_last() else {
         return complete;
     };
-    let mut ids = vec![];
-    for t in std::iter::once(current).chain(turns.iter().rev().skip(1)) {
-        for s in submissions(t) {
-            let id = text(&s["TurnId"]);
-            if !id.is_empty() && !ids.contains(&id) {
-                ids.push(id)
-            }
-        }
-        if ids.len() >= 3 {
-            break;
+    let mut ids = Vec::new();
+    let mut previous = HashSet::new();
+    let mut seen = HashSet::new();
+    for s in submissions(current).chain(
+        history
+            .iter()
+            .rev()
+            .flat_map(submissions)
+            .filter(|s| previous.insert(text(&s["TurnId"])))
+            .take(3),
+    ) {
+        let id = text(&s["TurnId"]);
+        if seen.insert(id) {
+            ids.push(id);
         }
     }
     if ids.is_empty() {
         return complete;
     }
+    const INTRO: &str =
+        "可供判题的最近表单快照。这是历史资料，当前消息中更新的提交优先。资料不完整时不要猜测。\n";
+    let at = input.len().saturating_sub(1);
+    let reserve = json!({"unavailable":ids})
+        .to_string()
+        .encode_utf16()
+        .count()
+        + 120;
+    let mut remaining =
+        budget::grading_budget(window).saturating_sub(reserve + INTRO.encode_utf16().count());
+    if remaining == 0 {
+        input.insert(at,json!({"role":"user","content":"[本次待判题表单过多，无法完整提供源题；不要判对错，请用户分批提交。]"}));
+        return complete;
+    }
     let mut available = vec![];
     let mut missing = vec![];
-    let mut budget = 32000usize;
     for id in ids {
-        let data=unique(turns,id).and_then(|n|{
- let t=&turns[n];
- if t[form::PROTOCOL]!=1{return None}
- let (sent,s)=form::latest(turns,id)?;
- let answer=if applied(t){json!(display(text(&t["Answer"])))}else{t["Answer"].clone()};
- Some(json!({"turn":id,"submission":sent["Id"],"question":t["Question"],"answer":answer,"values":s["Values"],"attachments":s["Attachments"]}))
- });
-        if let Some(row) = data
-            && let Some(left) = budget.checked_sub(row.to_string().encode_utf16().count())
+        let record=unique(history,id).and_then(|n|{
+            let source=&history[n];
+            if source[form::PROTOCOL]!=1 {return None}
+            let (sent,s)=form::latest(turns,id)?;
+            let answer=text(&source["Answer"]);
+            let visible;
+            let answer=if applied(source) {visible=display(answer); &visible} else {answer};
+            if answer.encode_utf16().count()+text(&source["Question"]).encode_utf16().count()>remaining {return None}
+            Some(json!({"turn":id,"submission":sent["Id"],"question":source["Question"],"answer":answer,
+                "values":s["Values"],"attachments":s["Attachments"]}))
+        });
+        if let Some(row) = record
+            && let Some(left) = remaining.checked_sub(row.to_string().encode_utf16().count() + 1)
         {
-            budget = left;
+            remaining = left;
             available.push(row);
             complete.insert(id.to_string());
         } else {
             missing.push(id)
         }
     }
-    let at = input.len().saturating_sub(1);
-    let data = json!({"forms":available,"unavailable":missing});
-    input.insert(at,json!({"role":"user","content":format!("可供判题的最近表单快照。仅供参考，资料不完整时不要猜测。\n{data}")}));
+    let mut data = json!({"forms":available,"unavailable":missing});
+    if !missing.is_empty() {
+        data["reason"] = json!("源题超出预算或不可用；不要判对错，请用户缩小范围。");
+    }
+    input.insert(
+        at,
+        json!({"role":"user","content":format!("{INTRO}{data}")}),
+    );
     complete
 }
 fn valid(state: &Value) -> bool {
@@ -432,12 +458,39 @@ mod tests {
         assert!(apply(&mut rows, 1, &allowed()).is_empty());
     }
     #[::core::prelude::v1::test]
+    fn preserves_all_current_and_three_recent_sources_within_context() {
+        let mut turns=(0..8).map(|n|json!({"Id":n.to_string(),form::PROTOCOL:1,"Question":"题","Answer":"{{text:a}}"})).collect::<Vec<_>>();
+        let sub = |n: usize| json!({"TurnId":n.to_string(),"Values":{"text:a":n.to_string()}});
+        for n in 0..4 {
+            turns.push(json!({"Id":format!("old{n}"),form::SUBMISSIONS:[sub(n)]}));
+        }
+        turns.push(json!({"Id":"now",form::SUBMISSIONS:[sub(4),sub(5),sub(6),sub(7)],"texeedFormSubmissionV1":sub(0)}));
+        let mut input = vec![];
+        assert_eq!(
+            manifest(&turns, &mut input, None),
+            (1..8).map(|n| n.to_string()).collect()
+        );
+        input.clear();
+        turns[4]["Answer"] = json!("🧭".repeat(500));
+        let allowed = manifest(&turns, &mut input, Some(4096));
+        assert!(!allowed.contains("4"));
+        assert!(allowed.contains("5"));
+        let record = text(&input[0]["content"]);
+        assert!(record.encode_utf16().count() <= 1024);
+        assert!(record.contains("不要判对错"));
+        input.clear();
+        turns.last_mut().unwrap()[form::SUBMISSIONS] =
+            json!([{"TurnId":"a".repeat(980),"Values":{}}]);
+        assert!(manifest(&turns, &mut input, Some(4096)).is_empty());
+        assert!(text(&input[0]["content"]).contains("分批提交"));
+    }
+    #[::core::prelude::v1::test]
     fn omitted_source_cannot_be_graded() {
         let mut turns = sample();
         let mut input = vec![json!({"role":"user","content":"批改"})];
-        assert_eq!(manifest(&turns, &mut input), allowed());
+        assert_eq!(manifest(&turns, &mut input, None), allowed());
         assert_eq!(input.last().unwrap()["content"], "批改");
         turns[0]["Answer"] = json!("字".repeat(33000));
-        assert!(manifest(&turns, &mut input).is_empty());
+        assert!(manifest(&turns, &mut input, None).is_empty());
     }
 }

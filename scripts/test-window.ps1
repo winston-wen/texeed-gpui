@@ -632,6 +632,7 @@ function Send-ChatText([string]$Text){
     foreach($ch in $Text.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
     Start-Sleep -Milliseconds 380
 }
+$simulateCrash=$Scene -eq 'stream' -and $Probe -eq 'crash' -and !$Restore
 $gateway=$null
 
 try{
@@ -3116,7 +3117,25 @@ try{
         Start-Sleep -Milliseconds 2800
         Save-Frame completed
     }
-    if($Scene -eq 'stream' -and !$Restore){
+    if($Scene -eq 'stream' -and $Probe -eq 'crash'){
+        if(!$Restore){
+            Send-WindowClick 422 20
+            Send-WindowClick 418 57
+            Send-ChatText 'checkpoint'
+            Send-WindowClick 1160 735
+            Send-WindowClick 424 668
+            Send-ChatText 'unsent'
+            Start-Sleep -Milliseconds 1750
+            Save-Frame checkpoint
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state journal
+            if($LASTEXITCODE -or $proc.HasExited -or $proc.Path -ne $exe){throw 'Expected isolated application with two saved chunks'}
+        }else{
+            Send-WindowClick 422 20
+            Save-Frame recent
+            Send-WindowClick 426 117
+            Save-Frame recovered
+        }
+    }elseif($Scene -eq 'stream' -and !$Restore){
         Send-WindowClick 422 20
         Send-WindowClick 418 57
         Send-ChatText 'stream'
@@ -3767,6 +3786,7 @@ try{
 
     if($frameRequest){$frameRequest.Dispose()}
     $env:TEXEED_GPUI_CAPTURE_ID=$previousCaptureId
+    if($simulateCrash -and $proc -and !$proc.HasExited -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
@@ -3778,6 +3798,12 @@ try{
     }
     [void][WindowCheck]::SetThreadDpiAwarenessContext($old)
     Get-Content "$fixture/errors.txt" -Tail 16 -ErrorAction SilentlyContinue
+}
+if($simulateCrash){
+    & $PSCommandPath -Scene stream -WaitMs 1500 -Restore $state -LightTheme:$LightTheme -Probe crash
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state crash
+    if($LASTEXITCODE){throw 'Checkpoint recovery failed'}
+    return
 }
 if($proc.ExitCode -ne 0){throw "TeXeed exited $($proc.ExitCode)"}
 if($Scene -eq 'instant'){

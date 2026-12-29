@@ -34,12 +34,17 @@ footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;ve
 <section><aside>本地模拟断线与过载，可随时停止，输入内容保存在浏览器中。</aside><button type="submit">发送</button></section></form></footer>
 <script type="module">
 const $=s=>document.querySelector(s), key='texeed-retry-demo-v1';
-const inspect=location.hash==='#inspect', sample={sent:Date.now(),question:'怎样合并这两段路程？',answer:'第一段',running:true,rich:true,status:'正在生成回答'};
-const state=inspect?{draft:'',turns:[sample]}:JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
+const interrupted=location.hash==='#interrupted';
+const inspect=interrupted||location.hash==='#inspect', sample={sent:Date.now(),question:'怎样合并这两段路程？',answer:'第一段',running:true,rich:true,status:'正在生成回答'};
+if(interrupted)Object.assign(sample,{answer:'断点之前的正文。后续片段也在。',rich:false});
+const state=inspect?{draft:interrupted?'unsent':'',turns:[sample]}:JSON.parse(localStorage.getItem(key)||'null')??{draft:'从刚才的步骤继续。',turns:[]};
 const save=()=>!inspect&&localStorage.setItem(key,JSON.stringify(state));
 const main=$('main'),draft=$('textarea'),send=$('button[type=submit]');
-let busy=inspect,timer;
-if(!inspect&&state.turns.at(-1)?.running)Object.assign(state.turns.at(-1),{running:false,status:'程序中止',failed:true});
+let busy=inspect&&!interrupted,timer,checkpoint;
+if(!busy&&state.turns.at(-1)?.running){
+  const last=state.turns.at(-1);
+  Object.assign(last,{ended:last.sent,running:false,status:'程序中止',failed:true});
+}
 function node(tag,text,cls=''){
   const n=document.createElement(tag);n.textContent=text;n.className=cls;main.append(n);return n
 }
@@ -49,8 +54,13 @@ function stamp(time){
   const t=new Date(time),local=new Date(time-t.getTimezoneOffset()*60000).toISOString(),zone=-t.getTimezoneOffset()/60;
   return local.slice(0,10)+' ('+(zone>=0?'+':'')+zone+') '+local.slice(11,19);
 }
-function render(){
-  save();main.replaceChildren();
+function render(changed=false){
+  if(changed){
+    checkpoint??=setTimeout(()=>{checkpoint=null;save()},500);
+  }else{
+    clearTimeout(checkpoint);checkpoint=null;save();
+  }
+  main.replaceChildren();
   state.turns.forEach((turn,index)=>{
     const prompt=node('p',turn.question,'question');
     node('aside',stamp(turn.sent)+' 发送');
@@ -86,7 +96,7 @@ function run(question){
   const steps=[[650,'网络连接中断，1 秒后重试 · 第 1 次'],[1000,'服务暂时不可用，2 秒后重试 · 第 2 次'],[1000,'服务暂时不可用，1 秒后重试 · 第 2 次'],[1000,'正在生成回答','第一段'],[3200,'','总路程为 50 米。']];
   function tick(){
     const [delay,status,text]=steps.shift();
-    timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else{busy=turn.running=false;turn.ended=Date.now()}render()},delay);
+    timer=setTimeout(()=>{turn.status=status;turn.answer+=text||'';if(steps.length)tick();else{busy=turn.running=false;turn.ended=Date.now()}render(turn.running&&!!text)},delay);
   }
   tick();
 }

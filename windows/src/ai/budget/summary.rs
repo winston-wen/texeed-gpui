@@ -41,6 +41,7 @@ async fn part(
         "input":[{"role":"user","content":format!("{}，第 {}/{total} 段，按原顺序整理。\n\n待合并记录：\n{data}",stage.role(),n+1)}]
     }))?;
     let (tx, mut rx) = futures_channel::mpsc::unbounded();
+    let tx = transport::Stream::from(tx);
     let future = async {
         let result = transport::retry(conn, &body, &tx, false).await;
         drop(tx);

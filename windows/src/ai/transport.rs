@@ -11,7 +11,36 @@ pub(super) enum Progress {
     Delta(String),
     Reset,
 }
-pub(super) type Stream = UnboundedSender<Progress>;
+pub(super) struct Stream {
+    sender: UnboundedSender<Progress>,
+    journal: Option<store::Journal>,
+}
+impl From<UnboundedSender<Progress>> for Stream {
+    fn from(sender: UnboundedSender<Progress>) -> Self {
+        Self {
+            sender,
+            journal: None,
+        }
+    }
+}
+impl Stream {
+    pub(super) fn tracked(
+        sender: UnboundedSender<Progress>,
+        journal: Option<store::Journal>,
+    ) -> Self {
+        Self { sender, journal }
+    }
+    fn send(&self, p: Progress) {
+        if let Some(j) = &self.journal {
+            match &p {
+                Progress::Reset => j.record(None),
+                Progress::Delta(s) => j.record(Some(s)),
+                Progress::Status(_) => (),
+            }
+        }
+        let _ = self.sender.unbounded_send(p);
+    }
+}
 const MAX_EVENT: usize = 8_000_000;
 const MAX_TEXT: usize = 200_000;
 
@@ -60,7 +89,7 @@ fn delay(attempt: u32) -> u64 {
     (1u64 << attempt.min(5)).min(30)
 }
 fn status(out: &Stream, s: impl Into<String>) {
-    let _ = out.unbounded_send(Progress::Status(s.into()));
+    out.send(Progress::Status(s.into()));
 }
 
 #[derive(Default)]
@@ -121,7 +150,7 @@ impl Decoder {
                 }
                 self.units += delta.encode_utf16().count();
                 ensure!(self.units <= MAX_TEXT, "AI 回答超过 20 万字符。");
-                let _ = out.unbounded_send(Progress::Delta(delta.to_owned()));
+                out.send(Progress::Delta(delta.to_owned()));
             }
             "response.output_item.done" => {
                 if let Some(n) = v["output_index"].as_u64() {
@@ -253,7 +282,7 @@ pub(super) async fn retry(
         }
         let seconds = delay(attempt);
         attempt = attempt.saturating_add(1);
-        let _ = out.unbounded_send(Progress::Reset);
+        out.send(Progress::Reset);
         for left in (1..=seconds).rev() {
             status(out, format!("{reason}，{left} 秒后重试 · 第 {attempt} 次"));
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -274,7 +303,17 @@ pub(super) fn run(
         .enable_all()
         .build()?;
     rt.block_on(async {
-        let work = Box::pin(retry(connection, &body, &out, guidance));
+        let work = Box::pin(async {
+            let request = Box::pin(retry(connection, &body, &out, guidance));
+            if let Some(journal) = &out.journal {
+                match select(request, Box::pin(journal.save_changes())).await {
+                    Either::Left((v, _)) => v,
+                    Either::Right(((), request)) => request.await,
+                }
+            } else {
+                request.await
+            }
+        });
         match select(cancel, work).await {
             Either::Left(_) => anyhow::bail!("任务已结束"),
             Either::Right((v, _)) => v,
@@ -291,7 +330,7 @@ pub(super) fn bounded(connection: &send::Connection, payload: Value) -> Result<V
     rt.block_on(async {
         tokio::time::timeout(
             Duration::from_secs(120),
-            retry(connection, &body, &out, false),
+            retry(connection, &body, &out.into(), false),
         )
         .await
         .context("AI 修正行内公式超时。")?
@@ -304,6 +343,7 @@ mod tests {
     #[::core::prelude::v1::test]
     fn fragmented_multiline_utf8_and_done_items() -> Result<()> {
         let (tx, mut rx) = futures_channel::mpsc::unbounded();
+        let tx = Stream::from(tx);
         let mut decoder = Decoder::default();
         let bytes = ": ping\r\ndata: {\"type\":\"response.output_text.delta\",\r\ndata: \"delta\":\"行🧭\"}\r\n\r\ndata: {\"type\":\"response.output_item.done\",\"output_index\":0,\"item\":{\"type\":\"message\",\"id\":\"msg\"}}\n\ndata: {\"type\":\"response.output_item.done\",\"output_index\":1,\"item\":{\"type\":\"function_call\",\"call_id\":\"one\"}}\n\ndata: {\"type\":\"response.completed\",\"response\":{\"output\":[{\"type\":\"function_call\",\"call_id\":\"one\",\"arguments\":\"{}\"}]}}\n\n";
         let mut result = None;

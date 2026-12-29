@@ -244,6 +244,13 @@ if (action==='serve'){
             res.on('close',()=>clearInterval(tick));
             return;
         }
+        if(request.input[0].content==='checkpoint'){
+            res.writeHead(200,{'Content-Type':'text/event-stream'});
+            const send=delta=>res.write('data: '+JSON.stringify({type:'response.output_text.delta',delta})+'\n\n');
+            send('断点之前的正文。');
+            setTimeout(()=>send('后续片段也在。'),720);
+            return;
+        }
         if(request.input[0].content==='stream'){
             appendFileSync(join(state,'events.log'),Date.now()+' request-'+turn+'\n');
             const event=e=>res.write('data: '+JSON.stringify(e)+'\r\n\r\n');
@@ -328,6 +335,7 @@ if (action==='serve'){
     const row=db.prepare('SELECT body,digest FROM transcripts WHERE id=?').get(book.ActiveConversationId);
     assert.equal(row.digest,createHash('sha256').update(row.body).digest('hex').toUpperCase());
     const {Turns}=JSON.parse(row.body);
+    const journal=['crash','journal'].includes(action)?db.prepare('SELECT * FROM gpui_stream').all():null;
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
     if(action==='mention'||action==='mention-sent'){
         const file='@"notes folder/lesson.txt"',folder='@"notes folder/"';
@@ -877,6 +885,26 @@ if (action==='serve'){
         assert.equal(Turns[0].gpuiInterruptedText,undefined);
         assert.equal(Turns[0].gpuiResponseId,undefined);
         console.log('Verified streamed final answer and single committed segment.');
+        process.exit(0);
+    }
+    if(action==='crash'||action==='journal'){
+        assert.equal(requests.length,1);
+        assert.equal(Turns.length,1);
+        const t=Turns[0], saved=journal;
+        assert.equal(t.Question,'checkpoint');
+        assert.equal(t.Answer,'');
+        assert.equal(header.Draft,'unsent');
+        const body='断点之前的正文。后续片段也在。';
+        if(action==='journal'){
+            assert.deepEqual(saved.map(s=>[s.id,s.turn,s.response,s.body]),[[header.Id,t.Id,t.gpuiResponseId,body]]);
+            assert.equal(t.gpuiInterruptedText,undefined);
+        }else{
+            assert.equal(t.EndReason,'program');
+            assert.equal(t.Incomplete,true);
+            assert.equal(t.gpuiInterruptedText,body);
+            assert.equal(saved.length,0);
+        }
+        console.log('Verified partial stream, draft and single request at '+action);
         process.exit(0);
     }
     if(action==='stream'){

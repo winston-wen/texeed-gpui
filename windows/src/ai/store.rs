@@ -1,6 +1,8 @@
 //! Retain the original notebook schema. Header changes never materialize closed transcripts.
+mod checkpoint;
 use super::form::{array, text};
 use anyhow::{Context, Result, ensure};
+pub(crate) use checkpoint::{Journal, interrupted};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
@@ -205,6 +207,7 @@ impl Book {
                 "会话已不存在。"
             );
             let id = self.id(idx);
+            checkpoint::clear(&tx, id)?;
             tx.execute("DELETE FROM transcripts WHERE id=?", [id])?;
             tx.execute(
                 "DELETE FROM changed_quotes WHERE owner=? OR citing=?",
@@ -272,13 +275,14 @@ impl Book {
             [self.id(i)],
             |r| r.get(0),
         )?;
-        let body: Value = serde_json::from_str(&raw)?;
+        let mut body: Value = serde_json::from_str(&raw)?;
         ensure!(
             body["Turns"]
                 .as_array()
                 .is_some_and(|a| a.iter().all(Value::is_object)),
             "会话正文损坏"
         );
+        checkpoint::restore(&db, self.id(i), &mut body)?;
         self.loaded.insert(i, body);
         Ok(())
     }
@@ -383,6 +387,7 @@ impl Book {
         );
         for i in self.changed.clone() {
             self.summarize(i);
+            checkpoint::sync(&db, self.id(i), self.turns(i))?;
             let raw = serde_json::to_string(&self.loaded[&i])?;
             use std::fmt::Write;
             let mut digest = String::with_capacity(64);
