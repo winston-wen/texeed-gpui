@@ -2,7 +2,7 @@
 //! typed into the editor can never grant access to another file on its own.
 use super::*;
 
-const TOKEN: &str = "__texeed_mention_token_v1";
+pub(super) const TOKEN: &str = "__texeed_mention_token_v1";
 fn prefix(c: char) -> bool {
     c.is_whitespace() || matches!(c, '(' | '[')
 }

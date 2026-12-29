@@ -77,6 +77,7 @@ impl Book {
                             .unwrap_or(json!([]));
                         ensure!(body[k].is_array(), "旧会话正文格式有误");
                     }
+                    super::attachments::compat::body(&mut body);
                     b.add(header, body)?;
                 }
                 for (k, val) in v.as_object().unwrap() {
@@ -98,6 +99,7 @@ impl Book {
             "会话索引缺失或重复"
         );
         for row in b.catalog["Conversations"].as_array_mut().unwrap() {
+            super::attachments::compat::header(&mut row["Header"]);
             super::context::separate_pending(&mut row["Header"]);
         }
         Ok(b)
@@ -283,6 +285,7 @@ impl Book {
             "会话正文损坏"
         );
         checkpoint::restore(&db, self.id(i), &mut body)?;
+        super::attachments::compat::body(&mut body);
         self.loaded.insert(i, body);
         Ok(())
     }

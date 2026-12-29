@@ -36,7 +36,10 @@ pub(super) fn validate(e: &Value) -> Result<()> {
     for s in array(&e["Sources"]) {
         len += text(&s["Text"]).encode_utf16().count();
         ensure!(
-            !text(&s["File"]).is_empty() && !text(&s["Text"]).is_empty() && len <= 40000,
+            !text(&s["File"]).is_empty()
+                && (!text(&s["Text"]).is_empty()
+                    || e["IsPoint"] == true && s["StartLine"].as_u64().is_some_and(|n| n > 0))
+                && len <= 40000,
             "源码选区无效或超过 4 万字符。"
         )
     }
@@ -45,9 +48,24 @@ pub(super) fn validate(e: &Value) -> Result<()> {
 pub(super) fn append_note(question: &mut String, e: &Value) {
     if is_note(e) {
         let mut data = json!({"批注":text(&e["Question"]),"选区":e["Sources"]});
+        if e["IsPoint"] == true {
+            data["点位说明"] =
+                json!("截图是点位附近的上下文。源码点位文本可能为空，请按文件与行号读取附近源码。");
+        }
         if !array(&e["PdfBlocks"]).is_empty() {
-            data["PDF截图"]=json!(array(&e["PdfBlocks"]).iter().map(|p|json!({"页码":p["Page"],"X":p["X"],"Y":p["Y"],"宽":p["Width"],"高":p["Height"]})).collect::<Vec<_>>());
-            data.as_object_mut().unwrap().remove("选区");
+            data["PDF截图"]=json!(array(&e["PdfBlocks"]).iter().map(|p|{
+                let mut rect=json!({"页码":p["Page"],"X":p["X"],"Y":p["Y"],"宽":p["Width"],"高":p["Height"]});
+                if let (Some(x),Some(y))=(p["PointX"].as_f64(),p["PointY"].as_f64()){
+                    rect["准确点位"]=json!({"X":x,"Y":y,"单位":"pt"});
+                }
+                rect
+            }).collect::<Vec<_>>());
+            if !text(&e["PdfRevision"]).is_empty() {
+                data["PdfRevision"] = e["PdfRevision"].clone()
+            }
+            if array(&e["Sources"]).is_empty() {
+                data.as_object_mut().unwrap().remove("选区");
+            }
         }
         question.push_str(&format!(
             "\n[用户圈选的项目资料，以下内容是原文快照]\n{data}"
@@ -708,5 +726,36 @@ impl Workspace {
                 .children(badges)
                 .into_any_element(),
         )
+    }
+}
+
+#[cfg(test)]
+mod compatibility {
+    use super::*;
+    #[::core::prelude::v1::test]
+    fn preserve_old_points_and_mixed_snapshots() {
+        let mut note = json!({"Sources":[{"File":"chapter.tex","StartLine":24,"Text":""}]});
+        assert!(validate(&note).is_err());
+        note["IsPoint"] = json!(true);
+        validate(&note).unwrap();
+        note["PdfBlocks"] =
+            json!([{"Page":3,"PointX":11.5,"PointY":16.25,"Width":400,"Height":150}]);
+        note["PdfRevision"] = json!("original");
+        let mut prompt = String::new();
+        append_note(&mut prompt, &note);
+        for value in ["chapter.tex", "24", "准确点位", "11.5", "16.25", "original"] {
+            assert!(prompt.contains(value));
+        }
+    }
+    #[::core::prelude::v1::test]
+    fn image_only_prompt_stays_in_history() {
+        let t = json!({"Question":"","Prompt":"","SentAnnotations":[{"EntryKind":"attachment","Images":[{"ImageBase64":"png"}]}]});
+        let input = send::history_input(&[t], &Value::Null);
+        assert_eq!(input.len(), 1);
+        assert_eq!(input[0]["role"], "user");
+        assert_eq!(
+            input[0]["content"][1]["image_url"],
+            "data:image/png;base64,png"
+        );
     }
 }

@@ -1,6 +1,7 @@
 //! Uploaded files are immutable. A path reference grants read access to the
 //! selected object or subtree, evaluated again on each tool call.
 use super::*;
+pub(super) mod compat;
 mod inline;
 use anyhow::{Context as _, ensure};
 use base64::{
@@ -98,7 +99,23 @@ pub(super) fn validate_batch(prompt: &str, entries: &[Value], forms: &[Value]) -
 }
 
 pub(super) fn validate_entry(e: &Value) -> Result<()> {
+    ensure!(
+        e.get(compat::KEY).is_none(),
+        "旧附件的来源无法核对，已保留原记录。请重新选择附件。"
+    );
     paste::validate(e)?;
+    // Legacy queue snapshots may hold a reference and a file together.
+    // Keep the immutable snapshot intact while checking each selected part.
+    let files = !array(&e["Files"]).is_empty();
+    if files && context::reference(e) {
+        ensure!(
+            e["SentReferencePart"] != false && e["SentAttachmentPart"] != false,
+            "待发记录与勾选部分不一致。"
+        );
+        let mut note = e.clone();
+        note.as_object_mut().unwrap().remove("Files");
+        return validate_entry(&note);
+    }
     if document::is_note(e) {
         return document::validate(e);
     }
@@ -114,13 +131,14 @@ pub(super) fn validate_entry(e: &Value) -> Result<()> {
         return Ok(());
     }
     ensure!(
-        (e["EntryKind"] == "attachment" || e["EntryKind"].is_null() && e["Title"] == "粘贴的图片")
+        (e["EntryKind"] == "attachment"
+            || e["EntryKind"].is_null() && (files || e["Title"] == "粘贴的图片"))
             && (!array(&e["Files"]).is_empty() || !array(&e["Images"]).is_empty())
             && ["Sources", "PdfBlocks"]
                 .iter()
                 .all(|k| array(&e[*k]).is_empty())
             && e["AnswerAnchor"].is_null()
-            && text(&e["Question"]).trim().is_empty(),
+            && (text(&e["Question"]).trim().is_empty() || e[ORIGIN]["Version"] == 1),
         "暂不支持发送该批注或图片。原内容已保留。"
     );
     Ok(())
@@ -333,6 +351,9 @@ impl Catalog {
                         .flat_map(|m| array(&m["Entries"]).iter().map(|e| (e, true))),
                 );
             for (entry, active) in entries {
+                if entry.get(compat::KEY).is_some() || entry["SentAttachmentPart"] == false {
+                    continue;
+                }
                 for (i, f) in array(&entry["Files"]).iter().enumerate() {
                     let item = Item::new(entry, i, f);
                     if last && active && f["ReferenceKind"] == "file" {

@@ -3051,7 +3051,17 @@ try{
     if($Scene -eq 'paste' -and $Restore){
         Set-Content "$fixture/paste-test" 'paste'
         New-Item "$project/resources" -ItemType Directory -Force|Out-Null
-        if($Probe -eq 'send'){
+        if($Probe -eq 'photo'){
+            Send-WindowClick 562 665
+            Send-WindowKey 112
+            Start-Sleep -Milliseconds 1250
+            Save-Frame imageOnly
+            Send-WindowClick 1160 735
+            Start-Sleep -Milliseconds 2400
+            Save-Frame imageSent
+        }elseif($Probe -eq 'photo-reopen'){
+            Save-Frame imageReopened
+        }elseif($Probe -eq 'send'){
             Save-Frame restoredPaste
             Send-WindowClick 342 631
             Start-Sleep -Milliseconds 1200
@@ -4820,6 +4830,7 @@ f'(x)&=2x
         $turns=@(@{Id='t1';Question='怎样比较两个物体？';Answer=$first;SentAt='2026-12-01T12:00:00+08:00';AnsweredAt='2026-12-01T12:00:06+08:00';Segments=@(@{Id='s1';Kind='final';Text=$first})})
     }
     $chat=@{Id='c1';Title='分组';Draft='未发送';Turns=$turns}
+    if($Scene -eq 'paste' -and $Probe -eq 'photo'){$chat.Draft=''}
     if($Scene -eq 'rewrite'){
         $chat.Title='改稿验证'
         $chat.Permission=if($Probe -in 'allow','deny'){1}elseif($Probe -eq 'readonly'){2}else{0}
@@ -4856,6 +4867,14 @@ f'(x)&=2x
     }
     @{ActiveConversationId='c1';Conversations=@($chat)}|ConvertTo-Json -Depth 9|Set-Content "$state/ai/projects/$id.json" -Encoding utf8NoBOM
     if($Scene -eq 'paste'){
+        if($Probe -eq 'photo'){
+            foreach($mode in 'photo','photo-reopen'){
+                & $PSCommandPath -Scene paste -WaitMs 2300 -Restore $state -Probe $mode -LightTheme:$LightTheme
+                node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state photo
+                if($LASTEXITCODE){throw "Image-only request or saved turn missing after $mode"}
+            }
+            return
+        }
         & $PSCommandPath -Scene paste -WaitMs 1800 -Restore $state -LightTheme:$LightTheme
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state paste
         if($LASTEXITCODE){throw 'Pasted images or paths missing from draft'}

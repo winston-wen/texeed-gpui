@@ -1,0 +1,51 @@
+// Headless, offline Edge. No user clipboard or existing IndexedDB profile.
+const assert = require('node:assert/strict');
+const {dirname, resolve} = require('node:path');
+const {pathToFileURL} = require('node:url');
+const {mkdirSync}=require('node:fs');
+const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(process.execPath)]}));
+
+(async()=>{
+    const out=resolve(__dirname,'../artifacts/checks/photo-prototype');
+    mkdirSync(out,{recursive:true});
+    const browser=await chromium.launch({channel:'msedge',headless:true});
+    try {
+        for(const colorScheme of ['dark','light']){
+            const context=await browser.newContext({offline:true,colorScheme,viewport:{width:940,height:810}});
+            const page=await context.newPage();
+            page.setDefaultTimeout(8000);
+            page.on('pageerror',e=>console.error(e));
+            await page.goto(pathToFileURL(resolve(__dirname,'../prototypes/ai-chat-v02/paste.html')).href);
+            await page.waitForFunction(()=>ready);
+            const image=await page.evaluate(async()=>{
+                const canvas = document.createElement('canvas');
+                canvas.width=280;canvas.height=126;
+                const c=canvas.getContext('2d');
+                c.fillStyle='#3173cf';c.fillRect(0,0,280,126);
+                c.fillStyle='white';c.fillRect(12,55,256,16);
+                const blob=await new Promise(done=>canvas.toBlob(done));
+                const clipboardData=new DataTransfer();
+                clipboardData.items.add(new File([blob],'photo.png',{type:'image/png'}));
+                for(let n=0;n<2;n++)await paste({target:$('#message'),clipboardData,preventDefault(){}});
+                return state.entries[0].images[0];
+            });
+            await page.locator('#bar button').nth(1).click();
+            await page.locator('#list input').last().uncheck();
+            await page.locator('#send').click();
+            await page.waitForSelector('#answers img');
+            await page.reload();
+            await page.waitForSelector('#answers img');
+            const saved=await page.evaluate(()=>state);
+            assert.equal(saved.entries.length,1);
+            assert.equal(saved.entries[0].selected,false);
+            assert.equal(saved.turns.length,1);
+            assert.equal(saved.turns[0].entries.length,1);
+            assert.equal(saved.turns[0].entries[0].images[0],image);
+            assert.equal(saved.turns[0].message,'');
+            assert.equal(await page.locator('#answers img').getAttribute('src'),image);
+            await page.screenshot({path:resolve(out,colorScheme+'.png')});
+            await context.close();
+        }
+    }finally{await browser.close()}
+    console.log('Verified image-only submission, unchecked image and reload');
+})().catch(e=>{console.error(e);process.exitCode=1});

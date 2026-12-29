@@ -505,6 +505,23 @@ if (action==='serve'){
         console.log('Verified live reads, boundaries, backup, replacements, writes and compile target.',action);
         process.exit(0)
     }
+    if(action==='photo'){
+        assert.equal(Turns.length,2);
+        const sent=Turns.at(-1);
+        assert.equal(sent.Prompt,'');
+        assert.equal(sent.SentAnnotations.length,1);
+        const image=sent.SentAnnotations[0].Images[0].ImageBase64;
+        assert(image.startsWith('iVBOR'));
+        const request=withoutSource(JSON.parse(readFileSync(log,'utf8').trim()));
+        const parts=request.input.filter(v=>v.role==='user').at(-1).content;
+        assert.equal(parts.length,2);
+        assert.deepEqual(parts[1],{type:'input_image',image_url:'data:image/png;base64,'+image});
+        assert.equal(header.Draft,'');
+        assert.equal(header.Entries.length,0);
+        assert.equal(sent.Answer,'收到追问。');
+        console.log('Verified image-only request against the saved bytes');
+        process.exit(0);
+    }
     if(action==='paste'||action==='paste-send'){
         const sent=action==='paste-send';
         const entries=sent?Turns.at(-1).SentAnnotations:header.Entries;

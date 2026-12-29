@@ -61,7 +61,10 @@ impl Session {
     }
 }
 pub(super) fn reference(v: &Value) -> bool {
-    v["AnswerAnchor"].is_object() || document::is_note(v) || v["EntryKind"] == "reference"
+    v["AnswerAnchor"].is_object()
+        || document::is_note(v)
+        || v["EntryKind"] == "reference"
+        || (v["EntryKind"].is_null() && !text(&v["Question"]).trim().is_empty())
 }
 
 /// Older entries may have two independent selections. Normalize pending
@@ -104,8 +107,10 @@ pub(super) fn separate_pending(header: &mut Value) {
         if attached_images {
             other["Images"] = e["Images"].take()
         }
-        if let Some(origin) = e.as_object_mut().unwrap().remove(ORIGIN) {
-            other[ORIGIN] = origin;
+        for key in [ORIGIN, mention::TOKEN, attachments::compat::KEY] {
+            if let Some(origin) = e.as_object_mut().unwrap().remove(key) {
+                other[key] = origin;
+            }
         }
         e["EntryKind"] = json!("reference");
         e["AttachmentSelection"] = json!(false);

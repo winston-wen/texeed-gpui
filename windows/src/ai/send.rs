@@ -614,7 +614,8 @@ pub(super) fn history_input(turns: &[Value], q: &Value) -> Vec<Value> {
             question.push_str(&format!("\n本次提交消息标识：{}\n", text(&t["Id"])));
             question.push_str(&form::describe(s));
         }
-        if !question.is_empty() {
+        // A pasted image can be the entire user message.
+        if !question.is_empty() || !array(&t["SentAnnotations"]).is_empty() {
             input.push(context::with_source(
                 document::pdf::message(question, array(&t["SentAnnotations"])),
                 &t["ActiveSource"],

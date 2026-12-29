@@ -37,7 +37,12 @@ pub(in crate::ai) fn message(question: String, entries: &[Value]) -> Value {
     if images.peek().is_none() {
         return json!({"role":"user","content":question});
     }
-    let mut parts = vec![json!({"type":"input_text","text":question})];
+    let caption = if question.is_empty() {
+        "用户粘贴的图片（资料）"
+    } else {
+        &question
+    };
+    let mut parts = vec![json!({"type":"input_text","text":caption})];
     parts.extend(images.map(
         |png| json!({"type":"input_image","image_url":format!("data:image/png;base64,{png}")}),
     ));

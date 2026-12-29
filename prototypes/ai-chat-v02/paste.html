@@ -14,7 +14,7 @@ header,footer,dialog{background:var(--panel);border:1px solid var(--line);color:
 a,b{color:var(--accent);font-weight:400;text-decoration:none}
 span{margin-right:auto;color:var(--muted);font-size:14px}
 button{white-space:nowrap;border:0;border-radius:5px;font:inherit;background:transparent;color:inherit;padding:3px 10px;cursor:pointer}
-button:hover{background:var(--raise)}button.primary{background:var(--accent);color:var(--panel)}
+button:hover{background:var(--raise)}button.primary:disabled{color:var(--muted);background:var(--raise);cursor:default}button.primary{background:var(--accent);color:var(--panel)}
 textarea{width:100%;padding:8px;border:none;background:var(--raise);resize:vertical;caret-color:#19bfa1;color:inherit;font:16px/24px monospace}
 textarea:focus{outline:1px solid var(--accent)}
 dialog{padding:12px;width:min(420px,94vw);border-radius:7px;box-shadow:0 6px 20px #0003}
@@ -47,7 +47,7 @@ mark{color:inherit;background:var(--raise);border-bottom:1px solid var(--accent)
 <script src="currency.js" data-fields="textarea"></script>
 <script>
 const $=s=>document.querySelector(s),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e};
-let db,state={message:'',entries:[],turns:[]},pending=0,open='',exclude=false;
+let db,state={message:'',entries:[],turns:[]},pending=0,open='',exclude=false,ready=false;
 const file='exercise.md';
 function closeList(){open='';draw();$('#message').focus()}
 document.addEventListener('pointerdown',e=>{if(open&&!e.target.closest('#anchor,dialog')){open='';draw()}});
@@ -62,7 +62,7 @@ function save(){
 }
 const request=indexedDB.open('texeed-paste-demo',1);
 request.onupgradeneeded=()=>request.result.createObjectStore('data');
-request.onsuccess=()=>{db=request.result;const get=db.transaction('data').objectStore('data').get('state');get.onsuccess=()=>{state=get.result||state;$('#message').value=state.message;draw()}};
+request.onsuccess=()=>{db=request.result;const get=db.transaction('data').objectStore('data').get('state');get.onsuccess=()=>{ready=true;state=get.result||state;$('#message').value=state.message;draw()}};
 const note=()=>state.entries.find(e=>e.reference);
 const button=(s,fn)=>{const b=el('button',s);b.onclick=fn;return b};
 function show(){
@@ -133,12 +133,21 @@ function draw(){
   for(const e of t.entries){if(e.reference)s.append(el('p','位移和时间　'+e.comment));for(const data of e.images)s.append(pic(data))}
   answers.append(s)
  }
- $('#send').disabled=pending>0||(!state.message.trim()&&!all.some(e=>e.selected))
+ $('#send').disabled=!ready||pending>0||(!state.message.trim()&&!all.some(e=>e.selected&&(e.reference||e.images.length)))
 }
 $('#send').onclick=()=>{
- open='';
- state.turns.push({source:exclude?null:file,message:state.message,entries:state.entries.filter(e=>e.selected)});
- state.entries=state.entries.filter(e=>!e.selected);state.message=$('#message').value='';save();draw();$('#answers').lastChild.scrollIntoView()
+ if($('#send').disabled)return;
+ const sent={source:exclude?null:file,message:state.message,entries:state.entries.filter(e=>e.selected)};
+ const next={...state,turns:[...state.turns,sent],entries:state.entries.filter(e=>!e.selected),message:''};
+ const tx=db.transaction('data','readwrite');
+ tx.objectStore('data').put(next,'state');
+ const busy=value=>{for(const box of document.querySelectorAll('main,#anchor,footer'))box.inert=value};
+ busy(true);
+ tx.onabort=()=>{busy(false);$('#status').textContent='保存失败，已保留原草稿和图片。'};
+ tx.oncomplete=()=>{
+   state=next;open='';busy(false);$('#message').value='';$('#status').textContent='';draw();
+   $('#answers').lastChild.scrollIntoView();$('#message').focus()
+ }
 }
 request.onerror=()=>$('#status').textContent='此页无法打开本地存储。';
 draw();
