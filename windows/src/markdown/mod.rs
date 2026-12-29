@@ -11,6 +11,7 @@ mod fences;
 mod flow;
 mod formula;
 mod grid;
+pub(crate) use grid::{read_plain, write_plain};
 mod indent;
 pub(crate) mod ink;
 pub(crate) use grid::Target as GridTarget;

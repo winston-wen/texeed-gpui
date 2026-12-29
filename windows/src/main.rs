@@ -769,6 +769,10 @@ impl Render for Workspace {
                 }),
             )
             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, w, cx| {
+                if e.pressed_button.is_some() && this.multi_move(e.position, None, cx) {
+                    cx.stop_propagation();
+                    return;
+                }
                 this.move_fold(e, w, cx);
                 if e.dragging() {
                     this.move_pdf_drag(e.position, cx);

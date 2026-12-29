@@ -403,6 +403,13 @@ fn step(s: &str, at: usize, back: bool, word: bool) -> usize {
         }
     }
 }
+pub(crate) fn write_plain(w: &Window, text: &str) -> bool {
+    clipboard::write(w, text, false, None).is_some()
+}
+pub(crate) fn read_plain(cx: &App) -> Option<String> {
+    clipboard::read_text(cx)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

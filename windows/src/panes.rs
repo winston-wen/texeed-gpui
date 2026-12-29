@@ -244,6 +244,7 @@ impl Workspace {
     }
     pub fn cancel_pointer(&mut self) {
         self.project.index.stop_title();
+        self.cancel_multi_drag();
         self.ai.end_press();
         self.pan = Default::default();
         if let Some(Gesture::Sidebar(drag)) = self.gesture {
@@ -328,6 +329,11 @@ impl Workspace {
     }
     pub fn release_pointer(&mut self, e: &MouseUpEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
+        if self.multi_move(e.position, Some(e.button), cx) {
+            cx.stop_propagation();
+            w.prevent_default();
+            return;
+        }
         if self.project.index.release_title(e.button) {
             cx.notify();
         }
@@ -484,6 +490,14 @@ impl Workspace {
     }
     pub fn focus_view(&mut self, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.tray = None;
+        if let Some(t) = self.current()
+            && t.sequence.multiple()
+        {
+            let key = Key::Source(self.active);
+            if self.layout.owner(key).is_none_or(|(_, g)| g.active != key) {
+                t.sequence.hide_multi(&t.editor, cx);
+            }
+        }
         self.update_composer_source();
         if let Some(key) = self.layout.focused {
             self.restore_follow(key, w, cx)
@@ -541,7 +555,11 @@ impl Workspace {
             let t = &mut self.tabs[k.index()];
             if k.preview() {
                 t.pages.temporary_inversion = false
-            } else if t.dirty {
+            } else {
+                t.sequence.hide_multi(&t.editor, cx);
+                if !t.dirty {
+                    continue;
+                }
                 self.message = "标签已关闭 · 未保存内容仍保留，重新打开可继续编辑".into()
             }
         }

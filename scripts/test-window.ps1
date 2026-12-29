@@ -1,4 +1,4 @@
-param([ValidateSet('outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -170,7 +170,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -210,6 +210,15 @@ if($Scene -in @('outline','document','editing','pages','print','markdown','cellt
         Set-Content $file @('\documentclass{article}','\begin{document}','  ','\input{child}','\bibliography{src}','\label{main:key}','% comment','\end{document}')
         Set-Content "$project/child.tex" '\label{other:key}'
         Set-Content "$project/src.bib" @('@book{foo,title={First book}}','@article{bar,title={Second}}')
+    }
+    if($Scene -eq 'multi'){
+        $config.LivePreview=$false
+        $config.WordWrap=$true
+        Set-Content "$fixture/multi-test" 'keys'
+        if($Probe -eq 'edge'){
+            [IO.File]::WriteAllText($file,("line`n"*80))
+            Set-Content "$project/second.tex" 'second'
+        }else{[IO.File]::WriteAllText($file,"abcdef`nx`n123456`n"+('abcde '*65)+"`n")}
     }
     if($Scene -eq 'outline'){
         $config.LivePreview=$false
@@ -836,6 +845,105 @@ try{
         if(!$undo.text.Contains('\itemiz') -or $undo.text.Contains('\begin{itemize}') -or $redo.text -cne $envText.text){throw 'Undo/redo crossed the completion boundary'}
         $lines=Get-Content $file
         if($lines[2] -cne '  \ref{other:key} \cite{foo,bar} \begin{itemize}' -or $lines[3] -cne '    \item Example' -or $lines[4] -cne '  \end{itemize}'){throw 'Wrong replacement range, indentation or snippet caret'}
+    }
+    if($Scene -eq 'multi'){
+        function Measure-Selection([string]$name){
+            Start-Sleep -Milliseconds 430
+            Send-WindowKey 123
+            Start-Sleep -Milliseconds 450
+            Copy-Item "$fixture/source.json" "$fixture/$name.json" -Force
+            Get-Content "$fixture/source.json" -Raw |ConvertFrom-Json
+        }
+        $base=Measure-Selection original
+        if($Probe -eq 'edge'){
+            $x=[int]$base.points[1][0];$y=[int]$base.points[1][1];$y2=[int]$base.points[6][1]
+            Send-Pointer 0x207 16 $x $y
+            Send-Pointer 0x208 0 $x $y
+            Send-Pointer 0x200 0 $x $y2
+            Send-WindowKey 113
+            $two=Measure-Selection start
+            if($two.ranges.Count -ne 2){throw 'Second cursor missing'}
+            foreach($n in 1..30){Send-WindowKey 40;Start-Sleep -Milliseconds 117}
+            $finish=Measure-Selection finish
+            Save-Frame vertical
+            Send-WindowClick 25 97
+            Start-Sleep -Milliseconds 700
+            Save-Frame files
+            Send-WindowClick 117 214
+            $same=Measure-Selection same-file
+            if(!$same.multi -or $same.ranges.Count -ne 2){throw 'Same-file activation dropped a caret'}
+            Send-WindowClick 120 241
+            $next=Measure-Selection switched
+            Save-Frame switched
+            if(!$next.text.StartsWith('second') -or $next.multi){throw 'Second file inherited a selection'}
+            Send-WindowClick 339 57
+            $back=Measure-Selection returned
+            if($back.text -cne $base.text -or $back.multi -or $back.ranges.Count -ne 1){throw 'Old cursors persisted across files'}
+            if($finish.ranges.Count -ne 2 -or $finish.row -ne 31 -or $finish.visible.end -le 31 -or $finish.visible.start -lt 1){throw 'Caret did not follow the last visible row'}
+        }else{
+        $from=[int]$base.points[2][0];$to=[int]$base.points[4][0]
+        $top=[int]$base.points[2][1];$bottom=[int]$base.points[11][1]
+        Send-Pointer 0x207 16 $from $top
+        Send-Pointer 0x200 16 $to $bottom
+        Start-Sleep -Milliseconds 490
+        Save-Frame moving
+        Send-Pointer 0x208 0 $to $bottom
+        $rect=Measure-Selection box
+        Save-Frame rectangle
+        Send-ChatText '中'
+        $typed=Measure-Selection typed
+        Save-Frame result
+        Send-WindowKey 116
+        $undo=Measure-Selection undo
+        Send-WindowKey 117
+        $redo=Measure-Selection redo
+        if(!$rect.multi -or $rect.ranges.Count -ne 3 -or !$typed.text.StartsWith("ab中ef`nx 中`n12中56") -or $undo.text -cne $base.text -or $undo.multi -or $undo.ranges.Count -ne 1 -or $redo.text -cne $typed.text -or $redo.ranges.Count -ne 1){throw 'Rectangle, virtual column or undo mismatch'}
+        Send-ChatText 'z'
+        $single=Measure-Selection single
+        if(!$single.text.StartsWith("ab中ef`nx 中`n12中z56")){throw 'Stale secondary selection after undo and redo'}
+        Send-WindowKey 116
+        Send-WindowKey 116
+        $restored=Measure-Selection restored
+        if($restored.text -cne $base.text){throw 'Document restore failed'}
+        Send-Pointer 0x207 16 $to $bottom
+        Send-Pointer 0x200 16 $from $top
+        Send-Pointer 0x208 0 $from $top
+        Send-WindowKey 114
+        Start-Sleep -Milliseconds 620
+        if([IO.File]::ReadAllText("$fixture/grid.txt") -cne "cd`r`n`r`n34"){throw 'Clipboard not in document order'}
+        Send-WindowKey 115
+        $cut=Measure-Selection cut
+        if(!$cut.text.StartsWith("abef`nx`n1256")){throw 'Multi-cut did not remove selection'}
+        [IO.File]::WriteAllText("$fixture/grid.txt","XYZ")
+        Send-WindowKey 119
+        $pasted=Measure-Selection pasted
+        if(!$pasted.text.StartsWith("abXYZef`nxXYZ`n12XYZ56")){throw 'Paste was not repeated'}
+        Send-WindowKey 27
+        Send-Pointer 0x207 16 $from $top
+        Send-Pointer 0x208 0 $from $top
+        Send-Pointer 0x200 0 $from $bottom
+        Send-WindowKey 113
+        Start-Sleep -Milliseconds 480
+        Send-ChatText '\('
+        $pair=Measure-Selection pair
+        if(!$pair.text.StartsWith("ab\(\)XYZef`nxXYZ`n12\(\)XYZ56") -or $pair.ranges.Count -ne 2){throw 'Alt-click or math pairing mismatch'}
+        Send-WindowKey 116
+        $again=Measure-Selection again
+        if($again.text -cne $pasted.text){throw 'Pair did not undo together'}
+        $h=[int]$base.points[7][1]-$top
+        Send-Pointer 0x207 16 $from ($top+3*$h)
+        Send-Pointer 0x200 16 $to ($top+5*$h)
+        Send-Pointer 0x208 0 $to ($top+5*$h)
+        $wrap=Measure-Selection wrapped
+        Save-Frame wrap
+        if($wrap.ranges.Count -ne 3){throw 'Wrapped lines treated as a single row'}
+        Send-ChatText '{'
+        $braces=Measure-Selection braces
+        if(($braces.text.ToCharArray()|Where-Object {$_ -eq '{'}).Count -ne 3){throw 'Selection wrapping failed'}
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 640
+        }
+        $sourceSaved=$true
     }
     if($Scene -eq 'outline' -and !$Restore){
         # Establish the same selection for both holds and keep hover color identical.
@@ -3616,7 +3724,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

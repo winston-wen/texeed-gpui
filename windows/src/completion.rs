@@ -161,7 +161,8 @@ impl Workspace {
     fn complete_source(&self, i: usize, explicit: bool, w: &mut Window, cx: &mut App) {
         let t = &self.tabs[i];
         let state = t.editor.read(cx);
-        if storage::markdown(&t.doc.path)
+        if t.sequence.multiple()
+            || storage::markdown(&t.doc.path)
             || !state.focus_handle(cx).is_focused(w)
             || state.selections().len() != 1
             || !state.is_editable()

@@ -2,7 +2,7 @@
 use super::*;
 pub(in crate::markdown) fn has_table()->bool{false}
 pub(super) fn write(_: &Window,text:&str,whole:bool,html:Option<&str>)->Option<()>{
-    if !std::path::Path::new("cells-test").is_file() || whole{return None}
+    if (!std::path::Path::new("cells-test").is_file() && !std::path::Path::new("multi-test").is_file()) || whole{return None}
     std::fs::write("grid.txt",text).ok()?;
     std::fs::write("grid.html",html.unwrap_or("")).ok()
 }

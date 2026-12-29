@@ -82,7 +82,7 @@ pub fn apply(editor: &mut EditorState, cmd: &Cmd, w: &mut Window, cx: &mut Conte
     editor.set_selected_range_with_direction(after, reversed, cx);
 }
 
-fn tab_width(prefix: &str) -> usize {
+pub(crate) fn tab_width(prefix: &str) -> usize {
     use unicode_segmentation::UnicodeSegmentation;
     use unicode_width::UnicodeWidthChar;
     let mut col = 0;

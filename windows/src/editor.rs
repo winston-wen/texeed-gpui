@@ -149,6 +149,7 @@ impl Workspace {
                     return;
                 };
                 let t = &mut this.tabs[i];
+                t.sequence.changed(editor, cx);
                 let text = editor.read(cx).value();
                 if let Some(page) = &mut t.markdown
                     && page.instant
@@ -383,6 +384,11 @@ impl Workspace {
                 })
                 .capture_any_mouse_down(cx.listener(move |this, e: &MouseDownEvent, w, cx| {
                     this.start_source(i);
+                    if this.multi_press(i, e, w, cx) {
+                        cx.stop_propagation();
+                        w.prevent_default();
+                        return;
+                    }
                     if e.button == MouseButton::Right {
                         this.pan_press(Key::Source(i), e, w, cx);
                         w.prevent_default();

@@ -2,6 +2,7 @@
 //! clipboard handling and IME geometry with the actual editor.
 use super::*;
 use input::RopeExt;
+mod multi;
 use std::{cell::Cell, ops::Range, rc::Rc};
 
 #[derive(Copy, Clone, PartialEq, Debug)]
@@ -9,12 +10,14 @@ enum Kind {
     Text,
     Space,
     Spaces,
+    Back,
+    Delete,
     Slash,
     Pair,
 }
 
 #[derive(Clone, Default)]
-pub struct Sequence(Rc<Cell<Option<(Kind, usize)>>>);
+pub struct Sequence(Rc<Cell<Option<(Kind, usize)>>>, multi::Multi);
 
 impl Sequence {
     fn end(&self, state: &mut EditorState) {
@@ -42,6 +45,8 @@ impl Sequence {
             (Some(Text | Space | Slash), Text)
                 | (Some(Space | Spaces), Spaces)
                 | (Some(Slash), Pair)
+                | (Some(Back), Back)
+                | (Some(Delete), Delete)
         ) {
             self.end(state);
             state.begin_undo_group();
@@ -137,6 +142,7 @@ fn layer(
         move |bounds, _, w, cx| {
             let focus = editor.read(cx).focus_handle(cx);
             if focus.is_focused(w) {
+                sequence.1.paint(editor.read(cx), w);
                 w.handle_input(
                     &focus,
                     Handler {
@@ -338,6 +344,11 @@ impl InputHandler for Handler {
     }
     fn paste(&mut self, item: ClipboardItem, w: &mut Window, cx: &mut App) {
         self.sequence.stop(&self.editor, cx);
+        if let Some(text) = item.text()
+            && self.sequence.multi_input(&self.editor, &text, true, w, cx)
+        {
+            return;
+        }
         self.inner.paste(item, w, cx)
     }
     fn replace_and_mark_text_in_range(
@@ -370,6 +381,14 @@ impl InputHandler for Handler {
         cx: &mut App,
     ) {
         let converted = convert_currency(text, self.currency);
+        if range.is_none()
+            && !self.editor.read(cx).is_composing()
+            && self
+                .sequence
+                .multi_input(&self.editor, &converted, false, w, cx)
+        {
+            return;
+        }
         if range.is_none()
             && self
                 .geometry
@@ -591,7 +610,7 @@ impl Workspace {
             }
             return;
         }
-        if self.markdown_key(&event.keystroke, w, cx) {
+        if self.multi_key(&event.keystroke, w, cx) || self.markdown_key(&event.keystroke, w, cx) {
             w.prevent_default();
             cx.stop_propagation();
             return;

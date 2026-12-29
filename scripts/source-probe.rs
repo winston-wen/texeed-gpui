@@ -105,7 +105,7 @@ if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8"|"f11") && std::path::Path::new("cells-tes
     cx.stop_propagation();
     return
 }
-if k=="f1" || k=="f4" {
+if k=="f1" || k=="f4" && !std::path::Path::new("multi-test").is_file() {
     let dy=if k=="f1"{1.}else{-1.};
     w.defer(cx,move|w,cx|{
         let position=w.mouse_position();
@@ -132,7 +132,7 @@ if k=="f11"{
 if k == "f2" {
     w.defer(cx,|w,cx|{
         let position = w.mouse_position();
-        let modifiers=Modifiers{control:true,..Default::default()};
+        let modifiers=if std::path::Path::new("multi-test").is_file(){Modifiers::alt()}else{Modifiers::control()};
         let button=MouseButton::Left;
         w.dispatch_event(PlatformInput::MouseDown(MouseDownEvent{position,modifiers,button,click_count:1,first_mouse:false}),cx);
         w.dispatch_event(PlatformInput::MouseUp(MouseUpEvent{position,modifiers,button,click_count:1}),cx);
@@ -175,12 +175,25 @@ if k=="f12" && std::path::Path::new("exports-test").is_file(){
 if k == "f12" {
     let state = self.current().unwrap().editor.read(cx);
     let caret=self.current().unwrap().markdown.as_ref().and_then(|p| p.geometry()).and_then(|g| g.caret.get()).map(|b| [f32::from(b.left()),f32::from(b.top())]);
-    let sample = serde_json::json!({"caret":caret,"readonly":state.presentation().is_readonly(),"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
+    let points=if std::path::Path::new("multi-test").is_file(){
+        (0..state.text().len().min(120)).filter_map(|o|state.range_to_bounds(&(o..o)).map(|b|[f32::from(b.left()),f32::from(b.center().y)])).collect::<Vec<_>>()
+    }else{vec![]};
+    let mut sample = serde_json::json!({"caret":caret,"readonly":state.presentation().is_readonly(),"dirty":self.current().unwrap().dirty,"status":self.message,"text":state.value().to_string(),"cursor":state.cursor(),"selection":state.selected_range(),"menu":state.completion_menu_state().open,"labels":state.completion_menu_state().items.iter().map(|x|&x.label).collect::<Vec<_>>()});
+    if std::path::Path::new("multi-test").is_file(){
+        sample["visible"]=serde_json::json!(state.visible_row_range());
+        sample["points"]=serde_json::json!(points);
+        sample["ranges"]=serde_json::json!(state.selections());
+        sample["multi"]=serde_json::json!(self.current().unwrap().sequence.multiple());
+        sample["row"]=serde_json::json!(state.cursor_position().line);
+    }
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();
     return;
 }
 if let Some(shortcut) = match k {
+    "f3" if std::path::Path::new("multi-test").is_file()=>Some("ctrl-c"),
+    "f4" if std::path::Path::new("multi-test").is_file()=>Some("ctrl-x"),
+    "f8" if std::path::Path::new("multi-test").is_file()=>Some("ctrl-v"),
     "f3"=>Some("ctrl-j"),
     "f8" if std::path::Path::new("command-test").is_file()=>Some("ctrl-space"),
     "f5" if std::path::Path::new("follow-test").is_file()=>Some("ctrl-home"),
