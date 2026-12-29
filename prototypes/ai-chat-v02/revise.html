@@ -47,6 +47,7 @@ footer textarea{flex:1;min-width:180px}
 <footer><textarea rows="3" id="message" placeholder="本地演示，试试「请改写第 1 轮：精简结论」"></textarea><select id="permission" aria-label="写入权限"><option>完全访问</option><option selected>执行前询问</option><option>只读</option></select><button class="primary" id="send">发送</button></footer>
 <dialog><div class="bar"><span>第 1 轮 · 编辑历史</span><button onclick="this.closest('dialog').close()">关闭</button></div><div id="versions"></div></dialog>
 <menu hidden></menu>
+<script src="currency.js" data-fields="textarea"></script>
 <script>
 const $=s=>document.querySelector(s),el=(tag,t)=>{let e=document.createElement(tag);e.textContent=t;return e};
 const key='texeed.revise.demo.v1',original=[[1,'平均速度'],[0,'小车在直线上运动。前两秒向东走了六米，接下来的一秒向西走了三米。'],[2,'先确定方向'],[0,'把向东规定为正方向。三秒内，小车向东移动的净距离是三米。'],[2,'再看整段时间'],[0,'把三米的位移除以三秒，得到平均速度为每秒一米，方向向东。']];

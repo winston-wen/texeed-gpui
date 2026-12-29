@@ -6,6 +6,7 @@ use gpui_component::{
     Disableable, IndexPath, Sizable, WindowExt,
     button::{Button, ButtonVariants},
     checkbox::Checkbox,
+    combobox::{Combobox, ComboboxEvent, ComboboxState},
     h_flex,
     input::{Input, InputEvent, InputState},
     radio::{Radio, RadioGroup},
@@ -33,6 +34,7 @@ struct Options {
     synctex: Field,
     detected: Option<Vec<(&'static str, PathBuf)>>,
     font: Field,
+    families: Entity<ComboboxState<SearchableVec<String>>>,
     font_size: Field,
     limit: Field,
     percent: Field,
@@ -146,6 +148,20 @@ impl Workspace {
                     cx,
                 )
             });
+            let mut names = cx.text_system().all_font_names();
+            names.retain(|name| !name.trim().is_empty() && !name.starts_with('@'));
+            names.sort_by_cached_key(|name| name.to_lowercase());
+            let selected = names
+                .iter()
+                .position(|n| n.eq_ignore_ascii_case(&s.editor_font_family))
+                .map(IndexPath::new)
+                .into_iter()
+                .collect();
+            let families = cx.new(|cx| {
+                ComboboxState::new(SearchableVec::new(names), selected, w, cx)
+                    .multiple(false)
+                    .searchable(true)
+            });
             let mut make = |value: String| cx.new(|cx| InputState::new(w, cx).default_value(value));
             let mut view = Options {
                 owner,
@@ -165,6 +181,7 @@ impl Workspace {
                 title,
                 delay: make(s.debounce_ms.to_string()),
                 font: make(s.editor_font_family.clone()),
+                families,
                 font_size: make(s.font_size.to_string()),
                 limit: make(s.auto_width_maximum_cm.to_string()),
                 percent: make(percent(z)),
@@ -178,6 +195,18 @@ impl Workspace {
                 events: vec![],
                 p: self.p,
             };
+            view.events.push(cx.subscribe_in(
+                &view.families,
+                w,
+                |this: &mut Options, _, event: &ComboboxEvent<SearchableVec<String>>, w, cx| {
+                    if let ComboboxEvent::Change(values) = event
+                        && let Some(name) = values.first()
+                    {
+                        this.font
+                            .update(cx, |field, cx| field.set_value(name.clone(), w, cx));
+                    }
+                },
+            ));
             for field in [
                 &view.name,
                 &view.compiler,
@@ -188,11 +217,20 @@ impl Workspace {
                 &view.font,
                 &view.font_size,
             ] {
+                let family = field == &view.font;
                 let preview = field == &view.percent || field == &view.limit;
                 view.events.push(cx.subscribe_in(
                     field,
                     w,
-                    move |this: &mut Options, _, event: &InputEvent, w, cx| match event {
+                    move |this: &mut Options, field, event: &InputEvent, w, cx| match event {
+                        InputEvent::Change if family => {
+                            let name = field.read(cx).value().trim().to_owned();
+                            if this.families.read(cx).selected_value().as_ref() != Some(&name) {
+                                this.families.update(cx, |list, cx| {
+                                    list.set_selected_values(&[name], w, cx)
+                                });
+                            }
+                        }
                         InputEvent::Change if preview => this.preview(w, cx),
                         InputEvent::PressEnter { .. } => this.accept(w, cx),
                         _ => (),
@@ -669,10 +707,35 @@ impl Render for Options {
                             })),
                     )
                     .child(
-                        h_flex()
-                            .gap_2()
-                            .child(caption("编辑器字体"))
-                            .child(Input::new(&self.font).small().flex_1()),
+                        h_flex().gap_2().child(caption("编辑器字体")).child(
+                            Input::new(&self.font)
+                                .small()
+                                .flex_1()
+                                .aria_label("编辑器字体")
+                                .suffix(
+                                    Combobox::new(&self.families)
+                                        .small()
+                                        .appearance(false)
+                                        .menu_width(px(310.))
+                                        .menu_max_h(px(246.))
+                                        .search_placeholder("搜索字体")
+                                        .render_trigger(move |_, _, _| {
+                                            div()
+                                                .cursor_pointer()
+                                                .w(px(22.))
+                                                .flex()
+                                                .items_center()
+                                                .justify_center()
+                                                .child(
+                                                    editor::icon(
+                                                        gpui_kit_assets::IconName::ChevronDown,
+                                                    )
+                                                    .size(px(15.))
+                                                    .text_color(p.muted),
+                                                )
+                                        }),
+                                ),
+                        ),
                     )
                     .child(
                         h_flex()

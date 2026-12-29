@@ -49,6 +49,7 @@ svg{position:absolute;inset:0;pointer-events:none}
 <footer><form id="compose"><div id="pending"></div><textarea id="draft" rows="3" aria-label="未发送草稿"></textarea><div class="tools"><small>离线原型 · 不发送网络请求</small><button id="send">发送</button></div></form></footer>
 <div id="popup" hidden></div>
 <dialog id="annotation"><form method="dialog"><div id="target"></div><small id="quote"></small><textarea id="comment" rows="3" aria-label="批注说明"></textarea><div class="tools"><button type="button" id="trash" aria-label="删除批注">🗑</button><button id="confirm" title="保存并关闭浮窗&#10;Ctrl+Enter">✓ 完成</button></div></form></dialog>
+<script src="currency.js" data-fields="textarea"></script>
 <script src="reading.js"></script>
 <script>
 const {active,up,down,map,reading,compose,pending,draft,send,popup,annotation,target,quote,comment,trash}=Object.fromEntries([...document.querySelectorAll('[id]')].map(e=>[e.id,e]))

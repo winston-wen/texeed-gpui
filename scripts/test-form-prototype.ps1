@@ -3,7 +3,7 @@ $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $from=Join-Path $root 'prototypes/ai-chat-v02'
 $dir=(New-Item -ItemType Directory "$root/artifacts/checks/answers-prototype/$([guid]::NewGuid().ToString('N'))" -Force).FullName
-foreach($name in 'reading.js','scenarios.js'){Copy-Item "$from/$name" $dir}
+foreach($name in 'reading.js','scenarios.js','currency.js'){Copy-Item "$from/$name" $dir}
 $source=Get-Content "$from/index.html" -Raw
 $test=Get-Content "$PSScriptRoot/answer-probe.js" -Raw
 $source.Replace('</script></html>',[Environment]::NewLine+$test+[Environment]::NewLine+'</script></html>')|Set-Content "$dir/index.html" -Encoding utf8NoBOM

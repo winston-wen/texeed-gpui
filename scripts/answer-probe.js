@@ -5,6 +5,13 @@ function fill(id,value){
     field.value=value;field.dispatchEvent(new Event("input",{bubbles:true}))
 }
 try {
+    currency.checked=true;currency.dispatchEvent(new Event('change'));
+    const type=(field,inputType)=>field.dispatchEvent(new InputEvent('beforeinput',{data:'￥x£',inputType,bubbles:true,cancelable:true}));
+    check(type(draft,'insertFromPaste'),'paste changed');
+    check(type(modal.querySelector('textarea'),'insertText'),'decision changed');
+    check(!type(draft,'insertText')&&draft.value==='$x$','typed text was not converted');
+    draft.value='';draft.dispatchEvent(new Event('input'));
+    currency.checked=false;currency.dispatchEvent(new Event('change'));
     const lamp=document.querySelector('.tab-lamp');
     check(!lamp.hidden,'missing waiting indicator');
     draft.value='pending';draft.dispatchEvent(new Event('input'));

@@ -43,13 +43,14 @@ try {
         foreach($p in 'md','tex','consent','readonly'){
             & "$PSScriptRoot/test-window.ps1" -Scene host -WaitMs 5500 -Probe $p -LightTheme:($p -eq 'consent') | Format-List
         }
+        & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -Probe currency | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -Probe invalid | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene revise -WaitMs 1800 -Probe repair | Format-List
         foreach($mode in 'related','allow','deny','readonly','discuss','clarify','manual','annotation','stale'){
             & "$PSScriptRoot/test-window.ps1" -Scene rewrite -WaitMs 1800 -Probe $mode -LightTheme:($mode -in 'allow','deny','readonly') | Format-List
         }
         & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 | Format-List
-        & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 -Probe tex -LightTheme | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 1800 -Probe tex-currency -LightTheme | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene annotate -WaitMs 5500 -Probe pdf | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene notes -Probe targets -WaitMs 1800 | Format-List
         foreach($probe in 'wide','pdf','chat'){

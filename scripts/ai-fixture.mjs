@@ -605,9 +605,9 @@ if (action==='serve'){
             assert.equal(t.Answer,source);
             assert.equal(t.UserRevisionDraft.Rows[3].Text,'两次出现。第二正确 $\\bogus{a}$ 次出现。再次核对。');
             assert.ok(!t.RevisionHistory);
-        }else if(action==='revision-draft'){
+        }else if(action==='revision-draft'||action==='revision-currency'){
             assert.equal(t.Answer,source);
-            assert.deepEqual(t.UserRevisionDraft.Rows.map(r=>r.Text),['匀速运动','导语。先检查前提。','速度','两次出现。第二正确','再次次出现。再次核对。','说明与例子。']);
+            assert.deepEqual(t.UserRevisionDraft.Rows.map(r=>r.Text),['匀速运动','导语。先检查前提。','速度',action==='revision-currency'?'两次出现。第二正确$x$':'两次出现。第二正确','再次次出现。再次核对。','说明与例子。']);
             assert.ok(!t.RevisionHistory);
         }else{
             assert.equal(t.Answer,updated);
@@ -665,7 +665,7 @@ if (action==='serve'){
             const src=readFileSync(join(state,'..','project',file),'utf8').replaceAll('\r\n','\n');
             const blocks=entries.flatMap(e=>e.Sources);
             assert.deepEqual(blocks.map(b=>b.Text),probe==='tex'?['乙丙丁，原文']:['甲乙丙丁','每秒三米','\\alpha+\\beta']);
-            assert.equal(entries[0].Question,probe?'请查错':'请查错原文');
+            assert.equal(entries[0].Question,probe?(JSON.parse(readFileSync(join(state,'settings.json'),'utf8')).ReplaceCurrencySymbols?'请查错$x$':'请查错'):'请查错原文');
             const sent=content.split('\n').filter(s=>s.startsWith('{')).map(s=>JSON.parse(s));
             assert.deepEqual(sent.map(s=>s.批注),entries.map(e=>e.Question));
             assert.deepEqual(sent.flatMap(s=>s.选区),blocks);

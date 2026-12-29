@@ -80,7 +80,6 @@ impl Sequence {
 
 #[derive(Copy, Clone, PartialEq)]
 enum Syntax {
-    Composer,
     Tex,
     Bib,
     Markdown,
@@ -119,14 +118,29 @@ pub fn input_layer(tab: &Tab, currency: bool) -> impl IntoElement {
     )
 }
 
-pub fn composer_layer(editor: &Entity<EditorState>) -> impl IntoElement {
-    layer(
-        editor.clone(),
-        Sequence::default(),
-        Syntax::Composer,
-        true,
-        None,
+/// Attach only to fields whose committed input honors the currency preference.
+/// Clipboard data, inline tokens, drafts and IME composition stay with the widget.
+pub fn composer_layer<T: EntityInputHandler + Focusable>(
+    editor: &Entity<T>,
+) -> impl IntoElement + use<T> {
+    let editor = editor.clone();
+    canvas(
+        |_, _, _| (),
+        move |bounds, _, w, cx| {
+            let focus = editor.read(cx).focus_handle(cx);
+            if focus.is_focused(w) {
+                w.handle_input(
+                    &focus,
+                    Currency {
+                        inner: ElementInputHandler::new(bounds, editor),
+                    },
+                    cx,
+                )
+            }
+        },
     )
+    .absolute()
+    .inset_0()
 }
 
 fn layer(
@@ -289,6 +303,40 @@ macro_rules! delegate {
     )*};
 }
 
+struct Currency<T> {
+    inner: ElementInputHandler<T>,
+}
+impl<T: EntityInputHandler> InputHandler for Currency<T> {
+    delegate! {
+        selected_text_range(ignore:bool)->Option<UTF16Selection>;
+        marked_text_range()->Option<Range<usize>>;
+        text_for_range(range:Range<usize>,adjusted:&mut Option<Range<usize>>)->Option<String>;
+        text_input_configuration()->TextInputConfiguration;
+        text_length_utf16()->Option<usize>;
+        text_input_editable_range()->Option<Range<usize>>;
+        element_bounds()->Option<Bounds<Pixels>>;
+        accepts_text_input()->bool;
+        prefers_ime_for_printable_keys()->bool;
+        unmark_text()->();
+        bounds_for_range(range:Range<usize>)->Option<Bounds<Pixels>>;
+        selection_bounds_for_range(range:Range<usize>)->Vec<Bounds<Pixels>>;
+        character_index_for_point(point:Point<Pixels>)->Option<usize>;
+        set_selected_text_range(range:Range<usize>)->();
+        paste(item:ClipboardItem)->();
+        replace_and_mark_text_in_range(range:Option<Range<usize>>,text:&str,selected:Option<Range<usize>>)->();
+    }
+    fn replace_text_in_range(
+        &mut self,
+        range: Option<Range<usize>>,
+        text: &str,
+        w: &mut Window,
+        cx: &mut App,
+    ) {
+        self.inner
+            .replace_text_in_range(range, &convert_currency(text, true), w, cx)
+    }
+}
+
 impl InputHandler for Handler {
     delegate! {
         selected_text_range(ignore:bool)->Option<UTF16Selection>;
@@ -409,9 +457,6 @@ impl InputHandler for Handler {
         } else {
             converted.as_ref()
         };
-        if self.syntax == Syntax::Composer {
-            return self.inner.replace_text_in_range(range, text, w, cx);
-        }
         let seq = &self.sequence;
         self.editor.update(cx, |state, cx| {
             if range.is_none()

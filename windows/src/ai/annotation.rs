@@ -600,7 +600,14 @@ impl Workspace {
             }))
             .child(div().text_ellipsis().child(title))
             .child(div().text_ellipsis().text_color(p.muted).child(quote))
-            .child(Textarea::new(&note.editor).aria_label("批注说明"))
+            .child(
+                div()
+                    .relative()
+                    .child(Textarea::new(&note.editor).aria_label("批注说明"))
+                    .when(self.settings.replace_currency_symbols, |d| {
+                        d.child(crate::typing::composer_layer(&note.editor))
+                    }),
+            )
             .when(!array(&entry["Images"]).is_empty(), |d| {
                 d.child(self.pasted_images(note.target, entry, paste::Place::Popup, cx))
             })

@@ -43,6 +43,7 @@ header button{float:right;padding:0 8px}#ask{margin-right:14px}
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
 <div id="find" role="search" hidden><input aria-label="查找问题和回答" placeholder="查找问题和回答"><output>0</output><button aria-label="上一轮">↑</button><button aria-label="下一轮">↓</button></div>
 <main id="reading"></main>
+<script src="currency.js" data-fields="#chat textarea"></script>
 <script src="reading.js"></script>
 <footer><div id="notice" role="status" hidden></div><form id="chat"><label title="仅转换手动输入，粘贴原样保留"><input id="currency" type="checkbox">输入货币符号时替换为 $</label><textarea rows="3" aria-label="AI 对话输入"></textarea><section><select aria-label="会话权限" id="perm"><option>完全访问</option><option>执行前询问</option><option>只读</option></select><select aria-label="推理强度" id="effort"></select><span id="service">—　演示</span><select aria-label="AI 对话模型" id="model"><option>Fixture</option><option>Second</option></select><button type="submit">发送</button></section></form></footer>
 <script src="scenarios.js"></script>
@@ -87,14 +88,6 @@ const modal=document.querySelector('dialog'),question=scenarios.decision;
 const currency=document.querySelector('#currency');
 currency.checked=localStorage.getItem('texeed.replaceCurrencySymbols')==='1';
 currency.onchange=()=>localStorage.setItem('texeed.replaceCurrencySymbols',currency.checked?'1':'0');
-draft.addEventListener('beforeinput',e=>{
-    if(!currency.checked||!e.cancelable||e.isComposing||e.inputType!=='insertText'||!e.data)return;
-    const text=e.data.replace(/\p{Sc}/gu,'$');
-    if(text===e.data)return;
-    e.preventDefault();
-    draft.setRangeText(text,draft.selectionStart,draft.selectionEnd,'end');
-    draft.dispatchEvent(new Event('input',{bubbles:true}));
-});
 const feedback=modal.querySelector('textarea'),extra=modal.querySelector('div');
 modal.querySelector('p').textContent=question.question;
 for(const {label,description} of question.options){

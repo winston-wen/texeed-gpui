@@ -65,6 +65,7 @@ dialog .row{justify-content:space-between;padding:10px 0 0}.row img,#chat img{ma
 </section></main>
 <div id="context" hidden><button id="collect">AI 圈点</button><button id="whole">批注整张表格</button></div>
 <dialog id="edit"><div>批注到会话“速度的单位”</div><p id="quote"></p><textarea id="note" rows="3" placeholder="可留空，直接引用"></textarea><div class="row"><button id="remove" title="双击删除">🗑</button><button id="done" class="primary" title="保存并关闭浮窗&#10;Ctrl+Enter">✓ 完成</button></div></dialog>
+<script src="currency.js" data-fields="textarea"></script>
 <script>
 const $=id=>document.getElementById(id),doc=$('doc'),sheet=$('sheet'),paper=$('paper'),frame=$('frame')
 const key='texeed:annotation-demo:1'

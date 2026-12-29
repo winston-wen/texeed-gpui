@@ -21,6 +21,8 @@ if($Scene -eq 'source'){
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
 if($Scene -eq 'annotate' -and $Probe){$fixture+="-$Probe"}
+$currencyNote=$Scene -eq 'annotate' -and $Probe -eq 'tex-currency'
+if($currencyNote){$Probe='tex'}
 if($Scene -eq 'follow' -and $Probe -in 'chapter','replaced'){$fixture+="-$Probe"}
 if($LightTheme){$fixture+='-light'}
 if($Scene -eq 'ai' -and $Probe -eq 'answers'){
@@ -170,7 +172,7 @@ $config=@{ThemeId=if($light){'github-light-default'}else{'ristretto'};InvertPdfC
 if($Scene -eq 'draft'){$config.DebounceMs=4000}
 # Keep original full-page navigation and scaling scenarios. Crop tests exercise defaults separately.
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
-if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
+if(($Scene -eq 'revise' -and $Probe -eq 'currency') -or $currencyNote -or $Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
 if($Scene -in @('tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
@@ -2365,6 +2367,14 @@ try{
         Start-Sleep -Milliseconds 500
         Save-Frame $(if($Restore){'reopened'}else{'options'})
         if(!$Restore){
+            Send-WindowClick 832 616
+            Start-Sleep -Milliseconds 430
+            Save-Frame 'families'
+            Send-ChatText 'Consolas'
+            Start-Sleep -Milliseconds 370
+            Save-Frame 'matching'
+            Send-WindowKey 13
+            Save-Frame 'family'
             Send-WindowClick 850 397
             Send-WindowClick 335 459
             Save-Frame 'preview'
@@ -2382,12 +2392,18 @@ try{
             Send-WindowClick 537 252
             Send-WindowClick 850 397
             Send-WindowClick 335 586
+            Send-WindowClick 832 616
+            Start-Sleep -Milliseconds 410
+            Send-ChatText 'Consolas'
+            Start-Sleep -Milliseconds 490
+            Send-WindowKey 13
             Save-Frame 'chosen'
             Send-WindowClick 837 690
             Start-Sleep -Milliseconds 500
             Save-Frame 'saved'
             $prefs=Get-Content "$state/settings.json" -Raw|ConvertFrom-Json
             $info=Get-Content "$project/.texeed/project.json" -Raw|ConvertFrom-Json
+            if($prefs.EditorFontFamily -cne 'Consolas'){throw "Unexpected editor family $($prefs.EditorFontFamily)"}
             if($prefs.Engine -ne 2 -or !$prefs.ReplaceCurrencySymbols -or $prefs.InvertPdfColors -ne !$light -or $info.Name -cne 'A New Beginning' -or $info.Future[1] -ne 9){throw "Options did not persist or overwrote unknown settings"}
         }
     }
@@ -2575,6 +2591,7 @@ try{
         Start-Sleep -Milliseconds 600
         Save-Frame editing
         Send-ChatText '请查错'
+        if($currencyNote){Send-ChatText '￥x£';Save-Frame typed}
         Send-WindowKey 27
         Save-Frame saved
         if($Probe -eq 'tex'){Send-WindowClick 452 56}else{
@@ -2891,6 +2908,7 @@ try{
             }else{
                 Save-Frame edit
                 Send-ChatText '正确'
+                if($Probe -eq 'currency'){Send-ChatText '￥x€'}
                 if($Probe -in 'invalid','repair'){
                     Send-ChatText ' $\bogus{a}$ '
                     Start-Sleep -Milliseconds 630
@@ -4338,6 +4356,8 @@ if($Scene -eq 'options' -and !$Restore){
     & $PSCommandPath -Scene options -Restore $state -WaitMs 5500 -LightTheme:$LightTheme
     Compare-Region saved restored 0.75 0.11 0.23 0.73
     Compare-Region saved restored 0.51 0.01 0.20 0.03
+    Compare-Region chosen reopened 0.377 0.799 0.185 0.021
+    Compare-Region options family 0.377 0.799 0.185 0.021 $false
     Compare-Region chosen reopened 0.398 0.21 0.12 0.018
     Compare-Region chosen reopened 0.61 0.51 0.07 0.026
     Compare-Region detected options 0.273 0.334 0.27 0.026 $false
@@ -4609,6 +4629,11 @@ f'(x)&=2x
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-invalid
             if($LASTEXITCODE){throw 'Formula error lost revision draft'}
             Compare-Region invalid edit 0.28 0.50 0.52 0.10 $false
+            return
+        }
+        if($Probe -eq 'currency'){
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-currency
+            if($LASTEXITCODE){throw 'Unexpected currency conversion'}
             return
         }
         node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state revision-draft

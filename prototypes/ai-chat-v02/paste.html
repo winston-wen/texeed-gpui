@@ -44,6 +44,7 @@ mark{color:inherit;background:var(--raise);border-bottom:1px solid var(--accent)
 <p>位移和时间</p><textarea rows="3" id="comment" placeholder="输入批注或粘贴图片"></textarea>
 <div id="notePictures"></div>
 <div class="row"><span>Ctrl+Enter</span><button class="primary" id="done">✓ 完成</button></div></dialog>
+<script src="currency.js" data-fields="textarea"></script>
 <script>
 const $=s=>document.querySelector(s),el=(tag,text)=>{const e=document.createElement(tag);e.textContent=text;return e};
 let db,state={message:'',entries:[],turns:[]},pending=0,open='',exclude=false;

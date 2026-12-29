@@ -238,17 +238,26 @@ impl Workspace {
             }
             if let Some(field) = state.input(index) {
                 row = row.child(
-                    div().flex_1().min_w_0().ml(px(-10.)).child(
-                        Textarea::new(field)
-                            .appearance(false)
-                            .text_size(px(18.))
-                            .line_height(px(28.125))
-                            .px_0()
-                            .py_0()
-                            .bordered(false)
-                            .disabled(state.saving)
-                            .aria_label("整理段落"),
-                    ),
+                    div()
+                        .relative()
+                        .flex_1()
+                        .min_w_0()
+                        .ml(px(-10.))
+                        .child(
+                            Textarea::new(field)
+                                .appearance(false)
+                                .text_size(px(18.))
+                                .line_height(px(28.125))
+                                .px_0()
+                                .py_0()
+                                .bordered(false)
+                                .disabled(state.saving)
+                                .aria_label("整理段落"),
+                        )
+                        .when(
+                            self.settings.replace_currency_symbols && !state.saving,
+                            |d| d.child(crate::typing::composer_layer(field)),
+                        ),
                 )
             } else {
                 let range = 0..r.text.len();

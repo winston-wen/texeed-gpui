@@ -457,7 +457,14 @@ impl Workspace {
             row = row.child(context)
         }
         if let Some(f) = field {
-            row = row.child(Textarea::new(&f.editor).aria_label("对此处的单独说明，可粘贴图片"))
+            row = row.child(
+                div()
+                    .relative()
+                    .child(Textarea::new(&f.editor).aria_label("对此处的单独说明，可粘贴图片"))
+                    .when(self.settings.replace_currency_symbols, |d| {
+                        d.child(crate::typing::composer_layer(&f.editor))
+                    }),
+            )
         }
         if !array(&e["Images"]).is_empty() {
             row = row.child(self.pasted_images(i, e, paste::Place::Popup, cx))
