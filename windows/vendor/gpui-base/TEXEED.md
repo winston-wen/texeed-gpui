@@ -2,7 +2,7 @@
 
 上游 gpui-base 1.2.0，Apache-2.0，来源为 Cargo 的 crates.io 归档，SHA-256 为 96bcda5abf2e0b2489220531f5b7be364809393f5a32f2303facb7fd036c02c2。保留 src、README.md 和 LICENSE-APACHE。Cargo.toml 只保留库目标，使用本地版本标识并禁用发布。更新时对照 src/input/base 下四个文件、src/input/editor/search.rs、src/lib.rs、src/scrollbar.rs 和 src/scrollable_mask.rs。
 
-- undo_manager.rs 和 state.rs 提供只读的撤销、重做可用性，包含还未提交的非空输入组。
+- undo_manager.rs 和 state.rs 提供只读的撤销、重做可用性，包含还未提交的非空输入组。即时 Markdown 给退出列表和软换行的独立编辑记录附上行号、光标位置和可选的父级前缀。撤销、重做时从同一条记录读取，存在尚未提交的内容时暂不读取。丢弃编辑记录同时释放这些数据。
 - state.rs 和 element.rs 为多行练习及主输入预留行号，按实际折行占用空间计算。预留行没有文档位置。minimum_editor_rows 调整可见编辑区域下限。主输入框可缩到一行，默认仍有三个行号。只有可编辑控件获得焦点时才画整列底色。
 - blink_cursor.rs 将光标调为 3 DIP，输入后亮起的首个周期为 250 ms。应用通过主题设置后续周期。
 

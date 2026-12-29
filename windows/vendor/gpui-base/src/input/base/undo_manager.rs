@@ -20,6 +20,7 @@ pub(crate) enum EditIntent {
 
 #[derive(Debug)]
 struct UndoTransaction {
+    context: Option<std::rc::Rc<dyn std::any::Any>>,
     intent: EditIntent,
     changes: Vec<Change>,
     /// How many changes the most recently appended batch contributed. A batch
@@ -263,6 +264,7 @@ impl UndoManager {
             self.undo_transactions.remove(0);
         }
         self.undo_transactions.push(UndoTransaction {
+            context: None,
             intent,
             last_batch_len: changes.len(),
             recorded_changes: changes.len(),
@@ -405,6 +407,19 @@ impl UndoManager {
         self.pending_intent = None;
         self.coalescing_boundary = false;
         self.last_changed_at = None;
+    }
+
+    pub(super) fn set_context(&mut self, value: std::rc::Rc<dyn std::any::Any>) {
+        if let Some(entry) = self.undo_transactions.last_mut() {
+            entry.context = Some(value);
+        }
+    }
+
+    pub(super) fn context(&self) -> Option<std::rc::Rc<dyn std::any::Any>> {
+        if self.pending.as_ref().is_some_and(|batch| !batch.changes.is_empty()) {
+            return None;
+        }
+        self.undo_transactions.last()?.context.clone()
     }
 
     // TeXeed queries availability without closing a typing or IME transaction.

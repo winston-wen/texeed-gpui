@@ -2,7 +2,7 @@
 [package]
 edition = "2024"
 name = "gpui-base"
-version = "1.2.0+texeed.6"
+version = "1.2.0+texeed.7"
 build = false
 exclude = ["examples/"]
 publish = false

@@ -7,6 +7,10 @@ if($Scene -eq 'unlock' -and $Probe -in 'uploads','upload-return'){
     $fixture+='-uploads'
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
+if($Scene -eq 'flow' -and $Probe -eq 'exit'){
+    $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
+    $fixture+='-exit'
+}
 if($Scene -eq 'menumap'){
     if($Probe -notin 'welcome','tex','md'){throw 'Unknown menu scenario'}
     $fixture+="-$Probe"
@@ -487,6 +491,7 @@ Next paragraph
         $last='正文'
         $tail=@('','', '> > 甲乙','', '10. 外层','11. 子项','    - 孙项','','末段') -join $nl
         $base=$head+$last+$tail
+        if($Probe -eq 'exit' -and $LightTheme){$base=$base.Replace("`n","`r`n")}
         Set-Content "$fixture/flow-test" 'flow'
         [IO.File]::WriteAllText($file,$base)
     }
@@ -2097,7 +2102,9 @@ try{
         if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $article){throw 'Web paste changed on save'}
         $sourceSaved=$true
     }
-    if($Scene -eq 'flow'){
+    if($Scene -eq 'flow' -and $Probe -eq 'exit'){
+        . "$PSScriptRoot/list-exit-test.ps1"
+    }elseif($Scene -eq 'flow'){
         function Test-Flow([string]$name,[string]$start,[string]$end){
             Save-Frame $name
             Send-WindowKey 123

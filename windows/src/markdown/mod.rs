@@ -61,7 +61,7 @@ pub(crate) struct HitMap {
     follow: Cell<Option<(usize, usize)>>,
     typed: Cell<Option<(usize, u8)>>,
     gap: Cell<Option<Separator>>,
-    continuation: RefCell<Option<flow::Pending>>,
+    continuation: RefCell<Option<Rc<flow::Pending>>>,
     horizontal: RefCell<std::collections::HashMap<usize, ScrollHandle>>,
 }
 #[derive(Clone, Copy)]
@@ -205,10 +205,22 @@ impl Page {
             pan::move_by(scroll, point(delta.x, px(0.)))
         }
     }
+    pub fn refresh_editor(&mut self, editor: &EditorState, text: SharedString) {
+        self.refresh_with(text, editor.undo_context::<flow::Pending>());
+    }
     pub fn refresh(&mut self, text: SharedString) {
+        self.refresh_with(text, None);
+    }
+    fn refresh_with(&mut self, text: SharedString, next: Option<Rc<flow::Pending>>) {
         if text == self.text {
-            return;
+            let prior = self.geometry.continuation.borrow();
+            match (&*prior, &next) {
+                (None, None) => return,
+                (Some(a), Some(b)) if Rc::ptr_eq(a, b) => return,
+                _ => {}
+            }
         }
+        self.geometry.continuation.replace(next);
         self.rebuild(text)
     }
     fn rebuild(&mut self, text: SharedString) {
@@ -272,7 +284,14 @@ impl Page {
         }
         Some(first..end)
     }
-    pub fn follow_code(&self, at: usize) {
+    pub fn follow_edit(&self, at: usize, panning: bool) {
+        if at == self.text.len() && !panning && self.drag.is_none() {
+            self.reveal(at);
+        } else {
+            self.follow_code(at);
+        }
+    }
+    fn follow_code(&self, at: usize) {
         let line = self.doc.line_at(at);
         let idx = self.doc.blocks.partition_point(|b| b.end() <= line);
         self.geometry.follow.set(match self.doc.blocks.get(idx) {
@@ -288,6 +307,12 @@ impl Page {
             .partition_point(|b| b.end() <= line)
             .min(self.doc.blocks.len() - 1);
         self.follow_code(at);
+        // A newly spliced line has no measured height. A pixel-based reveal
+        // would stop at the last measured paragraph and hide the new line.
+        if at == self.text.len() && matches!(self.doc.blocks[idx], Block::Line(_)) {
+            self.list.scroll_to_end();
+            return;
+        }
         let bounds = self.list.viewport_bounds();
         if let Some(item) = self.list.bounds_for_item(idx)
             && bounds.size.height > px(0.)
@@ -456,7 +481,7 @@ impl Workspace {
         let e = tab.editor.read(cx);
         if page.instant {
             page.focused = true;
-            page.refresh(e.value());
+            page.refresh_editor(e, e.value());
             let at = e.cursor();
             let dest = if e.selected_range().is_empty() {
                 page.doc.snap(&page.text, at)

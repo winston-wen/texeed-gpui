@@ -1959,7 +1959,7 @@ dependencies = [
 
 [[package]]
 name = "gpui-base"
-version = "1.2.0+texeed.6"
+version = "1.2.0+texeed.7"
 dependencies = [
  "aho-corasick",
  "anyhow",

@@ -148,7 +148,7 @@ impl Document {
                 .get(pos)
                 .is_none_or(|p| p.range.start >= f.range.end)
         });
-        let live = page.and_then(|p| p.geometry.continuation.borrow().as_ref()?.row(text));
+        let live = page.and_then(|p| p.geometry.continuation.borrow().as_ref().map(|v| v.row()));
         let mut blocks = vec![];
         let mut i = 0;
         let len = lines.len();

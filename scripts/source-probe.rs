@@ -1,4 +1,23 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2") && std::path::Path::new("exit-list-test").is_file(){
+    if k=="f1" {
+        let v:serde_json::Value=serde_json::from_slice(&std::fs::read("exit-list-test").unwrap()).unwrap();
+        let start=v["start"].as_str().unwrap();
+        let body=format!("{}{}",start,v["tail"].as_str().unwrap());
+        self.current().unwrap().editor.update(cx,|e,cx|{
+            e.focus(w,cx);
+            e.replace_all(body,w,cx);
+            e.set_selected_range(start.len()..start.len(),cx);
+        });
+    }else{
+        assert_eq!(std::env::var("TEXEED_GPUI_TEST_BACKGROUND").as_deref(),Ok("1"));
+        assert!(std::env::var_os("TEXEED_GPUI_HOME").is_some());
+        cx.write_to_clipboard(ClipboardItem::new_string("甲\r\n乙".into()));
+        w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse("ctrl-v").unwrap(),cx);});
+    }
+    cx.stop_propagation();
+    return
+}
 if matches!(k,"f1"|"f2"|"f3"|"f4"|"f5"|"f6"|"f7"|"f8"|"f12") && std::path::Path::new("form-upload-test").is_file(){
     self.upload_probe(k,w,cx);
     cx.stop_propagation();return

@@ -1021,6 +1021,17 @@ impl<M: InputModeKind> InputBaseState<M> {
         self
     }
 
+    /// Attach presentation data to the just-committed atomic edit. The data
+    /// follows this transaction through replay and is dropped with its history.
+    pub fn set_undo_context<T: 'static>(&mut self, value: T) {
+        self.undo_manager.set_context(Rc::new(value));
+    }
+
+    /// Presentation data for the current historical state, if any.
+    pub fn undo_context<T: 'static>(&self) -> Option<Rc<T>> {
+        self.undo_manager.context()?.downcast().ok()
+    }
+
     /// TeXeed context menus use the same history and editability check as replay.
     pub fn replay_available(&self) -> (bool, bool) {
         if self.is_editable() {

@@ -356,15 +356,18 @@ impl Page {
             }
             "enter" => {
                 let op = enter(&self.doc, &self.text, selected, key.modifiers.shift);
-                self.geometry.continuation.replace(flow::Pending::new(
+                let pending = flow::Pending::new(
                     &self.doc,
                     &self.text,
                     self.doc.line_at(op.range.start),
                     key.modifiers.shift,
                     &op,
-                ));
+                );
                 self.cell = op.cell.then_some(op.at);
                 edit(editor, op, w, cx);
+                if let Some(pending) = pending {
+                    editor.update(cx, |e, _| e.set_undo_context(pending));
+                }
                 true
             }
             "backspace" | "delete" if selected.is_empty() => {
@@ -521,6 +524,16 @@ impl Workspace {
                     .unwrap()
                     .geometry
                     .insert_paragraph(state.selected_range(), &text)
+                    .or_else(|| {
+                        // Ordinary paragraphs have no pending prefix. Keep their pasted
+                        // line endings in the same coordinate system as the parsed file.
+                        if !text.contains('\r') || state.selections().len() != 1 {
+                            return None;
+                        }
+                        let insert = text.replace("\r\n", "\n").replace('\r', "\n");
+                        let end = state.selected_range().start + insert.len();
+                        Some((insert, end))
+                    })
             {
                 let mut op = change(state.selected_range(), insert);
                 op.at = dest;

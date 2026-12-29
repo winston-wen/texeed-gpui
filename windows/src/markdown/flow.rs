@@ -353,23 +353,12 @@ fn multiline(insert: &str, prefix: &str) -> Option<String> {
     Some(text.replace('\n', &format!("\n{prefix}")))
 }
 
-// The text "a\n\n\nb" by itself can't tell us whether the user just typed
-// Shift+Enter. Remember only this provisional version so undo/redo can also
-// restore the insertion point without persisting an imaginary paragraph.
+// Two edits can yield identical source but different paragraph boundaries.
+// The editor restores this state with the transaction that made the line.
 pub(super) struct Pending {
     row: usize,
     at: usize,
-    len: usize,
-    signature: u64,
     exit: Option<(String, bool)>,
-}
-fn fingerprint(parts: &[&str]) -> u64 {
-    use std::hash::Hasher;
-    let mut h = std::hash::DefaultHasher::new();
-    for s in parts {
-        h.write(s.as_bytes());
-    }
-    h.finish()
 }
 impl Pending {
     pub(super) fn new(doc: &Document, text: &str, n: usize, soft: bool, op: &Edit) -> Option<Self> {
@@ -409,16 +398,11 @@ impl Pending {
         Some(Self {
             row,
             at: op.at,
-            len: text.len() - op.range.len() + op.text.len(),
-            signature: fingerprint(&[&text[..op.range.start], &op.text, &text[op.range.end..]]),
             exit,
         })
     }
-    fn matches(&self, text: &str) -> bool {
-        text.len() == self.len && self.signature == fingerprint(&[text])
-    }
-    pub(super) fn row(&self, text: &str) -> Option<usize> {
-        self.matches(text).then_some(self.row)
+    pub(super) fn row(&self) -> usize {
+        self.row
     }
     pub(super) fn write(&self, sel: &Range<usize>, text: &str) -> Option<(String, usize)> {
         if !sel.is_empty() || sel.start != self.at || text.is_empty() {
