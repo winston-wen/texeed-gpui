@@ -512,13 +512,26 @@ impl Workspace {
             // Switching previews records the warning on that instance. Keep
             // its last good PDF for export until a new result replaces it.
             pdf.revision = u64::MAX;
-            let name = t
-                .doc
-                .path
-                .strip_prefix(&self.project.root)
-                .unwrap_or(&t.doc.path);
-            self.message = format!("当前预览：{} · 结果已过期，请重新编译", name.display());
         }
+    }
+
+    // Keep tab targets and the splitters stationary while switching entries.
+    pub(crate) fn preview_status(&self) -> Option<String> {
+        let Key::Preview(i) = self.layout.focused? else {
+            return None;
+        };
+        let t = self.tabs.get(i)?;
+        let name = t
+            .doc
+            .path
+            .strip_prefix(&self.project.root)
+            .unwrap_or(&t.doc.path);
+        let suffix = match &t.pdf {
+            None => " · 尚未编译",
+            Some(pdf) if pdf.revision != t.revision || t.failed => " · 结果已过期，请重新编译",
+            _ => "",
+        };
+        Some(format!("当前预览：{}{suffix}", name.display()))
     }
     pub fn activate(&mut self, key: Key, w: &mut Window, cx: &mut Context<Self>) {
         self.layout.open(key);

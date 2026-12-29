@@ -487,8 +487,24 @@ impl Workspace {
                 .child(
                     div()
                         .truncate()
+                        .min_w_0()
                         .when(owner.failed, |d| d.text_color(p.error))
-                        .child(status),
+                        .map(|d| {
+                            if !running
+                                && !replacing
+                                && let Some(label) = self.preview_status()
+                            {
+                                d.id(("preview-status", i))
+                                    .child(label.clone())
+                                    .tooltip(move |w, cx| {
+                                        gpui_component::tooltip::Tooltip::new(label.clone())
+                                            .build(w, cx)
+                                    })
+                                    .into_any_element()
+                            } else {
+                                d.child(status).into_any_element()
+                            }
+                        }),
                 )
                 .when_some(feedback, |bar, message| {
                     bar.child(div().truncate().child(message))

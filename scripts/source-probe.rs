@@ -29,7 +29,7 @@ if matches!(k,"f1"|"f2"|"f4"|"f8"|"f12") && std::path::Path::new("sharedinput-te
                 let inputs=t.inputs.as_ref().unwrap();
                 serde_json::json!({"name":t.name(),"export":crate::export::label(t.export_version()),"md":inputs.contains(&root.join("shared.md")),"tex":inputs.contains(&root.join("piece.tex")),"revision":t.revision,"pdf":t.pdf.as_ref().map(|p|p.revision),"generation":t.pdf.as_ref().map(|p|p.generation),"failed":t.failed})
             }).collect::<Vec<_>>();
-            let sample=serde_json::json!({"current":self.tabs[self.active].name(),"active":self.project.active_entry,"building":self.building.is_some(),"dirty":self.tabs[self.active].dirty,"entries":entries,"status":self.message});
+            let sample=serde_json::json!({"current":self.tabs[self.active].name(),"active":self.project.active_entry,"building":self.building.is_some(),"dirty":self.tabs[self.active].dirty,"entries":entries,"previewStatus":self.preview_status(),"status":self.message});
             std::fs::write("shared.json",sample.to_string()).unwrap();
             cx.stop_propagation();return
         }

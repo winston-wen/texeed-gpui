@@ -1397,7 +1397,7 @@ try{
         Send-WindowClick 812 57
         Save-Frame stale
         $stale=Read-Previews
-        if($stale.active -ne 0 -or $stale.status -notmatch '结果已过期' -or $stale.entries[0].export -notmatch '上次成功版本' -or $stale.entries[1].export -match '上次成功版本'){throw "Stale warning missing $($stale|ConvertTo-Json -Compress)"}
+        if($stale.active -ne 0 -or $stale.previewStatus -notmatch '结果已过期' -or $stale.entries[0].export -notmatch '上次成功版本' -or $stale.entries[1].export -match '上次成功版本'){throw "Stale warning missing $($stale|ConvertTo-Json -Compress)"}
         Send-WindowKey 114
         Start-Sleep -Milliseconds 410
         $jump=Read-Previews
