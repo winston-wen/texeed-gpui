@@ -3386,6 +3386,24 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         }
         Save-Frame tabBack
     }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'rich'){
+        Start-Sleep -Milliseconds 4500
+        Save-Frame rich
+        Send-Drag 473 456 1092 456 columns
+        Send-WindowClick 891 245
+        Send-ChatText '12'
+        Send-WindowClick 553 349
+        Send-ChatText '5'
+        Send-WindowClick 1111 291
+        Send-WindowClick 506 672
+        Start-Sleep -Milliseconds 500
+        Save-Frame answers
+    }
+    if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'reread'){
+        Start-Sleep -Milliseconds 2000
+        Save-Frame savedFields
+        Send-Drag 356 245 452 245 richSelected
+    }
     if($Scene -eq 'unlock' -and $Restore -and $Probe -eq 'wide'){
         Send-Drag 465 267 1080 267 slide
         Send-WindowClick 1090 244
@@ -5231,6 +5249,22 @@ f'(x)&=2x
 "@
             $turns[1].texeedFormSubmissionsV1[0].Values=@{q='旧答案'}
         }
+        if($Probe -eq 'rich'){
+            $turns=@(@{Id='t1';Question='题目';Answer=@"
+| **步骤** | 对象 | 结果 |
+|:---|:---:|---:|
+| **比较** 零点 | ``a + b`` | {{text:result}} |
+| 判断 `$v_1`$ | `$v_1 < v_2`$ | {{checkbox:detail:已复核}} |
+
+**结论** 代入 ``t`` 后是 {{text:extra}} 秒。
+
+| 第一组实验结果 | 第二组实验结果 | 第三组实验结果 | 第四组实验结果 | 第五组实验结果 | 第六组实验结果 | 第七组实验结果 |
+|---|---|---|---|---|---|---|
+| 甲组第一轮的结果 | 乙组第一轮的结果 | 丙组第一轮的结果 | 丁组第一轮的结果 | 戊组第一轮的结果 | 己组第一轮的结果 | **庚组**第一轮的结果 |
+
+最后一段保持原位。
+"@;texeedFormProtocolVersion=1})
+        }
         if($Probe -in 'base','current'){
             $turns=@(@{Id='t1';Question='题目';Answer=@"
 | 步骤 | 结果 |
@@ -5414,7 +5448,21 @@ f'(x)&=2x
     }
     if($Scene -eq 'unlock'){
         & $PSCommandPath -Scene unlock -WaitMs 1950 -Restore $state -LightTheme:$LightTheme -Probe $Probe
-        if($Probe -in 'base','current'){return}
+        if($Probe -in 'base','current','reread'){return}
+        if($Probe -eq 'rich'){
+            Compare-Region rich columns .31 .50 .47 .09 $false
+            Compare-Region rich columns .31 .25 .58 .208
+            Compare-Region rich columns .30 .62 .60 .032
+            Compare-Region columns answers .69 .303 .045 .035 $false
+            Compare-Region columns answers .41 .435 .040 .034 $false
+            Compare-Region columns answers .915 .363 .035 .035 $false
+            & $PSCommandPath -Scene unlock -WaitMs 2000 -Restore $state -LightTheme:$LightTheme -Probe reread
+            Compare-Region answers savedFields .29 .236 .66 .237
+            Compare-Region savedFields richSelected .295 .30 .071 .033 $false
+            node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state rich-form
+            if($LASTEXITCODE){throw 'Unexpected visible or saved values in the mixed form'}
+            return
+        }
         if($Probe -eq 'conflict'){
             Compare-Region restored sharedKey .61 .357 .18 .068 $false
             Compare-Region editable secondKey .56 .41 .19 .071 $false

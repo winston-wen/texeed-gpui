@@ -277,7 +277,13 @@ impl RenderOnce for Rich {
         let mut el = div()
             .when(marking, |d| d.cursor_crosshair())
             .relative()
-            .when(self.kind != "part-math", |d| d.w_full())
+            .map(|d| {
+                if self.kind == "form-fragment" {
+                    d.min_w_0().max_w_full().flex_initial()
+                } else {
+                    d.w_full()
+                }
+            })
             .child(view)
             .capture_any_mouse_down(|e: &MouseDownEvent, w, cx| {
                 if e.button == MouseButton::Right {

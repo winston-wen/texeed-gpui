@@ -337,6 +337,14 @@ if (action==='serve'){
     const {Turns}=JSON.parse(row.body);
     const journal=['crash','journal'].includes(action)?db.prepare('SELECT * FROM gpui_stream').all():null;
     const header=book.Conversations.find(c=>c.Header.Id===book.ActiveConversationId).Header;
+    if(action==='rich-form'){
+        assert.equal(Turns.length,1);
+        assert.equal(header.Draft,'未发送');
+        assert.deepEqual(Turns[0].texeedFormDraftV1,{'text:result':'12','text:extra':'5','checkbox:detail':'true'});
+        assert.ok(Turns[0].Answer.includes('**比较**')&&Turns[0].Answer.includes('$v_1 < v_2$'));
+        console.log('Verified mixed table, question, checkbox, original markup and separate unsent draft.');
+        db.close();process.exit(0);
+    }
     if(action==='old-field'){
         const [q,reply]=Turns;
         assert.equal(header.Draft,'未发送');

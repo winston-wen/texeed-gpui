@@ -14,6 +14,8 @@ button{font:inherit;font-size:14px;cursor:pointer}button:disabled{opacity:.5;cur
 form,fieldset{margin:0;padding:0;border:0}fieldset:disabled{color:var(--muted)}form{padding:6px 0}p{margin:8px 0}aside{font-size:13px;color:var(--muted);display:flex;gap:8px;align-items:center;flex-wrap:wrap}
 aside:before{content:"";background:var(--accent);width:13px;height:13px;border-radius:50%}fieldset{min-width:0}.exercise-grid{overflow-x:auto;padding-bottom:7px}
 input.stretch[type=text]{width:100%;max-width:none}
+fieldset code{font:15px/22px "Sarasa Mono SC",monospace;background:var(--code);border-radius:3px;padding:2px 4px}
+fieldset strong{color:var(--ink)}
 table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom:1px solid var(--line);text-align:left;padding:6px 9px;overflow-wrap:anywhere}th{background:var(--panel);font-weight:400}
 .message{background:var(--code);border-radius:6px;padding:8px}[hidden]{display:none!important}.number{cursor:pointer;color:#d8c09b;display:flex;gap:12px;align-items:center}.number:after{content:"";flex:1;height:1px;background:var(--line)}
 .number button{color:var(--muted);font-size:12.8px;background:none;border:0;padding:0;display:flex;gap:8px;align-items:center}.number button:before{content:"";width:72px;height:1px;background:var(--line)}
@@ -223,9 +225,11 @@ function oldAnswers(body,values){
 }
 function fields(parent,string,values){
   let at=0;
-  for(const token of string.matchAll(/\{\{([^{}]+)\}\}/g)){
+  for(const token of string.matchAll(/\x60([^\x60]+)\x60|\*\*([^*]+)\*\*|\{\{([^{}]+)\}\}/g)){
     parent.append(string.slice(at,token.index));at=token.index+token[0].length;
-    const [kind,id,option,label]=token[1].split(':'),name=kind+':'+id;
+    if(token[1]){make('code',token[1],parent);continue}
+    if(token[2]){make('strong',token[2],parent);continue}
+    const [kind,id,option,label]=token[3].split(':'),name=kind+':'+id;
     const choice=['radio','checkbox'].includes(kind);
     const box=choice?make('label','',parent):parent;
     const alone=string.trim()===token[0],multi=kind==='textarea'&&alone&&parent.tagName==='P';
@@ -322,16 +326,27 @@ function card(item,index){
   const values=state.answers[index]??={};
   body.disabled=index<state.step||state.ended;
   let table;
-  for(const line of item.answer.split('\n').filter(Boolean)){
+  for(const line of item.answer.split('\n')){
+    if(!line.trim()){table=null;continue}
     if(!line.startsWith('|')){table=null;fields(make('p','',body),line,values);continue}
-    if(/^[|\s-]+$/.test(line))continue;
+    if(table&&/^[|\s:-]+$/.test(line)){
+      const align=line.split('|').slice(1,-1).map(part=>part.trim());
+      const cols=align.map(p=>p.endsWith(':')?(p.startsWith(':')?'center':'right'):'left');
+      table.alignments=cols;
+      for(const cell of table.rows[0].cells)cell.style.textAlign=cols[cell.cellIndex];
+      continue
+    }
     const tag=table?'td':'th';
     if(!table){
       const grid=make('div','',body);grid.className='exercise-grid';
       table=make('table','',grid);
     }
     const row=make('tr','',table);
-    for(const cell of line.split('|').slice(1,-1))fields(make(tag,'',row),cell.trim(),values);
+    for(const value of line.split('|').slice(1,-1)){
+      const cell=make(tag,'',row);
+      if(table.alignments)cell.style.textAlign=table.alignments[cell.cellIndex];
+      fields(cell,value.trim(),values);
+    }
   }
   oldAnswers(body,values);
   for(const grid of body.querySelectorAll('table'))sizeGrid(grid);

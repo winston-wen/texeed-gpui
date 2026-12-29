@@ -96,10 +96,12 @@ impl Section<'_> {
     pub(super) fn grid(
         &self,
         pos: usize,
-        cells: &Cells,
+        table: &form::Table,
         w: &Window,
         cx: &Context<Workspace>,
     ) -> Div {
+        use ::markdown::mdast::AlignKind;
+        let cells = &table.cells;
         let mut cache = self.row.grids.0.borrow_mut();
         let state = cache.entry((self.s, pos)).or_default();
         if state.widths.is_empty() {
@@ -110,9 +112,14 @@ impl Section<'_> {
         for (row, cells) in cells.iter().enumerate() {
             let mut form = v_form().small().gap_0().flex().flex_row().items_center();
             for (col, width) in state.widths.iter().enumerate() {
-                let content = cells
-                    .get(col)
-                    .map(|range| self.line(range.clone(), Some(&state.scroll), cx));
+                let content = cells.get(col).map(|range| {
+                    let content = self.line(range.clone(), Some(&state.scroll), cx);
+                    match table.align.get(col) {
+                        Some(AlignKind::Right) => content.justify_end().text_right(),
+                        Some(AlignKind::Center) => content.justify_center().text_center(),
+                        _ => content,
+                    }
+                });
                 form = form.child(
                     field()
                         .flex_none()

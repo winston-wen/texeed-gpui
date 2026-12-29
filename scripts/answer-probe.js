@@ -85,6 +85,13 @@ try {
     fill('text:q','42');check(!oldBox.title&&checkBox.title.includes('旧答'),'separate tooltip');
     checkBox.click();
     check(!checkBox.title&&state.answers[2].q==='旧答'&&state.answers[2]['checkbox:q']==='true','legacy preservation');
+    scenarios[2].answer='| **题意** | 数量 |\n|:---|---:|\n| \x60{{text:sample}}\x60 | {{text:q}} |\n\n|第一组|第二组|第三组|第四组|第五组|第六组|第七组|\n|---|---|---|---|---|---|---|\n|第一组的结果|第二组的结果|第三组的结果|第四组的结果|第五组的结果|第六组的结果|第七组的结果|';
+    render();
+    const tables=reading.querySelectorAll('table');
+    const table=tables[tables.length-2];
+    check(table.querySelector('strong').textContent==='题意'&&table.querySelector('code').textContent==='{{text:sample}}','rich text in table');
+    check(!table.querySelector('[name="text:sample"]')&&table.querySelector('[name="text:q"]').value==='42','literal field token');
+    check(getComputedStyle(table.rows[1].cells[1]).textAlign==='right','cell alignment');
     const ok=document.createElement("div");
     ok.style="position:fixed;left:0;bottom:0;width:5px;height:5px;background:#2ca75f;z-index:10000";
     document.body.append(ok);

@@ -99,6 +99,8 @@ impl Palette {
             t.title_bar = p.panel;
             t.title_bar_border = p.line;
             t.foreground = p.ink;
+            t.table_head = p.panel;
+            t.table_head_foreground = p.ink;
             t.popover = p.raised;
             t.popover_foreground = p.ink;
             t.border = p.line;

@@ -226,11 +226,11 @@ impl Workspace {
         let pos = position(s, h, rect);
         let owner = cx.weak_entity();
         let dragging = s.drag.is_some();
-        let layer = div().absolute().inset_0().child(
-            canvas(
-                |_, _, _| (),
-                move |_, _, w, _| {
-                    if dragging {
+        let layer = div().absolute().inset_0().when(dragging, |layer| {
+            layer.child(
+                canvas(
+                    |_, _, _| (),
+                    move |_, _, w, _| {
                         let weak = owner.clone();
                         w.on_mouse_event(move |e: &MouseMoveEvent, phase, w, cx| {
                             if phase == DispatchPhase::Capture && e.dragging() {
@@ -245,12 +245,12 @@ impl Workspace {
                                 cx.stop_propagation()
                             }
                         });
-                    }
-                },
+                    },
+                )
+                .absolute()
+                .inset_0(),
             )
-            .absolute()
-            .inset_0(),
-        );
+        });
         // Relative positioning also works on the first paint after a cold tab switch.
         // Leave exactly one diameter at the far edges of the positioning area.
         let x = h["BookmarkBallX"].as_f64().unwrap_or(0.98).clamp(0., 1.) as f32;

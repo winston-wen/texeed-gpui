@@ -303,15 +303,17 @@ impl Section<'_> {
         };
         marks::Rich::new(self.owner.clone(), region, kind, text, r, projected)
     }
-    fn fragment(&self, pos: usize, text: &str, cx: &App) -> AnyElement {
-        if self.row.math.is_some() && text.contains(['\\', '$']) {
-            let start = pos + self.segment.text[pos..].find(text).unwrap();
-            self.prose("part-math", start..start + text.len(), cx)
+    fn fragment(&self, range: Range<usize>, table: bool, cx: &App) -> Option<AnyElement> {
+        let src = &self.segment.text[range.clone()];
+        let trim = |c| matches!(c, ' ' | '\t' | '\r') || table && c == '|';
+        let content = src.trim_start_matches(trim);
+        let start = range.end - content.len();
+        let content = content.trim_end_matches(trim);
+        (!content.is_empty()).then(|| {
+            self.prose("form-fragment", start..start + content.len(), cx)
                 .selectable(true)
                 .into_any_element()
-        } else {
-            text.to_string().into_any_element()
-        }
+        })
     }
     fn line(
         &self,
@@ -334,10 +336,7 @@ impl Section<'_> {
         let mut j = 0;
         while j < items.len() {
             let c = items[j];
-            let before = self.segment.text[pos..c.range.start].trim_matches([' ', '\t', '|']);
-            if !before.is_empty() {
-                out = out.child(self.fragment(pos, before, cx))
-            }
+            out = out.children(self.fragment(pos..c.range.start, table.is_some(), cx));
             let start = j;
             j += 1;
             while c.kind() == "radio"
@@ -352,11 +351,7 @@ impl Section<'_> {
             out = out.child(self.control(&items[start..j], alone, table, cx));
             pos = items[j - 1].range.end
         }
-        let tail = self.segment.text[pos..range.end].trim_matches([' ', '\t', '|', '\r']);
-        if !tail.is_empty() {
-            out = out.child(self.fragment(pos, tail, cx))
-        }
-        out
+        out.children(self.fragment(pos..range.end, table.is_some(), cx))
     }
     fn render(&self, w: &Window, cx: &Context<Workspace>) -> Div {
         let s = self.segment;
@@ -438,7 +433,8 @@ impl Section<'_> {
                 continue;
             }
             if let Some(table) = s.tables.iter().find(|rows| {
-                rows.first()
+                rows.cells
+                    .first()
                     .and_then(|r| r.first())
                     .is_some_and(|c| (pos..end).contains(&c.start))
             }) {
@@ -446,7 +442,12 @@ impl Section<'_> {
                     out = out.child(markdown(plain..pos))
                 }
                 out = out.child(self.grid(pos, table, w, cx));
-                let last = table.iter().flatten().next_back().map_or(end, |c| c.end);
+                let last = table
+                    .cells
+                    .iter()
+                    .flatten()
+                    .next_back()
+                    .map_or(end, |c| c.end);
                 pos = s.text[last..]
                     .find('\n')
                     .map_or(s.text.len(), |len| last + len + 1);

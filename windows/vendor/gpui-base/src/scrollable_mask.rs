@@ -110,8 +110,18 @@ pub(crate) fn horizontal_scroll_area(
                 .track_scroll(scroll_handle)
                 .child(child),
         )
-        .child(ScrollableMask::new(Axis::Horizontal, scroll_handle).id(id))
+        .child(ScrollableMask::new(Axis::Horizontal, scroll_handle).id(id.clone()))
         .child(frame)
+        .child(
+            crate::Scrollbar::horizontal(scroll_handle)
+                .id((id, "table-bar"))
+                .styles(|bar| {
+                    bar.track(|s| s.width(px(9.)))
+                        .thumb(|s| s.width(px(5.)).inset(px(2.)))
+                        .thumb_hover(|s| s.width(px(6.)).inset(px(2.)))
+                        .thumb_active(|s| s.width(px(6.)).inset(px(2.)))
+                }),
+        )
 }
 
 /// Keeps a rounded scroll viewport's corners clean at every scroll offset.

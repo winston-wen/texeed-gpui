@@ -37,13 +37,18 @@ impl Control {
     }
 }
 #[derive(Debug, Clone)]
+pub struct Table {
+    pub cells: Vec<Vec<Range<usize>>>,
+    pub align: Vec<markdown::mdast::AlignKind>,
+}
+#[derive(Debug, Clone)]
 pub struct Segment {
     pub final_answer: bool,
     pub id: String,
     pub text: String,
     pub headings: Vec<super::sections::Heading>,
     pub controls: Vec<Control>,
-    pub tables: Vec<Vec<Vec<Range<usize>>>>,
+    pub tables: Vec<Table>,
     pub frozen: Option<Value>,
 }
 impl Segment {
@@ -64,7 +69,18 @@ impl Segment {
             options.constructs.math_flow = true;
             if let Ok(doc) = markdown::to_mdast(text, &options) {
                 if interactive {
-                    s.visit(&doc, false)
+                    s.visit(&doc, false);
+                    // The native Markdown table keeps its alignment, selection
+                    // and links even when another table in the turn is a form.
+                    s.tables.retain(|rows| {
+                        let mut cells = rows.cells.iter().flatten();
+                        let Some(first) = cells.next() else {
+                            return false;
+                        };
+                        let end = cells.next_back().unwrap_or(first).end;
+                        let i = s.controls.partition_point(|c| c.range.start < first.start);
+                        s.controls.get(i).is_some_and(|c| c.range.start < end)
+                    });
                 }
                 s.headings = super::sections::scan(&doc, text);
             }
@@ -74,8 +90,10 @@ impl Segment {
     fn visit(&mut self, node: &Node, cell: bool) {
         let cell = cell || matches!(node, Node::TableCell(_));
         if let Node::Table(t) = node {
-            self.tables.push(
-                t.children
+            self.tables.push(Table {
+                align: t.align.clone(),
+                cells: t
+                    .children
                     .iter()
                     .map(|r| {
                         r.children()
@@ -88,7 +106,7 @@ impl Segment {
                             .collect()
                     })
                     .collect(),
-            );
+            });
         }
         if let Node::Text(t) = node
             && let Some(p) = &t.position
@@ -419,6 +437,15 @@ mod tests {
             let t = json!({"texeedFormSubmissionV1":s,SUBMISSIONS:[]});
             assert!(submissions(&t).next().is_none());
         }
+    }
+    #[test]
+    fn only_an_interactive_table_is_a_form() {
+        let body = "| **题意** | 数量 |\n|---|---:|\n| \x60{{text:q}}\x60 | 10 |\n\n| 判断 | 回答 |\n|---|---|\n| **甲** | {{text:q}} |";
+        let s = Schema::read(&sample(body), &[]);
+        let tables = &s.segments[0].tables;
+        assert_eq!(tables.len(), 1);
+        assert!(body[tables[0].cells[0][0].clone()].contains("判断"));
+        assert_eq!(s.controls().count(), 1);
     }
     #[test]
     fn literal_only_versioned_controls() {
