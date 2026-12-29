@@ -611,7 +611,7 @@ impl Workspace {
                                 .relative()
                                 .top(px(2.))
                                 .size(px(13.))
-                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"])),
+                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"],13.)),
                         ),
                 );
             } else if row.form.waiting {
@@ -628,7 +628,7 @@ impl Workspace {
                                 .relative()
                                 .top(px(2.))
                                 .size(px(13.))
-                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"])),
+                                .child(live::Lamp(cx.global::<palette::themes::Definition>().colors["ChatThinking"],13.)),
                         )
                         .child(
                             Button::new("resume")

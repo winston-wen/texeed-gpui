@@ -147,6 +147,26 @@ impl Session {
         });
         indices
     }
+    pub(crate) fn tab_indicator(&self, k: Key, cx: &App) -> Option<AnyElement> {
+        let Key::Chat(i) = k else { return None };
+        let chat = self.chats.get(&i)?;
+        (chat.pending.is_some() || chat.rows.iter().rev().any(|r| r.form.waiting)).then(|| {
+            live::Lamp(
+                cx.global::<palette::themes::Definition>().colors["ChatThinking"],
+                10.,
+            )
+            .into_any_element()
+        })
+    }
+    pub(crate) fn tab_title(&self, i: usize) -> Option<String> {
+        let row = self.book.as_ref()?.rows().get(i)?;
+        let title = text(&row["Header"]["Title"]);
+        Some(if title.is_empty() {
+            "新对话".to_owned()
+        } else {
+            title.to_owned()
+        })
+    }
     pub fn recent_hint(&self, i: usize) -> Option<String> {
         let row = self.book.as_ref()?.rows().get(i)?;
         Some(format!(

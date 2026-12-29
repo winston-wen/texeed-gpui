@@ -92,12 +92,24 @@ impl Default for Region {
         }
     }
 }
+#[derive(Clone, Default)]
+pub struct Strip {
+    handle: ScrollHandle,
+    pub revealed: Rc<Cell<Option<(Key, usize, Pixels)>>>,
+    pub tracking: Rc<Cell<bool>>,
+}
+impl std::ops::Deref for Strip {
+    type Target = ScrollHandle;
+    fn deref(&self) -> &ScrollHandle {
+        &self.handle
+    }
+}
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Group {
     pub keys: Vec<Key>,
     pub active: Key,
     #[serde(skip)]
-    pub strip: ScrollHandle,
+    pub strip: Strip,
 }
 impl Group {
     fn select(&mut self, key: Key) {
@@ -178,7 +190,7 @@ impl Node {
             kind: Kind::Leaf(Group {
                 keys: vec![key],
                 active: key,
-                strip: ScrollHandle::new(),
+                strip: Strip::default(),
             }),
         }
     }

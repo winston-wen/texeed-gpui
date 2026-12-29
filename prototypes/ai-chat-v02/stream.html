@@ -26,9 +26,15 @@ footer{border-top:1px solid var(--muted)}.progress:after{display:inline-block;ve
 @keyframes blink{50%{background:transparent}}
 @media(prefers-reduced-motion:reduce){.progress:after{animation:blink 1s steps(1) infinite}}
 .heading{color:var(--accent);margin-right:.5em}ul{margin:8px 0;padding-inline-start:26px}
+.tab-lamp{display:inline-block;width:10px;height:10px;border:1.5px solid var(--dot);background:var(--dot);--dot:#80c693;border-radius:50%;margin-right:8px;vertical-align:0;animation:tabPulse .8s linear infinite alternate}
+.tab-lamp[hidden]{display:none}
+@keyframes tabPulse{from{opacity:.35}to{opacity:1}}
+@media(prefers-color-scheme:light){.tab-lamp{--dot:#1a7f37}}
+@media(prefers-reduced-motion:reduce){.tab-lamp{animation:tabBlink 1s steps(1) infinite}}
+@keyframes tabBlink{50%{background:transparent}}
 </style>
 <link rel="stylesheet" href="reading.css">
-<header>TeXeed　/　断线重试<a href="index.html">返回会话表单</a></header>
+<header>TeXeed　/　<span class="tab-lamp" aria-label="处理中" hidden></span>断线重试<a href="index.html">返回会话表单</a></header>
 <main></main>
 <footer><form><textarea rows="3" aria-label="AI 对话输入"></textarea>
 <section><aside>本地模拟断线与过载，可随时停止，输入内容保存在浏览器中。</aside><button type="submit">发送</button></section></form></footer>
@@ -55,6 +61,7 @@ function stamp(time){
   return local.slice(0,10)+' ('+(zone>=0?'+':'')+zone+') '+local.slice(11,19);
 }
 function render(changed=false){
+  document.querySelector('.tab-lamp').hidden=!busy;
   if(changed){
     checkpoint??=setTimeout(()=>{checkpoint=null;save()},500);
   }else{

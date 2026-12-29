@@ -30,9 +30,15 @@ header button{float:right;padding:0 8px}#ask{margin-right:14px}
 #find output{color:var(--muted);min-width:45px;text-align:center}
 #find button{background:none;color:var(--ink);border:0;padding:2px 7px;font:inherit}
 #find button:hover{background:var(--code)}
+.tab-lamp{display:inline-block;width:10px;height:10px;border:1.5px solid var(--dot);background:var(--dot);--dot:#80c693;border-radius:50%;margin-right:8px;vertical-align:0;animation:tabPulse .8s linear infinite alternate}
+.tab-lamp[hidden]{display:none}
+@keyframes tabPulse{from{opacity:.35}to{opacity:1}}
+@media(prefers-color-scheme:light){.tab-lamp{--dot:#1a7f37}}
+@media(prefers-reduced-motion:reduce){.tab-lamp{animation:tabBlink 1s steps(1) infinite}}
+@keyframes tabBlink{50%{background:transparent}}
 </style>
 <link rel="stylesheet" href="reading.css">
-<header>TeXeed　/　<span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>
+<header>TeXeed　/　<span class="tab-lamp" aria-label="等待确认答案" hidden></span><span id="title">会话表单</span><a href="history.html">管理 AI 会话历史</a><a href="attachments.html">附件作答</a><a href="stream.html">断线重试</a><a href="queue.html">排队与引导</a><a href="sections.html">章节折叠</a><a href="grade.html">练习判题</a><details id="recent" hidden><summary>最近会话</summary><nav></nav></details><button type="button" id="ask">询问下一步</button></header>
 <dialog aria-label="需要你的决定"><form method="dialog"><header>需要你的决定<button value="close" formnovalidate>×</button></header>
 <p></p><dl></dl><section></section><div hidden><textarea rows="3" aria-label="其他意见"></textarea><section><button value="feedback">提交</button></section></div></form></dialog>
 <div id="find" role="search" hidden><input aria-label="查找问题和回答" placeholder="查找问题和回答"><output>0</output><button aria-label="上一轮">↑</button><button aria-label="下一轮">↓</button></div>
@@ -116,6 +122,7 @@ draft.value=state.draft;
 const notice=document.querySelector('#notice');
 function waiting(){return !state.ended&&scenarios[state.step]?.wait&&!state.draft.trim()}
 function status(){
+  document.querySelector('.tab-lamp').hidden=state.ended||!scenarios[state.step]?.wait;
   notice.hidden=true;
   submit.textContent=waiting()?'停止':'发送';
   submit.title=waiting()?'停止等待并结束本轮':'';

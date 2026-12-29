@@ -1,4 +1,27 @@
 // Inject only in the temporary keyboard test executable.
+if std::path::Path::new("tabbar-test").is_file(){
+    if k=="f8"{
+        let dir=self.current().unwrap().doc.path.parent().unwrap().to_path_buf();
+        for n in 1..=10{self.run(Cmd::File(dir.join(format!("chapter-{n:02}-measurement.md"))),w,cx)}
+        cx.stop_propagation();return
+    }
+    if k=="f12"{
+        let (_,g)=self.layout.owner(self.layout.focused.unwrap()).unwrap();
+        let h=&g.strip;
+        let items=g.keys.iter().enumerate().map(|(idx,&key)|{
+            let b=h.bounds_for_item(idx).unwrap();
+            serde_json::json!({"name":format!("{key:?}"),"x":f32::from(b.left()+h.offset().x),"end":f32::from(b.right()+h.offset().x),"active":key==g.active})
+        }).collect::<Vec<_>>();
+        let record=serde_json::json!({"x":f32::from(h.bounds().left()),"end":f32::from(h.bounds().right()),"offset":f32::from(-h.offset().x),"max":f32::from(h.max_offset().x),"arrows":h.arrows(),"items":items,"drag":self.gesture.is_some()});
+        std::fs::write("tabs.json",record.to_string()).unwrap();
+        cx.stop_propagation();return
+    }
+    if matches!(k,"f5"|"f6"){
+        let shortcut=if k=="f5"{"ctrl-tab"}else{"ctrl-shift-tab"};
+        w.defer(cx,move |w,cx|{w.dispatch_keystroke(Keystroke::parse(shortcut).unwrap(),cx);});
+        cx.stop_propagation();return
+    }
+}
 if matches!(k,"f8"|"f4") && std::path::Path::new("flow-test").is_file(){
     let key=if k=="f8"{"shift-enter"}else{"shift-tab"};
     w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});

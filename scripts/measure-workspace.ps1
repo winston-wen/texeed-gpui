@@ -103,7 +103,7 @@ try{
     if($Reading){
         & "$PSScriptRoot/test-window.ps1" -Scene reading -Probe measure -WaitMs 1500 -CompareTypography:$CompareTypography | Format-List
         foreach($variant in 'base','current'){
-            $data=Get-Content "$root/artifacts/checks/reading/$variant.txt" | Where-Object {$_ -match '^(true|false),'} |
+            $data=Get-Content "$root/artifacts/checks/reading-measure/$variant.txt" | Where-Object {$_ -match '^(true|false),'} |
                 ConvertFrom-Csv -Header 'SecondTab','FirstUs','SecondUs','AllocatedBytes'
             if($data.Count -ne 22){throw "Unexpected number of tab switches $($data.Count)"}
             $data | Export-Csv "$capture/reading-$variant.csv" -NoTypeInformation

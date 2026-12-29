@@ -1,4 +1,4 @@
-param([ValidateSet('mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('tabbar','mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -31,6 +31,7 @@ if($Scene -eq 'ai' -and $Probe -eq 'current'){
     $fixture+='-measure'
     $exe=Join-Path $root "target/debug/texeed-profile-current.exe"
 }
+if($Scene -eq 'reading' -and ($Probe -in 'measure','base','current' -or ($Restore -and $Restore.Contains('reading-measure')))){$fixture+='-measure'}
 if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){$fixture+="-measure"}
 if($Scene -in 'reading','mdmath','media','ink' -and $Probe -in 'base','current'){
     $exe=Join-Path $root "target/debug/texeed-profile-$Probe.exe"
@@ -171,7 +172,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('tabbar','mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -365,6 +366,12 @@ Next paragraph
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'tabbar'){
+        $file=Join-Path $project 'first.md'
+        Set-Content -LiteralPath $file -Value '第一章'
+        1..10|ForEach-Object {Set-Content -LiteralPath (Join-Path $project ('chapter-{0:00}-measurement.md' -f $_)) -Value "第 $_ 节"}
+        Set-Content "$fixture/tabbar-test" 'tabbar'
     }
     if($Scene -eq 'mixpaste'){
         $file=Join-Path $project 'paste.md'
@@ -1211,6 +1218,57 @@ try{
             Send-Pointer 0x205 0 $x $b
             Save-Frame "$Probe-$dir-idle"
         }
+    }
+    if($Scene -eq 'tabbar'){
+        function Read-Strip([string]$name){
+            Start-Sleep -Milliseconds 420
+            Save-Frame $name
+            Send-WindowKey 123
+            $info=Get-Content "$fixture/tabs.json" -Raw|ConvertFrom-Json
+            $info|ConvertTo-Json -Depth 6|Set-Content "$fixture/$name.json"
+            return $info
+        }
+        Send-WindowKey 119
+        Start-Sleep -Milliseconds 1000
+        $far=Read-Strip far
+        if($far.items.Count -ne 11 -or !$far.arrows[0] -or $far.arrows[1] -or !$far.items[-1].active){throw 'Last tab was not revealed'}
+        foreach($loc in 'title','close'){
+            $x=if($loc -eq 'title'){$far.items[-1].x+40}else{$far.items[-1].end-15}
+            Send-Pointer 0x200 0 $x 56
+            Start-Sleep -Milliseconds 1150
+            Save-Frame "hint-$loc"
+        }
+        Send-WindowClick ($far.x+14) 56
+        $back=Read-Strip back
+        if([Math]::Abs($far.offset-$back.offset-($far.end-$far.x)*0.65) -gt 1 -or !$back.arrows[1]){throw 'Missing tab scroll to left'}
+        Send-WindowClick ($far.end-14) 56
+        $next=Read-Strip next
+        if([Math]::Abs($far.offset-$next.offset) -gt 1){throw 'Missing tab scroll to right'}
+        Send-WindowKey 116
+        $first=Read-Strip first
+        if(!$first.items[0].active -or $first.arrows[0] -or !$first.arrows[1]){throw 'Ctrl+Tab did not wrap'}
+        $pt=New-Object WindowCheck+Rect
+        if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing client origin'}
+        Send-Pointer 0x200 0 409 56
+        $xy=(([int](409*$scale)+$pt.Left) -band 0xffff) -bor (([int](56*$scale)+$pt.Top) -shl 16)
+        [void][WindowCheck]::PostMessage($hwnd,0x20a,(-120 -shl 16),$xy)
+        $wheel=Read-Strip wheel
+        if([Math]::Abs($wheel.offset-120) -gt 1 -or !$wheel.items[0].active){throw "Unexpected tab wheel $($wheel.offset)"}
+        Send-WindowKey 117
+        $last=Read-Strip last
+        if(!$last.items[-1].active -or $last.arrows[1]){throw 'Ctrl+Shift+Tab did not wrap'}
+        $x=[int]($last.items[-1].x+40)
+        Send-Pointer 0x200 0 $x 56
+        Send-Pointer 0x201 1 $x 56
+        Send-Pointer 0x200 1 ($x-20) 56
+        Send-Pointer 0x200 1 ($far.x+8) 56
+        Start-Sleep -Milliseconds 520
+        $held=Read-Strip held
+        Send-WindowKey 27
+        Send-Pointer 0x202 0 ($far.x+8) 56
+        $escaped=Read-Strip escaped
+        $stopped=Read-Strip stopped
+        if(!$held.drag -or $held.offset -gt $last.offset-72 -or $escaped.drag -or $escaped.offset -ne $stopped.offset -or ($last.items.name -join ',') -cne ($stopped.items.name -join ',')){throw 'Failed edge scroll or Escape'}
     }
     if($Scene -eq 'mixpaste'){
         function Test-WebPaste([string]$name,[string]$expected,[int]$at=-1){
@@ -2499,7 +2557,7 @@ try{
         Save-Frame another
         Send-WindowKey 27
         Send-WindowKey 27
-        Send-WindowClick 875 56
+        Send-WindowClick 912 56
         Save-Frame conversation
         Send-WindowClick 1167 737
         Start-Sleep -Milliseconds 1800
@@ -3685,14 +3743,14 @@ try{
         Send-Drag 788 414 14 747 southwest
         Send-Drag 788 414 1186 747 southeast
         Send-Drag 470 414 901 236 together
-        Send-Drag 881 55 14 747 apart
+        Send-Drag 967 55 14 747 apart
         Send-Drag 522 397 522 480 linked
         Send-WindowKey 40
         Save-Frame stepped
     }
     if($Scene -eq 'corners' -and $Restore){
         Send-Drag 358 55 945 245 releaseLeft
-        Send-Drag 890 55 918 628 returnFirst
+        Send-Drag 968 55 918 628 returnFirst
         Send-Drag 790 55 896 636 releaseRight
     }
     if($Scene -eq 'dock' -and !$Restore){
@@ -3708,7 +3766,7 @@ try{
         Save-Frame 'two'
         Send-Drag 320 56 603 56 cancel -Cancel
         Send-Drag 320 56 603 56 swap
-        Send-Drag 870 56 510 110 upper
+        Send-Drag 930 56 510 110 upper
         Send-Drag 320 410 970 715 lower
         Send-Drag 740 300 785 300 resize
         Send-WindowClick 110 242
@@ -3726,8 +3784,8 @@ try{
         Send-WindowKey 35
         Save-Frame 'menu-end'
         Send-WindowKey 27
-        Send-Pointer 0x207 16 920 56
-        Send-Pointer 0x208 0 920 56
+        Send-Pointer 0x207 16 977 56
+        Send-Pointer 0x208 0 977 56
         Save-Frame 'closed'
         Send-WindowClick 864 412
         Save-Frame 'reopened'
@@ -4359,6 +4417,18 @@ if($Scene -eq 'ai' -and !$Restore){
     Compare-Region submitted unlocked 0.635 0.345 0.13 0.11 $false
     if($Probe -eq 'current'){Copy-Item "$fixture/stdout.txt" "$fixture/probe.txt" -Force}
     & $PSCommandPath -Scene ai -WaitMs 1300 -Restore $state -Probe $Probe -LightTheme:$LightTheme
+    # Status light on the chat tab is independent of the button in the composer.
+    foreach($name in 'composed','first','second','exercise','submitted','restored'){
+        $bitmap=[Drawing.Bitmap]::new("$fixture/$name.png")
+        try{
+            $green=0
+            for($x=412;$x -lt 462;$x++){for($y=48;$y -lt 64;$y++){
+                $pixel=$bitmap.GetPixel([int]($x*$bitmap.Width/1200),[int]($y*$bitmap.Height/760))
+                if($pixel.G-$pixel.R -gt 12 -and $pixel.G-$pixel.B -gt 10){$green++}
+            }}
+            if(($green -ge 8) -ne ($name -in 'first','second')){throw "Unexpected conversation indicator for $name ($green pixels)"}
+        }finally{$bitmap.Dispose()}
+    }
     node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state verify
     if($LASTEXITCODE){throw "AI state changed on reopen"}
     Compare-Region retained restored 0.26 0.055 0.18 0.039

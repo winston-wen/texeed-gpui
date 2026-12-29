@@ -5,11 +5,18 @@ function fill(id,value){
     field.value=value;field.dispatchEvent(new Event("input",{bubbles:true}))
 }
 try {
+    const lamp=document.querySelector('.tab-lamp');
+    check(!lamp.hidden,'missing waiting indicator');
+    draft.value='pending';draft.dispatchEvent(new Event('input'));
+    check(!lamp.hidden&&!waiting(),'draft ended the pending turn');
+    draft.value='';draft.dispatchEvent(new Event('input'));
     enter();
     check(waiting()&&!state.ended&&!notice.hidden,'shortcut ended the wait');
     reading.querySelector('[value="proof"]').click();fill("text:step","3");
     reading.querySelector('button[type="submit"]').click();
+    check(!lamp.hidden,'missing second wait');
     fill("textarea:question","why");reading.querySelector('button[type="submit"]').click();
+    check(lamp.hidden,'practice should not wait');
     check(state.step===2&&state.saved.length===2,'missing confirmations');
     enter();check(!notice.hidden&&state.history.length===0,'sent an empty message');
     fill("text:result","42");

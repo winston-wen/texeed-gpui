@@ -1,4 +1,5 @@
 use super::*;
+mod overflow;
 use dock::{Drop, Edge, Group, Kind, Node};
 use editor::icon;
 use gpui_kit_assets::IconName;
@@ -69,6 +70,9 @@ fn corner_target(root: &Node, key: Key, owner: usize, pos: Pos, left: Pixels) ->
     if let Kind::Leaf(g) = &hit.kind
         && (hit.region.id != owner || g.keys.len() > 1)
         && g.strip.bounds().contains(&pos)
+        // The overflow arrows cover tab titles at the corners.
+        && !(g.strip.arrows()[1] && pos.x>=g.strip.bounds().right()-px(28.))
+        && !(g.strip.arrows()[0] && pos.x<=g.strip.bounds().left()+px(28.))
         && (0..g.keys.len()).any(|i| {
             g.strip
                 .bounds_for_item(i)
@@ -317,6 +321,9 @@ impl Workspace {
                 {
                     return;
                 }
+                if drag.is_none() {
+                    self.scroll_on_drag(key, cx);
+                }
                 self.gesture = Some(Gesture::Tab {
                     key,
                     start,
@@ -429,13 +436,16 @@ impl Workspace {
         }
         let t = &self.tabs[key.index()];
         if key.preview() {
-            t.doc
-                .path
-                .with_extension("pdf")
-                .file_name()
-                .unwrap()
-                .to_string_lossy()
-                .into_owned()
+            let label = if storage::tex(&t.doc.path) {
+                format!("预览 · {}", t.name())
+            } else {
+                t.name()
+            };
+            if Self::warn_preview(t) {
+                format!("{label} ⚠")
+            } else {
+                label
+            }
         } else {
             t.name()
         }
@@ -565,7 +575,7 @@ impl Workspace {
         }
         self.focus_view(w, cx)
     }
-    fn strip(&self, g: &Group, cx: &Context<Self>) -> impl IntoElement {
+    fn tab_items(&self, g: &Group, cx: &Context<Self>) -> impl IntoElement {
         let p = self.p;
         div()
             .id("tabs")
@@ -595,7 +605,8 @@ impl Workspace {
                     };
                 let selected = key == g.active;
                 div()
-                    .id(("tab", id))
+                    // Drop the old hover timer when switching tabs.
+                    .id((if selected { "selected-tab" } else { "tab" }, id))
                     .flex()
                     .flex_shrink_0()
                     .items_center()
@@ -618,12 +629,43 @@ impl Workspace {
                         )
                     })
                     .hover(move |d| d.text_color(p.ink))
+                    .when_some(self.ai.tab_indicator(key, cx), |d, dot| d.child(dot))
                     .child(div().max_w(px(220.)).truncate().child(self.label(key)))
+                    .tooltip({
+                        let weak = cx.weak_entity();
+                        move |w, cx| {
+                            let title = weak
+                                .upgrade()
+                                .map(|view| view.read(cx).tab_hint(key))
+                                .unwrap_or_default();
+                            gpui_component::tooltip::Tooltip::new(title).build(w, cx)
+                        }
+                    })
                     .when_some(preview, |d, entry| {
                         let opened = self.layout.owner(Key::Preview(entry)).is_some();
                         d.child(
                             div()
                                 .id(("eye", i))
+                                .tooltip({
+                                    let weak = cx.weak_entity();
+                                    move |w, cx| {
+                                        let title = weak
+                                            .upgrade()
+                                            .and_then(|view| {
+                                                view.read(cx).tabs.get(entry).map(Tab::name)
+                                            })
+                                            .unwrap_or_default();
+                                        let action = if opened {
+                                            "显示已打开的预览"
+                                        } else {
+                                            "打开预览"
+                                        };
+                                        gpui_component::tooltip::Tooltip::new(format!(
+                                            "{action} · {title}"
+                                        ))
+                                        .build(w, cx)
+                                    }
+                                })
                                 .rounded_sm()
                                 .hover(move |d| d.bg(p.hover))
                                 .child(
@@ -645,6 +687,10 @@ impl Workspace {
                     .child(
                         div()
                             .id(("close", id))
+                            .tooltip(|w, cx| {
+                                gpui_component::tooltip::Tooltip::new("关闭标签 (Ctrl+F4)")
+                                    .build(w, cx)
+                            })
                             .size(px(18.))
                             .rounded_sm()
                             .flex()
@@ -740,7 +786,7 @@ impl Workspace {
                             .w_full()
                             .bg(p.panel)
                             .flex_none()
-                            .child(div().min_w_0().flex_1().child(self.strip(g, cx)))
+                            .child(self.strip(g, cx))
                             .when_some(
                                 if let Key::Chat(i) = key {
                                     Some(i)
