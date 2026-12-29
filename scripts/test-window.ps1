@@ -4587,8 +4587,10 @@ if($Scene -eq 'diagnostics'){
     Compare-Region issues transcript .255 .704 .096 .024 $false
     Compare-Region issues fixed .255 .704 .096 .024
     Compare-Region issues fixed .277 .75 .185 .03 $false
-    Compare-Region hidden closed-after-error .255 .704 .096 .024
-    Compare-Region closed-after-error reopened .255 .704 .096 .024 $false
+    # The output button and the editor leave the line-number gutter in
+    # different focus states. Compare the log tab clear of that gutter.
+    Compare-Region hidden closed-after-error .300 .704 .096 .024
+    Compare-Region closed-after-error reopened .300 .704 .096 .024 $false
     Compare-Region issues reopened .255 .704 .096 .024
     Compare-Region issues reopened .277 .75 .185 .03 $false
 }
