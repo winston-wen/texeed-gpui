@@ -52,6 +52,27 @@ pub fn watch_frame_requests(w: &Window, cx: &App, view: gpui::WeakEntity<crate::
             let Ok(result) = cx.update(|w, cx| {
                 if let Some(home) = std::env::var_os("TEXEED_GPUI_HOME") {
                     let home = std::path::PathBuf::from(home);
+                    if let Ok(target) = std::fs::read_to_string(home.join("capture-child")) {
+                        use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+                        for child in cx.windows() {
+                            if child == Window::window_handle(w) {
+                                continue;
+                            }
+                            let Ok(Some(captured)) = child.update(cx, |_, dialog, _| {
+                                let RawWindowHandle::Win32(handle) =
+                                    HasWindowHandle::window_handle(dialog).ok()?.as_raw()
+                                else {
+                                    return None;
+                                };
+                                (handle.hwnd.get().to_string() == target.trim())
+                                    .then(|| capture_frame(dialog))
+                            }) else {
+                                continue;
+                            };
+                            return captured;
+                        }
+                        anyhow::bail!("missing test dialog")
+                    }
                     if home.join("read-selection").is_file()
                         && let Some(v) = view.upgrade()
                     {

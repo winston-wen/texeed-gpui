@@ -349,7 +349,7 @@ impl Runner {
                 self.live(ws, token)?;
                 ws.ai.chats.get_mut(&i).unwrap().status = "等待你的决定…".into();
                 cx.notify();
-                Ok(q.show(ws.p, w, cx))
+                Ok(q.show(ws.ai.chats.get_mut(&i).unwrap(), ws.p, w, cx))
             })??;
             let choice = rx.await.context("确认窗口已关闭。")?;
             if choice.starts_with("用户意见：") {

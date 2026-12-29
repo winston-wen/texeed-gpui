@@ -70,6 +70,9 @@ public static class WindowCheck{
         }
     }
     [DllImport("user32.dll")] public static extern bool IsIconic(IntPtr h);
+    [DllImport("user32.dll")] public static extern bool IsWindowEnabled(IntPtr h);
+    [DllImport("user32.dll")] public static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h,uint cmd);
     [DllImport("user32.dll")] public static extern bool ShowWindowAsync(IntPtr h,int command);
     [DllImport("user32.dll")] public static extern bool PrintWindow(IntPtr h,IntPtr dc,uint flags);
     [DllImport("user32.dll")] public static extern bool GetClientRect(IntPtr h,out Rect r);
@@ -726,6 +729,38 @@ if($env:TEXEED_GPUI_CAPTURE -eq 'd3d'){
 $env:TEXEED_GPUI_TEST_BACKGROUND='1'
 $env:TEXEED_GPUI_HOME=$state
 $env:RUST_BACKTRACE='1'
+function Get-DecisionRow {
+    $client=[WindowCheck+Rect]::new()
+    if(![WindowCheck]::GetClientRect($hwnd,[ref]$client)){throw 'Missing decision client bounds'}
+    [int]($client.Bottom/$scale)-32
+}
+function Invoke-Decision([scriptblock]$Action){
+    $owner=$hwnd
+    $wasFree=$script:freeBounds
+    $target=Join-Path $state 'decision-hwnd'
+    $capture=Join-Path $state 'capture-child'
+    for($attempt=0;$attempt -lt 70;$attempt++){
+        $id=[uint32]0
+        if(Test-Path $target){
+            $child=[IntPtr]([long](Get-Content $target -Raw))
+            if([WindowCheck]::GetWindowThreadProcessId($child,[ref]$id) -and $id -eq $proc.Id -and [WindowCheck]::GetWindow($child,4) -eq $owner){break}
+        }
+        Start-Sleep -Milliseconds 100
+    }
+    if($attempt -ge 70){throw 'No owned decision window'}
+    if(![WindowCheck]::IsWindowEnabled($owner)){throw 'Decision disabled the workspace'}
+    $hwnd=$child
+    $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
+    $script:freeBounds=$true
+    try{
+        Set-Content $capture "$child"
+        Start-Sleep -Milliseconds 350
+        & $Action
+    }finally{
+        $script:freeBounds=$wasFree
+        Remove-Item -LiteralPath $capture -ErrorAction SilentlyContinue
+    }
+}
 function Send-ChatText([string]$Text){
     foreach($ch in $Text.ToCharArray()){[void][WindowCheck]::PostMessage($hwnd,0x102,[int]$ch,1)}
     Start-Sleep -Milliseconds 380
@@ -3449,7 +3484,10 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Start-Sleep -Milliseconds 2350
         Save-Frame response
         if($Probe -in 'allow','deny'){
-            if($Probe -eq 'allow'){Send-WindowClick 807 295}else{Send-WindowClick 737 295}
+            Invoke-Decision {
+                Save-Frame requested
+                if($Probe -eq 'allow'){Send-WindowClick 542 (Get-DecisionRow)}else{Send-WindowClick 465 (Get-DecisionRow)}
+            }
             Start-Sleep -Milliseconds 1600
             Save-Frame approval
         }
@@ -3941,7 +3979,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-ChatText 'queue'
         Send-WindowClick 1160 735
         Start-Sleep -Milliseconds 550
-        Send-WindowClick 811 294
+        Invoke-Decision { Send-WindowClick 565 230 }
         Start-Sleep -Milliseconds 400
         Save-Frame 'running'
         foreach($name in 'first','second','third'){
@@ -4023,8 +4061,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-ChatText 'stream'
         Send-WindowClick 1160 735
         Start-Sleep -Milliseconds 430
-        Save-Frame 'decision'
-        Send-WindowClick 811 294
+        Invoke-Decision {Save-Frame 'decision';Send-WindowClick 565 230}
         Save-Frame 'disconnect'
         Start-Sleep -Milliseconds 1100
         Save-Frame 'service'
@@ -4105,15 +4142,37 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-ChatText 'decide'
         Send-WindowClick 1148 730
         Start-Sleep -Milliseconds 380
-        Save-Frame 'ask'
-        Send-WindowClick 811 294
-        Start-Sleep -Milliseconds 250
-        Send-WindowClick 894 295
-        Send-ChatText 'alternate'
-        Save-Frame 'feedback'
-        Send-WindowClick 893 296
-        Start-Sleep -Milliseconds 260
-        Send-WindowClick 927 95
+        if($Probe -eq 'stop'){
+            Invoke-Decision {Save-Frame pendingDecision}
+            Send-WindowClick 1160 735
+            Start-Sleep -Milliseconds 1100
+            $child=[IntPtr]([long](Get-Content "$state/decision-hwnd" -Raw))
+            $id=[uint32]0
+            if([WindowCheck]::GetWindowThreadProcessId($child,[ref]$id) -and $id -eq $proc.Id){throw 'Stale prompt after Stop'}
+        }else{
+            Invoke-Decision {Save-Frame 'ask'; Send-WindowClick 565 230}
+            Start-Sleep -Milliseconds 380
+            Invoke-Decision {
+                Send-WindowClick 645 230
+                Send-ChatText 'alternate'
+                Start-Sleep -Milliseconds 510
+                Save-Frame feedback
+            }
+            Send-WindowClick 427 676
+            Send-ChatText 'retained'
+            Save-Frame concurrentDraft
+            Invoke-Decision { Send-WindowClick 645 230 }
+            Start-Sleep -Milliseconds 400
+            Invoke-Decision {
+                if($LightTheme){
+                    $pt=New-Object WindowCheck+Rect
+                    if(![WindowCheck]::ClientToScreen($hwnd,[ref]$pt)){throw 'Missing decision origin'}
+                    $xy=(([int](683*$scale)+$pt.Left) -band 0xffff) -bor (([int](20*$scale)+$pt.Top) -shl 16)
+                    [void][WindowCheck]::PostMessage($hwnd,0xa1,20,$xy)
+                    [void][WindowCheck]::PostMessage($hwnd,0xa2,20,$xy)
+                }else{[void][WindowCheck]::PostMessage($hwnd,0x10,0,0)}
+            }
+        }
         Start-Sleep -Milliseconds 450
         Save-Frame 'answered'
     }
@@ -4179,23 +4238,29 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Send-WindowClick $(if($Probe -eq 'tex'){708}else{1160}) 735
         if($Probe -eq 'consent'){
             Start-Sleep -Milliseconds 1400
-            Save-Frame approval
-            Send-WindowClick 602 334
-            Save-Frame detail
-            Send-WindowClick 602 334
-            Send-WindowClick 646 374
+            Invoke-Decision {
+                Save-Frame approval
+                $y=Get-DecisionRow
+                Send-WindowClick 350 ($y-42)
+                Start-Sleep -Milliseconds 550
+                Save-Frame detail
+                Send-WindowClick 350 ($y-42)
+                Start-Sleep -Milliseconds 550
+                Send-WindowClick 403 $y
+            }
             Start-Sleep -Milliseconds 660
-            Save-Frame once
-            Send-WindowClick 718 374
+            Invoke-Decision {Save-Frame once; Send-WindowClick 474 (Get-DecisionRow)}
             Start-Sleep -Milliseconds 1900
-            Save-Frame similar
-            Send-WindowClick 805 374
+            Invoke-Decision {Save-Frame similar; Send-WindowClick 555 (Get-DecisionRow)}
             Start-Sleep -Milliseconds 3500
-            Save-Frame changedCommand
-            Send-WindowClick 892 374
-            Send-ChatText '先说明'
-            Save-Frame feedback
-            Send-WindowClick 904 509
+            Invoke-Decision {
+                Save-Frame changedCommand
+                Send-WindowClick 645 (Get-DecisionRow)
+                Send-ChatText '先说明'
+                Start-Sleep -Milliseconds 720
+                Save-Frame feedback
+                Send-WindowClick 655 (Get-DecisionRow)
+            }
         }
         if($Probe -eq 'stop'){
             $until=(Get-Date).AddSeconds(10)
@@ -5410,7 +5475,7 @@ if($Scene -eq 'ai' -and !$Restore){
     Compare-Region retained restored 0.26 0.055 0.18 0.039
 }
 if($Scene -eq 'decision'){
-    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state decision
+    node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state $(if($Probe -eq 'stop'){'decision-stop'}else{'decision'})
     if($LASTEXITCODE){throw "Decision tool request mismatch"}
 }
 if($Scene -eq 'annotate'){

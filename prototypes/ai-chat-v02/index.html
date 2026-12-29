@@ -22,7 +22,12 @@ table{width:100%;border-collapse:collapse;table-layout:fixed}th,td{border-bottom
 .number button{color:var(--muted);font-size:12.8px;background:none;border:0;padding:0;display:flex;gap:8px;align-items:center}.number button:before{content:"";width:72px;height:1px;background:var(--line)}
 @media(prefers-color-scheme:light){.number{color:#8b6428}}
 dialog{width:min(700px,92vw);background:var(--bg);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:20px;max-height:90vh}
-dialog::backdrop{background:#14121366}dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
+dialog{position:fixed;inset:0;margin:auto;z-index:40;overflow:auto;box-shadow:0 14px 42px #1412134a;font-size:16px}
+dialog header{cursor:move;touch-action:none;user-select:none;margin:-20px -20px 16px;padding:6px 12px}
+dialog header button{cursor:pointer;border:0;background:transparent}
+dialog section button{max-width:100%;overflow-wrap:anywhere}
+dialog section button:first-child{background:var(--accent);color:var(--bg)}
+dialog section{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px;margin:12px 0}
 dialog dd{margin:0 0 12px;font-size:15px;color:var(--muted)}
 header a{float:right;margin-right:14px;color:var(--accent)}footer section{align-items:center}select{appearance:none;background:transparent;border:none;color:var(--ink);font:14px/22px "TeXeed Emoji","Microsoft YaHei UI",sans-serif;padding:2px 6px;border-radius:4px}select:hover{background:var(--code)}option{background:var(--bg)}#service{margin-left:auto;color:var(--muted);font-size:12px}
 #recent{float:right;position:relative;margin-right:14px}#recent summary{cursor:pointer}
@@ -122,7 +127,24 @@ button(modal.querySelector('section'),'其他意见',submitFeedback);
 modal.querySelector('form').onsubmit=e=>{e.preventDefault();if(e.submitter.value==='close')modal.close('');else submitFeedback()};
 feedback.onkeydown=e=>{if(e.key==='Enter'&&e.ctrlKey){e.preventDefault();submitFeedback()}};
 modal.onclose=()=>{state.decision=modal.returnValue||'用户关闭了询问，未作决定；不要擅自代选。';save()};
-document.querySelector('#ask').onclick=()=>{modal.returnValue='';feedback.value='';extra.hidden=true;modal.showModal()};
+const dragbar=modal.querySelector('header');
+function placeDecision(x,y){
+  const r=modal.getBoundingClientRect();
+  modal.style.margin='0';
+  modal.style.inset=Math.max(0,Math.min(y,innerHeight-r.height))+'px auto auto '+Math.max(0,Math.min(x,innerWidth-r.width))+'px';
+}
+dragbar.onpointerdown=e=>{
+  if(e.button!==0||e.target.closest('button'))return;
+  const r=modal.getBoundingClientRect();
+  dragbar.setPointerCapture(e.pointerId);
+  dragbar.onpointermove=p=>placeDecision(r.left+p.clientX-e.clientX,r.top+p.clientY-e.clientY);
+  dragbar.onlostpointercapture=()=>dragbar.onpointermove=null;
+};
+new ResizeObserver(()=>{if(modal.open&&modal.style.margin){const r=modal.getBoundingClientRect();placeDecision(r.x,r.y)}}).observe(modal);
+document.querySelector('#ask').onclick=()=>{
+  if(modal.open){if(!extra.hidden)feedback.focus();return}
+  modal.style.cssText='';modal.returnValue='';feedback.value='';extra.hidden=true;modal.show()
+};
 const model=document.querySelector('#model'),effort=document.querySelector('#effort'),perm=document.querySelector('#perm');
 model.value=state.model||'Fixture';perm.value=state.permission||'完全访问';
 function levels(){

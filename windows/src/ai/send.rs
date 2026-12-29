@@ -444,7 +444,12 @@ impl Connection {
                                         workspace.ai.chats.get_mut(&i).unwrap().status =
                                             "等待你的决定…".into();
                                         cx.notify();
-                                        Some(q.show(workspace.p, w, cx))
+                                        Some(q.show(
+                                            workspace.ai.chats.get_mut(&i).unwrap(),
+                                            workspace.p,
+                                            w,
+                                            cx,
+                                        ))
                                     })?
                                     .context("任务已结束")?;
                                 let result = rx.await.context("询问窗口已关闭")?;

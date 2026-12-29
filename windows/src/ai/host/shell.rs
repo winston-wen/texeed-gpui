@@ -134,7 +134,7 @@ impl Runner {
             self.writable(ws)?;
             if self.access(ws)?==1 && !ws.ai.chats[&self.i].grants.contains(&key){
                 let detail=format!("命令意图：{}\n影响范围：{}\n工作目录：{}\n\n使用当前 Windows 用户的文件、程序和网络权限。允许类似仅在本会话中生效。同目录下的简单 Git 只读查询按类型记住，其他命令要完全相同。",text(&args["intent"]),text(&args["impact"]),dir.display());
-                Ok(Some(decision::Question::approval(detail,cmd.clone(),ws.p,w,cx)))
+                Ok(Some(decision::Question::approval(detail,cmd.clone(),ws.ai.chats.get_mut(&self.i).context("会话已关闭")?,ws.p,w,cx)))
             }else{Ok(None)}
         })??;
         let mut once = false;

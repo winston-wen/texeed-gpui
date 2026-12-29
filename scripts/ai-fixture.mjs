@@ -1035,7 +1035,14 @@ if (action==='serve'){
         console.log('Verified selected snapshots, scoped live folder, skipped entries, form identity and file-only message.');
         process.exit(0);
     }
+    if(action==='decision-stop'){
+        assert.equal(requests.length,1);
+        assert.equal(Turns.length,1);
+        assert.equal(Turns[0].EndReason,'user');
+        console.log('Verified Stop retired the decision without a reply.');process.exit(0);
+    }
     if(action==='decision'){
+        assert.equal(header.Draft,'retained');
         assert.equal(requests.length,4);
         assert.equal(Turns.length,1);
         assert.equal(Turns[0].Answer,'好的，按你的决定继续。');

@@ -25,6 +25,8 @@ try {
             $wait=if($scene -in 'document','pages','print','editing','caret','diagnostics','mdmath','media','dock','draft','project','priority','index','outline','rail','native','sync','options'){5500}else{1500}
             & "$PSScriptRoot/test-window.ps1" -Scene $scene -WaitMs $wait | Format-List
         }
+        & "$PSScriptRoot/test-window.ps1" -Scene decision -WaitMs 1850 -LightTheme | Format-List
+        & "$PSScriptRoot/test-window.ps1" -Scene decision -WaitMs 1850 -Probe stop | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene keyboard -WaitMs 1800 -Probe hints | Format-List
         & "$PSScriptRoot/test-window.ps1" -Scene title -WaitMs 1800 -Probe themes | Format-List
         foreach($light in $false,$true){
