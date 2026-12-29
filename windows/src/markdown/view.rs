@@ -391,10 +391,27 @@ impl Surface {
         let active = self.focused && r.start <= self.cursor && self.cursor <= r.end;
         let (depth, body) = paragraph::quoted(raw);
         let prefix = raw.len() - body.len();
+        if let Some(q) = self.doc.listed(n)
+            && (!active || self.cursor >= q.content)
+        {
+            if q.first {
+                r.start += prefix;
+                return self.guides(q.outer, self.content(n, r, active));
+            }
+            r.start = q.content;
+            let content = self.guides(q.inner, self.line(r, 18., 27., false, false));
+            return self.guides(q.outer, div().pl(px(36. * q.level as f32)).child(content));
+        }
         if depth == 0 || (active && self.cursor < r.start + prefix) {
             return self.content(n, r, active);
         }
         r.start += prefix;
+        self.guides(depth, self.content(n, r, active))
+    }
+    fn guides(&self, depth: usize, content: Div) -> Div {
+        if depth == 0 {
+            return content;
+        }
         let count = depth.min(16);
         let color = self.p.muted;
         let guides = canvas(
@@ -416,7 +433,7 @@ impl Surface {
             .pl(px(count as f32 * 14.))
             .text_color(color)
             .child(guides)
-            .child(self.content(n, r, active))
+            .child(content)
     }
     fn content(&self, n: usize, mut r: Range<usize>, active: bool) -> Div {
         let raw = &self.source[r.clone()];
@@ -430,7 +447,11 @@ impl Surface {
                 .font_weight(FontWeight::SEMIBOLD);
         }
         if let Some(item) = flow::Item::parse(raw) {
-            let indent = px(item.indent as f32 * 10.);
+            let quote = self
+                .doc
+                .listed(n)
+                .filter(|q| q.first && (!active || self.cursor >= q.content));
+            let indent = px(quote.map_or(item.indent as f32 * 10., |q| 36. * (q.level - 1) as f32));
             if active && self.cursor < r.start + item.width {
                 return self.line(r, 18., 27., false, false);
             }
@@ -470,20 +491,27 @@ impl Surface {
                             })
                         })
                 })
-                .w(px(item.left()) - indent)
+                .w(if quote.is_some() {
+                    px(36.)
+                } else {
+                    px(item.left()) - indent
+                })
                 .flex_shrink_0()
                 .text_color(self.p.muted)
                 .text_size(px(18.))
                 .line_height(px(27.))
                 .child(marker.to_owned());
-            r.start += item.width;
-
-            return h_flex().items_start().pl(indent).child(bullet).child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .child(self.line(r, 18., 27., false, false)),
+            r.start = quote.map_or(r.start + item.width, |q| q.content);
+            let body = self.guides(
+                quote.map_or(0, |q| q.inner),
+                self.line(r, 18., 27., false, false),
             );
+
+            return h_flex()
+                .items_start()
+                .pl(indent)
+                .child(bullet)
+                .child(div().flex_1().min_w_0().child(body));
         }
         if let Some(item) = self.doc.parent(&self.source, n)
             && (!active || self.cursor >= r.start + item.column)

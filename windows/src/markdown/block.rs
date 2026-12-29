@@ -122,6 +122,7 @@ pub(super) struct Document {
     pub pictures: Vec<picture::Picture>,
     pub colors: ink::Cache,
     pub live: Option<usize>,
+    pub listed: Vec<list_quote::Quote>,
 }
 impl Document {
     pub fn parse(text: &str) -> Self {
@@ -239,6 +240,7 @@ impl Document {
             i += 1
         }
         Self {
+            listed: list_quote::scan(text, &lines, &blocks),
             lines,
             drafts,
             pending,

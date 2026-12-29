@@ -143,7 +143,11 @@ impl Surface {
             }
             let active = self.focused && self.cursor > p.range.start && self.cursor < p.range.end;
             let standalone = p.range == range;
-            if standalone && matches!(loaded, Some(Some(_))) {
+            // A quote embedded in a list aligns the image with its text column.
+            if standalone
+                && matches!(loaded, Some(Some(_)))
+                && self.doc.listed(self.doc.line_at(range.start)).is_none()
+            {
                 out = out.justify_center()
             }
             if active || matches!(loaded, Some(None)) {

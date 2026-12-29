@@ -345,7 +345,12 @@ if k == "f12" {
         sample["instant"]=self.current().unwrap().instant().into();
         sample["cell"]=self.current().unwrap().editing_cell().into();
     }
-    std::fs::write("source.json",sample.to_string()).unwrap();
+    if std::path::Path::new("exit-list-test").is_file(){
+        std::fs::write("source.pending",sample.to_string()).unwrap();
+        std::fs::rename("source.pending","source.json").unwrap();
+    }else{
+        std::fs::write("source.json",sample.to_string()).unwrap();
+    }
     cx.stop_propagation();
     return;
 }

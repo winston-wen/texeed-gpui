@@ -17,6 +17,7 @@ mod indent;
 pub(crate) mod ink;
 pub(crate) use grid::Target as GridTarget;
 mod links;
+mod list_quote;
 pub(crate) use links::heading_text;
 mod paragraph;
 pub(crate) mod picture;

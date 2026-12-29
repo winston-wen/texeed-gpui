@@ -56,7 +56,7 @@ fn prefix(raw: &str) -> String {
     }
     q
 }
-fn continued_quote(body: &str) -> Option<String> {
+pub(super) fn continued_quote(body: &str) -> Option<String> {
     let item = Item::parse(body)?;
     let after = &body[item.width..];
     if !after.starts_with('>') {
@@ -107,8 +107,8 @@ impl Document {
             };
             return format!("\n{}\n{q}{hashes}", q.trim_end());
         }
-        if let Some(tail) = continued_quote(body) {
-            q.push_str(&tail)
+        if let Some(listed) = self.listed(n) {
+            q = listed.continuation(self, text);
         } else if let Some(item) = Item::parse(body) {
             if soft {
                 return format!("\n{q}{}", " ".repeat(item.column));
@@ -164,9 +164,17 @@ impl Document {
         let row = self.lines[n].clone();
         let outer = &quote[..quote.rfind('>').unwrap()];
         if n > 0 && &text[self.lines[n - 1].clone()] == quote.trim_end() {
+            let spacer = if self.listed(n).is_some()
+                && n >= 2
+                && text[self.lines[n - 2].clone()].starts_with(outer)
+            {
+                outer
+            } else {
+                outer.trim_end()
+            };
             return change(
                 self.lines[n - 1].start..row.end,
-                format!("{}\n{outer}", outer.trim_end()),
+                format!("{spacer}\n{outer}"),
             );
         }
         change(row, outer)
@@ -184,6 +192,17 @@ impl Document {
         let quote = &raw[..raw.len() - body.len()];
         if sel.end > row.end || sel.start < row.start + quote.len() {
             return None;
+        }
+        if let Some(q) = self.listed(n)
+            && sel.start >= q.content
+        {
+            if !soft && sel.is_empty() && q.content == row.end && raw.contains('>') {
+                return Some(self.exit_quote(text, n, raw));
+            }
+            return Some(change(
+                sel.clone(),
+                self.separator(text, n, soft, sel.end == row.end),
+            ));
         }
         if !soft && sel.is_empty() {
             if let Some(item) = Item::parse(body) {
@@ -207,6 +226,9 @@ impl Document {
         ))
     }
     pub(super) fn start_of_content(&self, text: &str, n: usize) -> usize {
+        if let Some(q) = self.listed(n) {
+            return q.content;
+        }
         let row = &self.lines[n];
         let (_, body) = quoted(&text[row.clone()]);
         let offset = if let Some(i) = Item::parse(body) {
@@ -224,7 +246,28 @@ impl Document {
         let raw = &text[r.clone()];
         let (depth, body) = quoted(raw);
         let quote = &raw[..raw.len() - body.len()];
+        if let Some(q) = self.listed(n)
+            && at == q.content
+        {
+            if !q.first
+                && n > 0
+                && let Some(prev) = self.listed(n - 1)
+                && prev.inner == q.inner
+                && prev.outer == q.outer
+                && prev.level == q.level
+                && prev.content < self.lines[n - 1].end
+            {
+                return Some(change(self.lines[n - 1].end..at, ""));
+            }
+            let keep = text[r.start..at].rfind('>')?;
+            return Some(change(r.start + keep..at, ""));
+        }
         if depth > 0 {
+            if let Some(item) = Item::parse(body)
+                && at == r.start + quote.len() + item.width
+            {
+                return Some(change(r.start + quote.len() + item.indent..at, ""));
+            }
             if at != r.start + quote.len() {
                 return None;
             }
@@ -326,8 +369,8 @@ impl Document {
         let (depth, body) = quoted(raw);
         let mut prefix = prefix(raw);
         let mut suffix = String::new();
-        if let Some(tail) = continued_quote(body) {
-            prefix.push_str(&tail)
+        if let Some(q) = self.listed(n) {
+            prefix = q.continuation(self, s)
         } else if depth > 0 {
             let item = Item::parse(body)?;
             if sel.end < r.end {
@@ -363,6 +406,19 @@ pub(super) struct Pending {
 impl Pending {
     pub(super) fn new(doc: &Document, text: &str, n: usize, soft: bool, op: &Edit) -> Option<Self> {
         let line = &doc.lines[n];
+        let end = doc.line_at(op.range.end);
+        if !soft
+            && let Some(q) = doc.listed(end)
+            && q.content == op.range.end
+            && line.start == op.range.start
+        {
+            let prefix = op.text.rsplit('\n').next()?;
+            return (!prefix.is_empty()).then(|| Self {
+                row: n + op.text.matches('\n').count(),
+                at: op.at,
+                exit: Some((prefix.to_owned(), false)),
+            });
+        }
         if !matches!(doc.block(n), Some(Block::Line(_)))
             || op.range.end != line.end
             || op.range.start < line.start

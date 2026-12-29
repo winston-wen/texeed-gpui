@@ -7,9 +7,9 @@ if($Scene -eq 'unlock' -and $Probe -in 'uploads','upload-return'){
     $fixture+='-uploads'
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
 }
-if($Scene -eq 'flow' -and $Probe -eq 'exit'){
+if($Scene -eq 'flow' -and $Probe -in 'exit','listquote'){
     $exe=Join-Path $root 'target/debug/texeed-source-test.exe'
-    $fixture+='-exit'
+    $fixture+="-$Probe"
 }
 if($Scene -eq 'menumap'){
     if($Probe -notin 'welcome','tex','md'){throw 'Unknown menu scenario'}
@@ -2102,8 +2102,21 @@ try{
         if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $article){throw 'Web paste changed on save'}
         $sourceSaved=$true
     }
-    if($Scene -eq 'flow' -and $Probe -eq 'exit'){
-        . "$PSScriptRoot/list-exit-test.ps1"
+    if($Scene -eq 'flow' -and $Probe -in 'exit','listquote'){
+        function Read-ListState {
+            $response=Join-Path $fixture 'source.json'
+            if(Test-Path -LiteralPath $response){Remove-Item -LiteralPath $response}
+            Send-WindowKey 123
+            # F12 publishes a new snapshot by renaming a fully written file.
+            $clock=[Diagnostics.Stopwatch]::StartNew()
+            while(!(Test-Path -LiteralPath $response)){
+                if($clock.ElapsedMilliseconds -gt 4000){throw "Missing $Probe editor snapshot"}
+                Start-Sleep -Milliseconds 20
+            }
+            Get-Content -LiteralPath $response -Raw | ConvertFrom-Json
+        }
+        if($Probe -eq 'exit'){. "$PSScriptRoot/list-exit-test.ps1"}
+        else{. "$PSScriptRoot/list-quote-test.ps1"}
     }elseif($Scene -eq 'flow'){
         function Test-Flow([string]$name,[string]$start,[string]$end){
             Save-Frame $name
