@@ -69,6 +69,7 @@ try {
     & "$PSScriptRoot/test-window.ps1" -Scene multi -WaitMs 1900 -Probe edge
     & "$PSScriptRoot/test-window.ps1" -Scene ai -WaitMs 5500 -Probe answers
     & "$PSScriptRoot/test-window.ps1" -Scene exports -WaitMs 5500 -Probe keys
+    & "$PSScriptRoot/test-window.ps1" -Scene mixpaste -WaitMs 2400 -Probe keys -LightTheme:$LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene flow -WaitMs 2400 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene gaps -WaitMs 5500 -Probe keys
     & "$PSScriptRoot/test-window.ps1" -Scene prose -WaitMs 1800 -Probe keys

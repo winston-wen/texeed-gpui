@@ -19,6 +19,7 @@ mod links;
 mod paragraph;
 mod picture;
 mod prose;
+mod rich;
 mod split;
 pub(crate) use grid::cell_input;
 mod table;

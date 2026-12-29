@@ -216,6 +216,8 @@ pub(super) fn enter(doc: &Document, text: &str, selection: Range<usize>, soft: b
 pub(super) fn edit(editor: &Entity<EditorState>, change: Edit, w: &mut Window, cx: &mut App) {
     editor.update(cx, |e, cx| {
         e.end_undo_group();
+        // Capture the intended caret, including when a new block follows the sentence.
+        e.begin_undo_group();
         e.replace_ranges([(change.range, change.text)], w, cx);
         e.set_selected_range(change.at..change.at, cx);
         e.end_undo_group()
@@ -489,8 +491,12 @@ impl Workspace {
         if ((key.key == "v" && key.modifiers == Modifiers::control())
             || (key.key == "insert" && key.modifiers == Modifiers::shift()))
             && !self.tabs[i].editing_cell()
-            && let Some(item) = cx.read_from_clipboard()
         {
+            let mut data = grid::read_item(cx);
+            if self.paste_rich(&mut data, w, cx) {
+                return true;
+            }
+            let Some(item) = data else { return false };
             let tab = &mut self.tabs[i];
             let page = tab.markdown.as_mut().unwrap();
             let editor = tab.editor.read(cx);

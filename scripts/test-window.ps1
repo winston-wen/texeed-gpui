@@ -1,4 +1,4 @@
-param([ValidateSet('diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('mixpaste','diagnostics','multi','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -10,7 +10,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -171,7 +171,7 @@ if($Scene -eq 'draft'){$config.DebounceMs=4000}
 if($Scene -in 'zoom','options','sync','pages','dock','measure','pan'){$config.AutoCropPdf=$false}
 if($Scene -eq 'recovery' -or ($Scene -eq 'source' -and $LightTheme)){$config.ReplaceCurrencySymbols=$true}
 $startArgs=@{}
-if($Scene -in @('diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('mixpaste','diagnostics','multi','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -365,6 +365,12 @@ Next paragraph
             $file=Join-Path $project '圈选.md'
             [IO.File]::WriteAllText($file,"# 速度🍎`n`n甲乙丙丁，原文第二段。`n`n| 项目 | 速度 |`n| --- | --- |`n| 甲 | 每秒三米 |`n`n``````tex`n\alpha+\beta`n``````")
         }
+    }
+    if($Scene -eq 'mixpaste'){
+        $file=Join-Path $project 'paste.md'
+        [IO.File]::WriteAllText($file,'甲乙')
+        Set-Content "$fixture/mixpaste-test" 'html'
+        Set-Content "$fixture/grid.txt" 'fallback'
     }
     if($Scene -eq 'flow'){
         $file=Join-Path $project 'flow.md'
@@ -1205,6 +1211,58 @@ try{
             Send-Pointer 0x205 0 $x $b
             Save-Frame "$Probe-$dir-idle"
         }
+    }
+    if($Scene -eq 'mixpaste'){
+        function Test-WebPaste([string]$name,[string]$expected,[int]$at=-1){
+            Save-Frame $name
+            Send-WindowKey 123
+            $v=Get-Content "$fixture/source.json" -Raw|ConvertFrom-Json
+            $v|ConvertTo-Json -Depth 5|Set-Content "$fixture/$name.json"
+            if($v.text -cne $expected -or ($at -ge 0 -and ($v.cursor -ne $at -or !$v.caret))){throw "Paste $name at $($v.cursor) expected $at in $($v.text)"}
+        }
+        function Send-WebPaste([string]$html){
+            [IO.File]::WriteAllText("$fixture/grid.html","Version:1.0<!--StartFragment-->$html<!--EndFragment-->")
+            Send-WindowKey 119
+        }
+        $nl=[string][char]10
+        $fence=([string][char]96)*3
+        Send-WindowClick 411 105
+        Send-WindowKey 36
+        Send-WindowKey 39
+        Test-WebPaste before '甲乙' 3
+        Remove-Item -LiteralPath "$fixture/grid.txt"
+        Send-WebPaste "<p>保留</p><img src='https://example.invalid/unavailable.png'>"
+        Test-WebPaste rejected '甲乙' 3
+        $reject=Get-Content "$fixture/rejected.json" -Raw|ConvertFrom-Json
+        if($reject.status -notlike '*无法完整粘贴*' -or $reject.dirty){throw 'Invalid HTML must not mutate the document'}
+        Set-Content "$fixture/grid.txt" 'fallback'
+        Send-WebPaste "<pre><code class='language-rust'><span>fn</span> main() {<br>    hello();<br>}</code></pre>"
+        $expected=@('甲乙','',($fence+'rust'),'fn main() {','    hello();','}',$fence) -join $nl
+        Test-WebPaste code $expected 3
+        Send-WindowKey 116
+        Test-WebPaste undo '甲乙'
+        Send-WindowKey 117
+        Test-WebPaste redo $expected 3
+        Send-ChatText 'Z'
+        Test-WebPaste continue ('甲Z'+$expected.Substring(1)) 4
+        Send-WindowKey 116
+        Test-WebPaste aftertyping $expected 3
+        Send-WindowKey 116
+        Test-WebPaste reverted '甲乙' 3
+        Send-WindowKey 120
+        Send-WebPaste "<h2>小节</h2><blockquote>见 <a href='demo.md'>说明</a></blockquote><ol><li>打开<ul><li>编辑</li></ul></li><li><b>保存</b></li></ol>"
+        $article=@('## 小节','','> 见 [说明](demo.md)','','1. 打开','   - 编辑','2. **保存**') -join $nl
+        Test-WebPaste article $article ([Text.Encoding]::UTF8.GetByteCount($article))
+        Send-WindowKey 116
+        Test-WebPaste selection '甲乙'
+        $range=Get-Content "$fixture/selection.json" -Raw|ConvertFrom-Json
+        if($range.selection.start -ne 0 -or $range.selection.end -ne 6){throw 'Undo lost selected text'}
+        Send-WindowKey 117
+        Test-WebPaste restored $article ([Text.Encoding]::UTF8.GetByteCount($article))
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 700
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $article){throw 'Web paste changed on save'}
+        $sourceSaved=$true
     }
     if($Scene -eq 'flow'){
         function Test-Flow([string]$name,[string]$start,[string]$end){
@@ -3884,7 +3942,7 @@ try{
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

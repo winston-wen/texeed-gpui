@@ -123,9 +123,13 @@ pub fn supported(path: &Path) -> bool {
         })
 }
 fn link(path: &Path) -> Option<String> {
-    let label = path
-        .file_stem()?
-        .to_str()?
+    image_link(path, None)
+}
+pub(super) fn image_link(path: &Path, alt: Option<&str>) -> Option<String> {
+    let label = alt
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(path.file_stem()?.to_str()?)
+        .replace(['\n', '\r'], " ")
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;")
@@ -304,7 +308,7 @@ impl Workspace {
         cx.notify()
     }
 }
-fn allows(doc: &Document, text: &str, sel: &Range<usize>) -> bool {
+pub(super) fn allows(doc: &Document, text: &str, sel: &Range<usize>) -> bool {
     let first = doc.line_at(sel.start);
     let last = doc.line_at(sel.end);
     if (first..=last).any(|n| {

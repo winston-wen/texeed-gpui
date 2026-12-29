@@ -8,3 +8,4 @@ pub(super) fn write(_: &Window,text:&str,whole:bool,html:Option<&str>)->Option<(
 }
 pub(super) fn read_html(_:&Window)->Option<String>{std::fs::read_to_string("grid.html").ok()}
 pub(super) fn read_text(_:&App)->Option<String>{std::fs::read_to_string("grid.txt").ok()}
+pub(in crate::markdown) fn read_item(cx:&App)->Option<ClipboardItem>{read_text(cx).map(ClipboardItem::new_string)}

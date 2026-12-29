@@ -131,6 +131,9 @@ pub(super) fn read_html(w: &Window) -> Option<String> {
     }
 }
 
+pub(in crate::markdown) fn read_item(cx: &App) -> Option<ClipboardItem> {
+    cx.read_from_clipboard()
+}
 pub(super) fn read_text(cx: &App) -> Option<String> {
     cx.read_from_clipboard().and_then(|v| v.text())
 }

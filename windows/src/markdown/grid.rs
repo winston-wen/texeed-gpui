@@ -11,7 +11,10 @@ pub(super) use drag::{Drag, Hit};
 mod clipboard;
 mod tools;
 mod transfer;
-pub(super) use clipboard::has_table;
+pub(super) use clipboard::{has_table, read_item};
+pub(super) fn html_fragment(w: &Window) -> Option<String> {
+    clipboard::read_html(w)
+}
 pub(super) use structure::{Action, Alignment, address, restructure};
 pub(crate) use tools::Target;
 pub(super) use transfer::paste;
