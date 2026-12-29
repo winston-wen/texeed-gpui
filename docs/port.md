@@ -562,6 +562,15 @@ scripts/test-source.ps1 在两个主题执行 caret 的 emoji 和 emoji-md 以�
 
 后台测试同时指定 TEXEED_GPUI_TEST_BACKGROUND=1 和 TEXEED_GPUI_HOME。GPUI 复制粘贴只用进程内存，Markdown 的专用 Win32 格式在该环境中禁用，组合键测试使用独立的表格剪贴板。六组表情窗口测试前后检查系统剪贴板序号相同。annotate -Probe tex-currency 以客户区 DIP 定位表情后「乙丙丁，原文」，拖选端点为 392 和 482。截图另含窗口边框。检查批注的 SQLite 内容和本地服务收到的实际请求。实际跨程序交换、物理组合键和输入法合成仍需另测。
 
+实窗回归可从 PowerShell 7 启动独立测试桌面。命令块在仓库根目录下的新进程执行，不继承调用者的局部变量。测试桌面仅承载子进程的窗口，不隔离文件、网络或系统剪贴板，仍须使用测试数据目录和后台剪贴板。普通桌面测试中的 FixtureForeground 记录了两次测试窗口位于前台的情况。独立桌面不切换当前输入桌面。Direct3D 的富表格测试在独立桌面复测通过，普通桌面曾观察到保存前后表格相差约 6 DIP，尚未确定触发条件。
+
+```powershell
+./scripts/test-desktop.ps1 {
+    $env:TEXEED_GPUI_CAPTURE='d3d'
+    ./scripts/test-window.ps1 -Scene unlock -Probe rich -WaitMs 1900
+}
+```
+
 ### 大纲、书签和当前 PDF
 
 大纲与书签双击或按 Enter 时，若所有源码都在后台，优先定位当前可见的编译入口。当前预览必须编译成功且版本一致，编译、外部变更和保存确认均未占用工作区。程序在后台按该次编译的输入记录检查依赖，核对通过才向 SyncTeX 查询。PDF 页面按裁边坐标绘制两秒高亮，目标在视区高度 35% 处，靠近页首尾时限制在可滚动范围内。后续切换、滚动或再次跳转会取消旧定位。
