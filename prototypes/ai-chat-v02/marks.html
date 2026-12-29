@@ -34,8 +34,12 @@ select{margin:0 0 6px auto;padding:4px;display:block;background:var(--code);colo
 #items{max-height:118px;overflow:auto;font-size:13px}p[data-saved]{box-shadow:-3px 0 var(--accent)}
 #notice{color:var(--muted);font-size:13px}#save{background:var(--accent);color:var(--bg)}
 #orbit button{padding:0;cursor:zoom-in;max-width:100%}#orbit svg{display:block;max-width:100%;height:auto}
-#imageBox{width:min(95vw,980px)}#imageBox nav{display:flex;align-items:baseline;gap:16px;justify-content:center}
-#imageBox section{overflow:auto;height:68vh;display:grid}#imageBox svg{margin:auto}
+#imageBox{box-sizing:border-box;resize:both;overflow:hidden;width:min(95vw,1000px);height:min(92vh,720px);min-width:min(360px,95vw);min-height:min(280px,92vh);max-width:98vw;max-height:98vh;padding:0 16px 16px}
+#imageBox[open]{display:flex;flex-direction:column}
+#imageBox>strong{font-size:14px;font-weight:400;line-height:40px;cursor:move;user-select:none;touch-action:none}
+#imageBox nav{display:flex;align-items:center;gap:6px;justify-content:center;flex:none;height:52px}
+#imageBox output{width:60px;text-align:center}
+#imageBox section{overflow:auto;flex:1;display:grid;min-height:0}#imageBox svg{margin:auto}
 </style>
 <header><a href="sections.html">‹　章节折叠</a>　/　书签与跳转　/　<a href="branch.html">选区追问 ›</a></header>
 <main id="reading">
@@ -98,15 +102,36 @@ const rows=[...reading.querySelectorAll('p[id]')]
 const large=orbit.querySelector('svg').cloneNode(true)
 const viewport=imageBox.querySelector('section')
 viewport.append(large)
-let zoom=1
-function resizeImage(n){
- zoom=Math.max(.1,Math.min(16,n))
+let zoom=1,autoFit=true
+function resizeImage(n,fit=false){
+ autoFit=fit
+ zoom=fit?n:Math.max(.05,Math.min(8,n))
  large.setAttribute('width',324*zoom)
  large.setAttribute('height',124*zoom)
  imageBox.querySelector('output').value=Math.round(100*zoom)+'%'
 }
-const fitImage=()=>resizeImage(Math.min(1,viewport.clientWidth/324,viewport.clientHeight/124))
-orbit.querySelector('button').onclick=()=>{imageBox.showModal();fitImage()}
+const fitImage=()=>resizeImage(Math.min(1,(viewport.offsetWidth-2)/324,(viewport.offsetHeight-2)/124),true)
+new ResizeObserver(()=>{if(imageBox.open&&autoFit)fitImage()}).observe(viewport)
+const bar=imageBox.querySelector('strong')
+bar.onpointerdown=e=>{
+ if(e.button)return
+ const rect=imageBox.getBoundingClientRect(),dx=e.clientX-rect.x,dy=e.clientY-rect.y
+ bar.setPointerCapture(e.pointerId)
+ bar.onpointermove=ev=>{
+  imageBox.style.margin='0'
+  imageBox.style.left=Math.max(0,Math.min(innerWidth-rect.width,ev.clientX-dx))+'px'
+  imageBox.style.top=Math.max(0,Math.min(innerHeight-rect.height,ev.clientY-dy))+'px'
+ }
+ bar.onlostpointercapture=()=>{bar.onpointermove=null}
+}
+orbit.querySelector('button').onclick=()=>{
+ imageBox.removeAttribute('style')
+ imageBox.showModal();fitImage();imageBox.querySelector('nav button:last-child').focus()
+}
+imageBox.onkeydown=e=>{
+ if(!['-','+','='].includes(e.key))return
+ e.preventDefault();resizeImage(e.key==='-'?zoom/1.25:zoom*1.25)
+}
 imageBox.querySelector('nav').onclick=e=>{
  switch(e.target.textContent){
  case '−':resizeImage(zoom/1.25);break

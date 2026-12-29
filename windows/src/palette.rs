@@ -43,7 +43,7 @@ pub struct Palette {
 }
 pub(crate) mod themes;
 impl Palette {
-    fn read(def: &themes::Definition) -> Self {
+    pub(crate) fn read(def: &themes::Definition) -> Self {
         let c = |name: &str| def.colors[name];
         Self {
             bg: c("EditorBackground"),

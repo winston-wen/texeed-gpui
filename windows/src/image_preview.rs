@@ -11,7 +11,7 @@ pub(crate) enum Location {
     Remote(url::Url),
 }
 use gpui_component::{
-    WindowExt,
+    Sizable,
     button::{Button, ButtonVariants},
     h_flex,
     scroll::ScrollableElement,
@@ -205,6 +205,9 @@ impl Asset for Decoded {
     }
 }
 struct Viewer {
+    title: String,
+    palette: Palette,
+    owner: Option<isize>,
     focus: FocusHandle,
     picture: Picture,
     resolution: Option<(f32, Arc<RenderImage>)>,
@@ -218,18 +221,31 @@ fn fit(p: &Picture, size: Size<Pixels>) -> f32 {
 fn area(w: &Window) -> Size<Pixels> {
     let size = w.viewport_size();
     gpui::size(
-        (size.width - px(100.)).clamp(px(100.), px(946.)),
-        (size.height - px(200.)).clamp(px(80.), px(560.)),
+        (size.width - px(32.)).max(px(1.)),
+        (size.height - px(BAR + 68.)).max(px(1.)),
     )
 }
 impl Viewer {
+    fn release_owner(&mut self) {
+        use windows_sys::Win32::UI::{
+            Input::KeyboardAndMouse::EnableWindow, WindowsAndMessaging::IsWindow,
+        };
+        if let Some(parent) = self.owner.take() {
+            unsafe {
+                if IsWindow(parent as _) != 0 {
+                    EnableWindow(parent as _, 1);
+                }
+            }
+        }
+    }
     fn zoom(&mut self, action: &str, w: &mut Window, cx: &mut Context<Self>) {
         let scale = self.scale.unwrap_or_else(|| fit(&self.picture, area(w)));
         self.scale = match action {
             "适应" => None,
             "100%" => Some(1.),
             "关闭" => {
-                w.close_dialog(cx);
+                self.release_owner();
+                w.remove_window();
                 return;
             }
             _ => Some(
@@ -288,7 +304,13 @@ impl Render for Viewer {
             .filter(|(f, _)| *f == factor)
             .map(|(_, i)| i)
             .unwrap_or(&self.picture.image);
-        let mut row = h_flex().justify_center().gap_1().flex_wrap();
+        let p = self.palette;
+        let mut row = h_flex()
+            .flex_none()
+            .h(px(52.))
+            .w_full()
+            .justify_center()
+            .gap_1();
         for action in ["−", "+", "适应", "100%", "关闭"] {
             if action == "+" {
                 row = row.child(
@@ -300,6 +322,8 @@ impl Render for Viewer {
             }
             row = row.child(
                 Button::new(action)
+                    .when(action == "关闭", |b| b.track_focus(&self.focus))
+                    .small()
                     .ghost()
                     .label(action)
                     .on_click(cx.listener(move |this, _, w, cx| this.zoom(action, w, cx))),
@@ -308,36 +332,58 @@ impl Render for Viewer {
         let width = px(self.picture.width * scale);
         let height = px(self.picture.height * scale);
         v_flex()
-            .w_full()
-            .gap_3()
-            .track_focus(&self.focus)
-            .on_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
+            .size_full()
+            .bg(p.bg)
+            .text_color(p.ink)
+            .font_family("Microsoft YaHei UI")
+            .text_size(px(14.))
+            .capture_key_down(cx.listener(|this, e: &KeyDownEvent, w, cx| {
                 let key = match e.keystroke.key.as_str() {
                     "=" | "+" | "add" => "+",
                     "-" | "subtract" => "−",
                     "escape" => "关闭",
+                    "enter" | "space" if this.focus.is_focused(w) => "关闭",
                     _ => return,
                 };
                 this.zoom(key, w, cx);
+                w.prevent_default();
                 cx.stop_propagation()
             }))
+            .child(
+                TitleBar::new()
+                    .h(px(BAR))
+                    .bg(p.panel)
+                    .on_close_window(cx.listener(|this, _, w, cx| this.zoom("关闭", w, cx)))
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .pl_3()
+                            .truncate()
+                            .child(self.title.clone()),
+                    ),
+            )
             .child(row)
             .child(
-                div().w(viewport.width).h(viewport.height).child(
-                    div()
-                        .id("picture-scroll")
-                        .size_full()
-                        .child(
-                            div()
-                                .flex()
-                                .items_center()
-                                .justify_center()
-                                .w(width.max(viewport.width))
-                                .h(height.max(viewport.height))
-                                .child(img(image.clone()).id("zoomed").w(width).h(height)),
-                        )
-                        .overflow_scrollbar(),
-                ),
+                div()
+                    .ml(px(16.))
+                    .w(viewport.width)
+                    .h(viewport.height)
+                    .child(
+                        div()
+                            .id("picture-scroll")
+                            .size_full()
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .w(width.max(viewport.width))
+                                    .h(height.max(viewport.height))
+                                    .child(img(image.clone()).id("zoomed").w(width).h(height)),
+                            )
+                            .overflow_scrollbar(),
+                    ),
             )
     }
 }
@@ -347,36 +393,107 @@ pub fn open(picture: Picture, title: String, w: &mut Window, cx: &mut App) {
     } else {
         title
     };
-    let focus = cx.focus_handle();
-    let viewer = cx.new(|cx: &mut Context<Viewer>| {
-        cx.on_release(|v, cx| {
-            if let Some((_, image)) = v.resolution.take() {
-                cx.drop_image(image, None)
+    let Some(parent) = hwnd(w) else {
+        return;
+    };
+    let palette = Palette::read(cx.global::<palette::themes::Definition>());
+    let background =
+        cfg!(debug_assertions) && std::env::var_os("TEXEED_GPUI_TEST_BACKGROUND").is_some();
+    let extent = w
+        .display(cx)
+        .map(|d| d.visible_bounds())
+        .unwrap_or_else(|| w.bounds());
+    let size = size(px(1000.), px(720.)).min(&extent.size);
+    let mut bounds = Bounds::centered_at(w.bounds().center(), size);
+    bounds.origin.x = bounds
+        .left()
+        .clamp(extent.left(), extent.right() - size.width);
+    bounds.origin.y = bounds
+        .top()
+        .clamp(extent.top(), extent.bottom() - size.height);
+    let options = WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(bounds)),
+        window_min_size: Some(gpui::size(px(360.), px(280.))),
+        focus: !background,
+        ..TitleBar::window_options()
+    };
+    let launch = cx.open_window(options, move |w, cx| {
+        w.set_window_title(&title);
+        let focus = cx.focus_handle();
+        let owner = attach(w, parent, background);
+        let viewer = cx.new(|cx: &mut Context<Viewer>| {
+            cx.on_release(|v, cx| {
+                v.release_owner();
+                if let Some((_, image)) = v.resolution.take() {
+                    cx.drop_image(image, None)
+                }
+                if !cx.has_global::<Cache>()
+                    || !cx.global::<Cache>().files.values().any(|(_, p)| {
+                        p.as_ref()
+                            .is_some_and(|img| Arc::ptr_eq(img, &v.picture.image))
+                    })
+                {
+                    cx.drop_image(v.picture.image.clone(), None);
+                }
+            })
+            .detach();
+            Viewer {
+                owner,
+                title,
+                palette,
+                focus: focus.clone(),
+                picture,
+                request: 0.,
+                resolution: None,
+                scale: None,
             }
-            if !cx.has_global::<Cache>()
-                || !cx.global::<Cache>().files.values().any(|(_, p)| {
-                    p.as_ref()
-                        .is_some_and(|img| Arc::ptr_eq(img, &v.picture.image))
-                })
-            {
-                cx.drop_image(v.picture.image.clone(), None);
-            }
-        })
-        .detach();
-        Viewer {
-            focus: focus.clone(),
-            picture,
-            request: 0.,
-            resolution: None,
-            scale: None,
+        });
+        let weak = viewer.downgrade();
+        w.on_window_should_close(cx, move |_, cx| {
+            let _ = weak.update(cx, |v, _| v.release_owner());
+            true
+        });
+        w.on_next_frame(move |w, cx| focus.focus(w, cx));
+        cx.new(|cx| Root::new(viewer, w, cx))
+    });
+    cx.spawn(async move |_| {
+        if let Err(e) = launch.await {
+            eprintln!("无法打开图片预览。{e:#}")
         }
-    });
-    w.open_dialog(cx, move |d, w, _| {
-        d.title(title.clone())
-            .width(area(w).width + px(54.))
-            .margin_top(px(18.))
-            .overlay_closable(false)
-            .child(viewer.clone())
-    });
-    w.on_next_frame(move |w, cx| focus.focus(w, cx))
+    })
+    .detach();
+}
+fn hwnd(w: &Window) -> Option<isize> {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(h) = HasWindowHandle::window_handle(w).ok()?.as_raw() else {
+        return None;
+    };
+    Some(h.hwnd.get())
+}
+// The initiating window may no longer be the active HWND after the
+// asynchronous image decode. Always attach to that specific owner.
+fn attach(w: &mut Window, parent: isize, background: bool) -> Option<isize> {
+    use windows_sys::Win32::UI::{
+        Input::KeyboardAndMouse::{EnableWindow, IsWindowEnabled},
+        WindowsAndMessaging::*,
+    };
+    let child = hwnd(w)?;
+    unsafe {
+        if IsWindow(parent as _) == 0 || IsWindowEnabled(parent as _) == 0 {
+            w.remove_window();
+            return None;
+        }
+        SetWindowLongPtrW(child as _, GWLP_HWNDPARENT, parent);
+        if GetWindow(child as _, GW_OWNER) as isize != parent {
+            w.remove_window();
+            return None;
+        }
+        let style = GetWindowLongPtrW(child as _, GWL_EXSTYLE);
+        SetWindowLongPtrW(child as _, GWL_EXSTYLE, style & !(WS_EX_APPWINDOW as isize));
+        EnableWindow(parent as _, 0);
+    }
+    if background && let Some(dir) = std::env::var_os("TEXEED_GPUI_HOME") {
+        let _ = std::fs::write(PathBuf::from(dir).join("picture-hwnd"), child.to_string());
+    }
+    Some(parent)
 }

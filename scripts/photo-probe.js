@@ -51,6 +51,13 @@ const {chromium}=require(require.resolve('playwright',{paths:[__dirname,dirname(
             await page.locator('#imageBox nav button').nth(1).click();
             assert.equal(await page.locator('#imageBox output').textContent(),'125%');
             await page.screenshot({path:resolve(out,'orbit-'+colorScheme+'.png')});
+            const output=page.locator('#imageBox output');
+            for(let n=0;n<12;n++)await page.keyboard.press('=');
+            assert.equal(await output.textContent(),'800%');
+            for(let n=0;n<25;n++)await page.keyboard.press('-');
+            assert.equal(await output.textContent(),'5%');
+            await page.locator('#imageBox nav button').nth(2).click();
+            assert.equal(await output.textContent(),'100%');
             await page.keyboard.press('Escape');
             await orbit.click({button:'right'});
             await page.locator('#add').click();

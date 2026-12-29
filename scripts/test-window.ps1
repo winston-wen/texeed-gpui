@@ -749,10 +749,12 @@ function Get-DecisionRow {
     if(![WindowCheck]::GetClientRect($hwnd,[ref]$client)){throw 'Missing decision client bounds'}
     [int]($client.Bottom/$scale)-32
 }
-function Invoke-Decision([scriptblock]$Action){
+function Invoke-Decision([scriptblock]$Action){Invoke-OwnedWindow decision $Action}
+function Invoke-Picture([scriptblock]$Action){Invoke-OwnedWindow picture $Action}
+function Invoke-OwnedWindow([string]$Kind,[scriptblock]$Action){
     $owner=$hwnd
     $wasFree=$script:freeBounds
-    $target=Join-Path $state 'decision-hwnd'
+    $target=Join-Path $state "$Kind-hwnd"
     $capture=Join-Path $state 'capture-child'
     for($attempt=0;$attempt -lt 70;$attempt++){
         $id=[uint32]0
@@ -762,8 +764,8 @@ function Invoke-Decision([scriptblock]$Action){
         }
         Start-Sleep -Milliseconds 100
     }
-    if($attempt -ge 70){throw 'No owned decision window'}
-    if(![WindowCheck]::IsWindowEnabled($owner)){throw 'Decision disabled the workspace'}
+    if($attempt -ge 70){throw "No owned $Kind window"}
+    if([WindowCheck]::IsWindowEnabled($owner) -ne ($Kind -eq 'decision')){throw "Unexpected modal state for $Kind"}
     $hwnd=$child
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     $script:freeBounds=$true
@@ -774,6 +776,14 @@ function Invoke-Decision([scriptblock]$Action){
     }finally{
         $script:freeBounds=$wasFree
         Remove-Item -LiteralPath $capture -ErrorAction SilentlyContinue
+    }
+    if($Kind -eq 'picture'){
+        for($attempt=0;$attempt -lt 50;$attempt++){
+            if([WindowCheck]::IsWindowEnabled($owner) -and [WindowCheck]::GetWindow($child,4) -ne $owner){break}
+            Start-Sleep -Milliseconds 100
+        }
+        if($attempt -ge 50){throw "Closing picture did not release its owner"}
+        Start-Sleep -Milliseconds 430
     }
 }
 function Send-ChatText([string]$Text){
@@ -2630,10 +2640,12 @@ try{
         if($Probe -eq 'keys'){
             Send-Pointer 0x200 0 720 260
             Send-WindowKey 113
-            Save-Frame zoom
-            Send-WindowKey 187
-            Save-Frame plus
-            Send-WindowKey 27
+            Invoke-Picture {
+                Save-Frame zoom
+                Send-WindowKey 187
+                Save-Frame plus
+                Send-WindowKey 27
+            }
             Save-Frame closed
         }
         Send-WindowClick 710 260
@@ -2650,9 +2662,15 @@ try{
         Save-Frame files
         Send-WindowClick 114 326
         Start-Sleep -Milliseconds 730
-        Save-Frame explorer
-        Send-WindowKey 27
-        Start-Sleep -Milliseconds 380
+        Invoke-Picture {
+            Save-Frame explorer
+            Send-WindowKey 187
+            Save-Frame enlarged
+            Send-WindowKey 189
+            Save-Frame originalSize
+            [void][WindowCheck]::PostMessage($hwnd,0x10,0,0)
+        }
+        Save-Frame fileReturned
         if($Probe -eq 'keys'){
             Send-WindowClick 420 369
             Set-Content "$fixture/drop-test" "Image"
@@ -3451,10 +3469,37 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
     }elseif($Scene -eq 'marks' -and $Probe -eq 'pictures' -and $Restore){
         Save-Frame photos
         Send-WindowClick 452 270
-        Save-Frame opened
-        Send-WindowClick 567 80
-        Save-Frame magnified
-        Send-WindowKey 27
+        Invoke-Picture {
+            Save-Frame opened
+            Send-WindowClick 473 64
+            Save-Frame magnified
+            $savedRect=Get-TestBounds
+            function Resize-Picture([int]$WidthPx,[int]$HeightPx,[string]$Name){
+                $oldRect=Get-TestBounds
+                if(![WindowCheck]::SetWindowPos($hwnd,0,$oldRect.Left+14,$oldRect.Top+8,$WidthPx,$HeightPx,20)){throw 'Picture move/resize failed'}
+                Start-Sleep -Milliseconds 660
+                $newRect=Get-TestBounds
+                if($newRect.Left -ne $oldRect.Left+14 -or $newRect.Top -ne $oldRect.Top+8){throw 'Picture did not move'}
+                Save-Frame $Name
+            }
+            Resize-Picture (360*$scale) (280*$scale) manualSmall
+            $rect=Get-TestBounds
+            $center=($rect.Right-$rect.Left)/$scale/2-6
+            Send-WindowClick ($center+10) 65
+            Save-Frame fitSmall
+            Resize-Picture ($savedRect.Right-$savedRect.Left) ($savedRect.Bottom-$savedRect.Top) fitLarge
+            foreach($k in 1..10){Send-WindowKey 187}
+            Save-Frame maxZoom
+            Send-WindowKey 187
+            Save-Frame atMax
+            Send-WindowClick 565 65
+            Save-Frame natural
+            foreach($k in 1..14){Send-WindowKey 189}
+            Save-Frame minZoom
+            Send-WindowKey 189
+            Save-Frame atMin
+            Send-WindowKey 27
+        }
         Save-Frame dismissed
         Send-Pointer 0x204 2 452 270
         Send-Pointer 0x205 0 452 270
@@ -5503,7 +5548,8 @@ if($Scene -eq 'media' -and $Probe -notin 'base','current'){
     Compare-Region initial edit 0.28 0.274 0.25 0.036 $false
     Compare-Region initial reading 0.53 0.30 0.15 0.10
     Compare-Region reading recolor 0.53 0.30 0.15 0.10 $false
-    Compare-Region files explorer 0.53 0.30 0.15 0.10 $false
+    Compare-Region explorer enlarged .33 .49 .34 .13 $false
+    Compare-Region explorer originalSize .33 .49 .34 .13
     if($Probe -eq 'keys'){
         Compare-Region zoom plus 0.36 0.42 0.04 0.13 $false
         Compare-Region initial closed 0.53 0.30 0.15 0.10
@@ -5867,7 +5913,7 @@ f'(x)&=2x
             $first=$first.Replace('再次核对。','请看 \eqref{a} 和 \ref{b} 还有 `code`。')
         }
         if($Probe -eq 'pictures'){
-            Set-Content "$project/orbit plot.svg" '<svg xmlns="http://www.w3.org/2000/svg" width="324" height="124"><rect width="324" height="124" rx="8" fill="#182c43"/><ellipse cx="162" cy="62" rx="120" ry="44" stroke-width="3" stroke="#3cbbc8" fill="none"/><circle cx="90" cy="62" r="14" fill="#ffc251"/></svg>'
+            Set-Content "$project/orbit plot.svg" '<svg xmlns="http://www.w3.org/2000/svg" width="384" height="124"><rect width="384" height="124" rx="8" fill="#182c43"/><ellipse cx="192" cy="62" rx="120" ry="44" stroke-width="3" stroke="#3cbbc8" fill="none"/><circle cx="90" cy="62" r="14" fill="#ffc251"/></svg>'
             $first=@"
 观察轨道。
 
@@ -6152,6 +6198,13 @@ f'(x)&=2x
             Compare-Region photos dismissed .29 .28 .25 .16
             Compare-Region photos opened .29 .28 .25 .16 $false
             Compare-Region opened magnified .34 .41 .31 .15 $false
+            Compare-Region manualSmall fitSmall .17 .19 .1 .07 $false
+            Compare-Region opened fitLarge .32 .4 .34 .26
+            Compare-Region maxZoom atMax .40 .075 .052 .029
+            Compare-Region maxZoom opened .40 .075 .052 .029 $false
+            Compare-Region opened natural .32 .40 .34 .26
+            Compare-Region minZoom atMin .40 .075 .052 .029
+            Compare-Region minZoom opened .40 .075 .052 .029 $false
             Compare-Region dismissed tagged .281 .31 .007 .125 $false
             node --no-warnings "$PSScriptRoot/ai-fixture.mjs" $state picture-anchor
             if($LASTEXITCODE){throw 'Lost image annotation'}
