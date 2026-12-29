@@ -656,6 +656,15 @@ if($Scene -in 'legacy','invert'){
     $file=Join-Path $state $(if($Restore -or $Scene -eq 'invert'){'renamed/main.tex'}else{'renamed/note.md'})
     $startArgs.ArgumentList='"'+$file+'"'
 }
+if($Scene -eq 'narrow' -and $Probe -eq 'levels'){
+    New-Item "$state/app/Themes" -ItemType Directory -Force|Out-Null
+    Copy-Item $exe "$state/app/texeed.exe"
+    $exe="$state/app/texeed.exe"
+    foreach($index in 1..32){
+        $id="theme-$index"
+        @{id=$id;name="主题 $index";isDark=$true;colors=@{Accent='#75FFC8'}} | ConvertTo-Json | Set-Content "$state/app/Themes/$id.json"
+    }
+}
 if($Scene -eq 'title'){
     $project=Join-Path $state 'project'
     $file=Join-Path $project 'note.md'
@@ -4919,7 +4928,43 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
         Save-Frame 'saved'
         if($early -or !(Get-Content $file -First 1).StartsWith(' ')){throw 'Expected a pending draft followed by live save'}
     }
-    if($Scene -eq 'narrow' -and $Probe -eq 'focus'){
+    if($Scene -eq 'narrow' -and $Probe -eq 'levels'){
+        Send-WindowClick 54 20
+        Save-Frame root
+        Send-WindowKey 37
+        Save-Frame leftRoot
+        Send-WindowKey 40
+        Send-WindowKey 40
+        Send-WindowKey 39
+        Save-Frame view
+        Send-WindowKey 40
+        Save-Frame ordinary
+        Send-WindowKey 39
+        Save-Frame rightOrdinary
+        Send-WindowKey 36
+        Send-WindowKey 13
+        Save-Frame first
+        Send-WindowKey 35
+        Save-Frame last
+        Send-WindowClick 48 56
+        Save-Frame hovered
+        Send-Pointer 0x200 0 500 56
+        Save-Frame returned
+        Send-WindowKey 37
+        Save-Frame up
+        Send-WindowKey 27
+        Save-Frame closed
+        Send-WindowClick 54 20
+        Send-WindowKey 13
+        Save-Frame files
+        $width=880
+        Start-Sleep -Milliseconds 510
+        [void](Get-TestBounds)
+        Start-Sleep -Milliseconds 570
+        Save-Frame expanded
+        Send-WindowKey 27
+        Save-Frame afterEscape
+    }elseif($Scene -eq 'narrow' -and $Probe -eq 'focus'){
         Save-Frame home
         foreach($id in 'open','new','ai','check'){
             Send-WindowKey 9
@@ -5221,7 +5266,20 @@ if($Scene -eq 'alt'){
     Compare-Region view parent 0.16 0.06 0.18 0.15
     Compare-Region initial dismissed 0.03 0 0.42 0.42
 }
-if($Scene -eq 'narrow' -and $Probe -eq 'focus'){
+if($Scene -eq 'narrow' -and $Probe -eq 'levels'){
+    Compare-Region initial root .05 .08 .38 .15 $false
+    Compare-Region root leftRoot .05 .08 .38 .15
+    Compare-Region view ordinary .05 .10 .38 .08 $false
+    Compare-Region ordinary rightOrdinary .05 .08 .38 .15
+    Compare-Region first last .05 .063 .34 .026
+    Compare-Region first last .05 .12 .38 .59 $false
+    Compare-Region hovered returned .03 .061 .13 .029 $false
+    Compare-Region hovered returned .03 .10 .58 .03
+    Compare-Region view returned .05 .08 .38 .15
+    Compare-Region root up .05 .06 .38 .12 $false
+    Compare-Region initial closed .05 .08 .38 .15
+    Compare-Region expanded afterEscape .05 .08 .38 .15
+}elseif($Scene -eq 'narrow' -and $Probe -eq 'focus'){
     Compare-Region home open 0.022 0.072 0.136 0.05 $false
     Compare-Region open new 0.165 0.072 0.13 0.05 $false
     Compare-Region new ai 0.30 0.072 0.13 0.05 $false
@@ -5242,7 +5300,8 @@ if($Scene -eq 'narrow' -and $Probe -eq 'focus'){
     Compare-Region top view 0.04 0.08 0.4 0.16 $false
     Compare-Region view themes 0.04 0.08 0.4 0.16 $false
     Compare-Region view back 0.06 0.18 0.43 0.057
-    Compare-Region view back 0.06 0.105 0.43 0.02 $false
+    # The first enabled item has focus both on entry and after returning.
+    Compare-Region view back 0.06 0.105 0.43 0.02
     Compare-Region top parent 0.06 0.18 0.43 0.08
     Compare-Region next closed 0.04 0.08 0.54 0.31
 }

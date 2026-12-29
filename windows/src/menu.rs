@@ -78,6 +78,7 @@ pub enum Cmd {
 pub struct Navigation {
     pub alt: bool,
     pub alt_down: bool,
+    compact: bool,
     pub revealed: bool,
     pub group: Option<usize>,
     pub panel: Option<Panel>,
@@ -91,7 +92,16 @@ impl Navigation {
     pub fn close(&mut self) {
         *self = Self {
             alt_down: self.alt_down,
+            compact: self.compact,
             ..Self::default()
+        }
+    }
+    pub fn adapt(&mut self, compact: bool) {
+        if self.compact != compact {
+            self.compact = compact;
+            if self.panel.is_some() || self.group.is_some() {
+                self.close()
+            }
         }
     }
     // Releasing a chord one key at a time must never re-arm Alt.
@@ -117,7 +127,7 @@ impl Navigation {
         }
         self.panel = Some(panel);
         self.revealed = true;
-        self.row = None;
+        self.row = self.compact.then_some(0);
     }
     fn toggle(&mut self, narrow: bool, fullscreen: bool) {
         if self.group.is_some() || self.panel.is_some() || (fullscreen && self.revealed) {
@@ -377,6 +387,15 @@ impl Workspace {
         }
     }
 
+    pub(super) fn open_panel(&mut self, panel: Panel, w: &Window, cx: &App) {
+        self.nav.show(panel);
+        if self.nav.compact && panel.sub() {
+            self.nav.row = self
+                .rows(panel, w.is_fullscreen(), cx)
+                .iter()
+                .position(|r| r.enabled);
+        }
+    }
     pub fn modifiers(
         &mut self,
         event: &ModifiersChangedEvent,
@@ -427,9 +446,7 @@ impl Workspace {
                     };
                     self.nav.row = Some(choices[next]);
                     if let Some(panel) = self.nav.panel {
-                        let back = narrow && panel != Panel::Top;
-                        self.nav.scroll[usize::from(panel.sub())]
-                            .scroll_to_item(choices[next] + usize::from(back));
+                        self.nav.scroll[usize::from(panel.sub())].scroll_to_item(choices[next]);
                     }
                 }
             }
@@ -439,6 +456,8 @@ impl Workspace {
                     self.nav.row = self.rows(p, full, cx).iter().position(|row| row.enabled)
                 }
             }
+            "left" if narrow && self.nav.panel == Some(Panel::Top) => {}
+            "right" if narrow => {}
             "left"
                 if narrow
                     || matches!(
@@ -461,6 +480,12 @@ impl Workspace {
                     self.run(cmd, w, cx)
                 }
             }
+            _ if !narrow && self.nav.panel.is_none() && ACCESS.contains(&key) => {
+                let index = ACCESS.iter().position(|k| *k == key).unwrap();
+                self.nav.show(Panel::Group(index));
+                self.nav.row = Some(0);
+            }
+            _ if key.len() == 1 || matches!(key, "backspace" | "delete" | "tab") => {}
             _ => return false,
         }
         true
@@ -684,7 +709,7 @@ impl Workspace {
                     .hover(move |d| d.bg(p.hover).text_color(p.ink))
                     .child(if narrow { "☰" } else { *name })
                     .on_click(cx.listener(move |this, _, _, cx| {
-                        if this.nav.panel == Some(panel) {
+                        if this.nav.panel == Some(panel) || (narrow && this.nav.panel.is_some()) {
                             this.nav.close()
                         } else {
                             this.nav.show(panel)
@@ -790,6 +815,7 @@ impl Workspace {
             self.nav.row
         };
         let depth = usize::from(panel.sub());
+        let back = narrow && panel != Panel::Top;
         div()
             .absolute()
             .top(px(placement.y))
@@ -802,15 +828,38 @@ impl Workspace {
             .bg(p.panel)
             .rounded_md()
             .p_1()
+            .when(back, |d| {
+                let label = match panel {
+                    Panel::Top => unreachable!(),
+                    Panel::Group(i) => TITLES[i].split('(').next().unwrap(),
+                    Panel::Recent => "最近打开",
+                    Panel::Themes => "主题",
+                    Panel::Chats => "其他",
+                    Panel::Export => "导出 PDF",
+                };
+                d.child(
+                    div()
+                        .id("menu-back")
+                        .flex()
+                        .items_center()
+                        .gap_2()
+                        .h(px(28.))
+                        .px_2()
+                        .rounded_sm()
+                        .text_color(p.muted)
+                        .cursor_pointer()
+                        .hover(move |s| s.text_color(p.accent))
+                        .child(div().text_size(px(18.)).child("‹"))
+                        .child(label)
+                        .on_click(cx.listener(|this, _, w, cx| this.run(Cmd::Back, w, cx))),
+                )
+            })
             .child(
                 div()
                     .id(("menu-list", depth))
                     .track_scroll(&self.nav.scroll[depth])
-                    .max_h(w.viewport_size().height - px(BAR + 16.))
+                    .max_h(w.viewport_size().height - px(BAR + 16. + if back { 28. } else { 0. }))
                     .overflow_y_scroll()
-                    .when(narrow && panel != Panel::Top, |d| {
-                        d.child(self.button("← 返回", Cmd::Back, true, cx))
-                    })
                     .children(rows.into_iter().enumerate().map(|(i, r)| {
                         let Some(cmd) = r.cmd else {
                             return div().h(px(1.)).my_1().bg(p.line).into_any_element();

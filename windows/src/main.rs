@@ -504,7 +504,7 @@ impl Workspace {
     fn run(&mut self, cmd: Cmd, w: &mut Window, cx: &mut Context<Self>) {
         self.tab_menu = None;
         if let Cmd::Panel(panel) = cmd {
-            self.nav.show(panel)
+            self.open_panel(panel, w, cx)
         } else if cmd == Cmd::Back {
             self.nav.back(w.viewport_size().width < px(NARROW))
         } else {
@@ -707,22 +707,18 @@ impl Workspace {
             })
             .child(label)
             .when(enabled, |d| {
-                // The compact Back row disappears after activation. Keep
-                // keyboard input routed to the existing workspace focus.
-                d.when(cmd != Cmd::Back, |d| {
-                    d.tab_index(0)
-                        .focus(move |d| d.border_color(if primary { p.ink } else { p.accent }))
-                })
-                .cursor_pointer()
-                .hover(move |d| {
-                    if primary {
-                        d.opacity(0.9)
-                    } else {
-                        d.bg(p.hover)
-                    }
-                })
-                .active(|d| d.opacity(0.7))
-                .on_click(cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)))
+                d.tab_index(0)
+                    .focus(move |d| d.border_color(if primary { p.ink } else { p.accent }))
+                    .cursor_pointer()
+                    .hover(move |d| {
+                        if primary {
+                            d.opacity(0.9)
+                        } else {
+                            d.bg(p.hover)
+                        }
+                    })
+                    .active(|d| d.opacity(0.7))
+                    .on_click(cx.listener(move |this, _, w, cx| this.run(cmd.clone(), w, cx)))
             })
     }
 }
@@ -735,6 +731,7 @@ impl Render for Workspace {
         let size = w.viewport_size();
         let width: f32 = size.width.into();
         let narrow = width < NARROW;
+        self.nav.adapt(narrow);
         let bar = !w.is_fullscreen() || self.nav.revealed;
         let height = f32::from(size.height) - if bar { BAR } else { 0. };
         let p = self.p;
