@@ -228,7 +228,12 @@ fn markdown_headings(file: &Arc<PathBuf>, source: &str) -> Parsed {
             if let Node::Heading(h) = &node
                 && let Some(at) = &h.position
             {
-                let mut row = Row::new(file, (at.start.line - 1) as u32, &node.to_string(), "");
+                let mut row = Row::new(
+                    file,
+                    (at.start.line - 1) as u32,
+                    &crate::markdown::heading_text(&node),
+                    "",
+                );
                 row.level = h.depth.into();
                 parsed.headings.push(row)
             }

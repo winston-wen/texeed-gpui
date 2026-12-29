@@ -332,31 +332,8 @@ impl Page {
                 self.select(editor, dest, dest, w, cx);
                 return true;
             }
-            if matches!(k, "b" | "i" | "u")
-                && !key.modifiers.shift
-                && !matches!(self.doc.block(n), Some(Block::Code(_)))
-            {
-                let (left, right) = match k {
-                    "b" => ("**", "**"),
-                    "i" => ("*", "*"),
-                    _ => ("<u>", "</u>"),
-                };
-                let start = selected.start;
-                let end = selected.end;
-                let remove =
-                    self.text[..start].ends_with(left) && self.text[end..].starts_with(right);
-                let old = &self.text[selected.clone()];
-                let (r, replacement, base) = if remove {
-                    (
-                        start - left.len()..end + right.len(),
-                        old.to_owned(),
-                        start - left.len(),
-                    )
-                } else {
-                    (selected, format!("{left}{old}{right}"), start + left.len())
-                };
-                edit(editor, change(r, replacement), w, cx);
-                self.select(editor, base, base + old.len(), w, cx);
+            if matches!(k, "b" | "i" | "u") && !key.modifiers.shift {
+                self.toggle_emphasis(editor, k, w, cx);
                 return true;
             }
             return false;

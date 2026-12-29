@@ -490,6 +490,12 @@ impl Workspace {
         }
         true
     }
+    pub(crate) fn emphasis_key(&self, key: &Keystroke, w: &Window, cx: &App) -> bool {
+        key.modifiers == Modifiers::control()
+            && matches!(key.key.as_str(), "b" | "i" | "u")
+            && self.current().is_some_and(Tab::instant)
+            && self.markdown_focused(w, cx)
+    }
     pub fn key(&mut self, event: &KeyDownEvent, w: &mut Window, cx: &mut Context<Self>) {
         self.ai.end_press();
         self.nav.alt = false;
@@ -598,6 +604,14 @@ impl Workspace {
             && self.complete_command(w, cx)
         {
         } else if m.control && !m.alt && !m.platform {
+            if self.emphasis_key(&event.keystroke, w, cx) {
+                if !event.is_held && !self.tabs[self.active].sequence.multiple() {
+                    self.markdown_key(&event.keystroke, w, cx);
+                }
+                w.prevent_default();
+                cx.stop_propagation();
+                return;
+            }
             cmd = Some(match (k, m.shift) {
                 ("t", false)
                     if self.current().is_some_and(|t| t.instant())
@@ -641,7 +655,12 @@ impl Workspace {
                 {
                     Cmd::Mode
                 }
-                ("b", false) if !self.markdown_focused(w, cx) => Cmd::Sidebar,
+                ("b", false)
+                    if !(self.current().is_some_and(Tab::instant)
+                        && self.markdown_focused(w, cx)) =>
+                {
+                    Cmd::Sidebar
+                }
                 ("f4", false) => {
                     let Some(key) = self.layout.focused else {
                         return;

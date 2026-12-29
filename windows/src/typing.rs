@@ -691,6 +691,10 @@ impl Workspace {
             }
             return;
         }
+        // Leave formatting to KeyDown, where auto-repeat is distinguishable.
+        if self.emphasis_key(&event.keystroke, w, cx) {
+            return;
+        }
         if self.multi_key(&event.keystroke, w, cx) || self.markdown_key(&event.keystroke, w, cx) {
             w.prevent_default();
             cx.stop_propagation();

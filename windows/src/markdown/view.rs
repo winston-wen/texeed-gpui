@@ -137,12 +137,48 @@ impl Display {
             }
             return d;
         }
+        let mut flags = 0;
+        let mut prev = 0;
+        for (marker, flag) in emphasis::markers(s, cursor.and_then(|c| c.checked_sub(start))) {
+            d.inline(&s[prev..marker.start], start + prev, cell, cursor, p, flags);
+            flags ^= flag;
+            prev = marker.end;
+        }
+        d.inline(&s[prev..], start + prev, cell, cursor, p, flags);
+        d
+    }
+    fn inline(
+        &mut self,
+        s: &str,
+        start: usize,
+        cell: bool,
+        cursor: Option<usize>,
+        p: Palette,
+        flags: u8,
+    ) {
+        let d = self;
+        let outer = HighlightStyle {
+            font_weight: (flags & emphasis::BOLD != 0).then_some(FontWeight::BOLD),
+            font_style: (flags & emphasis::ITALIC != 0).then_some(FontStyle::Italic),
+            underline: (flags & emphasis::UNDERLINE != 0).then_some(UnderlineStyle {
+                thickness: px(1.),
+                ..Default::default()
+            }),
+            ..Default::default()
+        };
+        let push = |d: &mut Display, s: &str, offset: usize| {
+            let before = d.text.len();
+            d.push(s, offset);
+            if flags != 0 && !s.is_empty() {
+                d.styles.push((before..d.text.len(), outer))
+            }
+        };
         let mut at = 0;
         for m in INLINE.find_iter(s) {
             let raw = m.as_str();
-            d.push(&s[at..m.start()], start + at);
+            push(d, &s[at..m.start()], start + at);
             if cursor.is_some_and(|c| c >= start + m.start() && c <= start + m.end()) {
-                d.push(raw, start + m.start());
+                push(d, raw, start + m.start());
                 at = m.end();
                 continue;
             }
@@ -193,11 +229,10 @@ impl Display {
             }
             let a = d.text.len();
             d.push(&raw[skip..end], start + m.start() + skip);
-            d.styles.push((a..d.text.len(), style));
+            d.styles.push((a..d.text.len(), outer.highlight(style)));
             at = m.end()
         }
-        d.push(&s[at..], start + at);
-        d
+        push(d, &s[at..], start + at);
     }
 }
 #[derive(Clone)]

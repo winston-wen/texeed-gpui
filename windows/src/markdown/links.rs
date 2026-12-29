@@ -13,10 +13,36 @@ pub(super) fn parse(text: &str) -> Option<Node> {
     opts.constructs.math_text = true;
     ::markdown::to_mdast(text, &opts).ok()
 }
+// Strip paired underline tags from headings. Inline code and escaped
+// angle brackets are text nodes and must retain the literal spelling.
+pub(crate) fn heading_text(n: &Node) -> String {
+    let mut text = String::new();
+    let mut open = None;
+    fn append(node: &Node, text: &mut String, open: &mut Option<usize>) {
+        if let Some(kids) = node.children() {
+            for k in kids {
+                append(k, text, open)
+            }
+        } else if let Node::Html(tag) = node
+            && tag.value == "<u>"
+        {
+            *open = Some(text.len());
+            text.push_str("<u>");
+        } else if let Node::Html(tag) = node
+            && tag.value == "</u>"
+            && let Some(at) = open.take()
+        {
+            text.replace_range(at..at + 3, "");
+        } else {
+            text.push_str(&node.to_string())
+        }
+    }
+    append(n, &mut text, &mut open);
+    text
+}
 fn heading(n: &Node, key: &str) -> Option<u32> {
     if let Node::Heading(h) = n {
-        let title = n
-            .to_string()
+        let title = heading_text(n)
             .split_whitespace()
             .collect::<Vec<_>>()
             .join(" ")
@@ -354,6 +380,12 @@ mod tests {
     #[::core::prelude::v1::test]
     fn heading_before_equation_first_prefix_and_setext() {
         let text = "$$v=2\\label{xy}\\tag{17}$$\n\n\x60\x60\x60\n# Xy code\n\x60\x60\x60\n\n## XY   **first** title\n\n# xy second\n\n章节名称\n====\n";
+        let heading = "# <u>示例**标题**</u> 和 \x60<u>代码</u>\x60";
+        assert_eq!(
+            heading_text(&parse(heading).unwrap()),
+            "示例标题 和 <u>代码</u>"
+        );
+        assert_eq!(anchor(heading, "示例标题"), Some(0));
         assert_eq!(anchor(text, "xy"), Some(6));
         assert_eq!(anchor(text, "XY-fir"), Some(6));
         assert_eq!(anchor(text, "章节"), Some(10));

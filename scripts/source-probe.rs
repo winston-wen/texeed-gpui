@@ -1,4 +1,18 @@
 // Inject only in the temporary keyboard test executable.
+if matches!(k,"f1"|"f2"|"f3"|"f4"|"f8") && std::path::Path::new("emphasis-test").is_file(){
+    match k{
+        "f4"=>{
+            let [a,b]:[usize;2]=serde_json::from_slice(&std::fs::read("range.json").unwrap()).unwrap();
+            self.current().unwrap().editor.update(cx,|e,cx|{e.focus(w,cx);e.set_selected_range(a..b,cx)});
+        }
+        "f8"=>self.key(&KeyDownEvent{keystroke:Keystroke::parse("ctrl-b").unwrap(),is_held:true,prefer_character_input:false},w,cx),
+        _=>{
+            let key=match k{"f1"=>"ctrl-b","f2"=>"ctrl-i",_=>"ctrl-u"};
+            w.defer(cx,move|w,cx|{w.dispatch_keystroke(Keystroke::parse(key).unwrap(),cx);});
+        }
+    }
+    cx.stop_propagation();return
+}
 if matches!(k,"f1"|"f2"|"f3"|"f4"|"f5"|"f6"|"f12") && std::path::Path::new("menu-test").is_file() {
     match k {
         "f1"|"f2" => {
@@ -302,6 +316,11 @@ if k == "f12" {
     if std::path::Path::new("replace-test").is_file(){
         let session=state.search_session();
         sample["search"]=serde_json::json!({"focused":state.focus_handle(cx).is_focused(w),"open":session.is_active(),"query":session.query,"regex":session.is_regex(),"result":session.replacement_result,"matches":session.matcher.len()});
+    }
+    if std::path::Path::new("emphasis-test").is_file(){
+        sample["sidebar"]=self.sidebar.into();
+        sample["instant"]=self.current().unwrap().instant().into();
+        sample["cell"]=self.current().unwrap().editing_cell().into();
     }
     std::fs::write("source.json",sample.to_string()).unwrap();
     cx.stop_propagation();

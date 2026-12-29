@@ -1,4 +1,4 @@
-param([ValidateSet('menumap','spanselect','invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
+param([ValidateSet('emphasis','menumap','spanselect','invert','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','exports','flow','gaps','prose','ink','manual','edges','fences','celltools','cells','fullscreen','alt','title','corners','legacy','budget','login','proof','cache','host','welcome','help','profiles','document','light','narrow','keyboard','editing','pages','print','markdown','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')] [string]$Scene='welcome',[int]$WaitMs=1600,[string]$Restore,[string]$Probe,[switch]$LightTheme,[switch]$CompareTypography)
 $ErrorActionPreference='Stop'
 $root=Split-Path $PSScriptRoot
 $exe=Join-Path $root "target/debug/texeed-gpui.exe"
@@ -20,7 +20,7 @@ if($Scene -eq 'login'){
     if((Get-FileHash $exe -Algorithm SHA256).Hash -ne (Get-Content "$root/target/debug/texeed-source-test.login" -First 1)){throw "Login test requires the matching browser suppression probe"}
 }
 if($Scene -eq 'host' -and $Probe -in 'undo','stop'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
-if($Scene -in 'spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
+if($Scene -in 'emphasis','spanselect','invert','replace','sharedinput','popupkeys','tabbar','mixpaste','multi','paste','zoom','crop','follow','table','code','command','reload','batch','links'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -in 'unlock','media','priority','marks','notes','alt','exports','flow','gaps','prose','ink','manual','edges','fences','cells' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'revise' -and $Probe -in 'keys','save-keys','rows','arrows','objects','empty','reopen-empty','open-first'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
 if($Scene -eq 'mention' -and $Probe -eq 'keys'){$exe=Join-Path $root 'target/debug/texeed-source-test.exe'}
@@ -223,7 +223,7 @@ if($Scene -eq 'menumap'){
         $startArgs.ArgumentList='"'+$file+'"'
     }
 }
-if($Scene -in @('spanselect','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
+if($Scene -in @('emphasis','spanselect','unlock','replace','sharedinput','popupkeys','caret','tabbar','mixpaste','diagnostics','multi','outlinepdf','outline','document','editing','pages','print','markdown','celltools','cells','flow','gaps','prose','ink','manual','edges','fences','instant','mdmath','media','links','pan','table','code','dock','draft','project','priority','command','reload','batch','index','history','reading','fold','sections','paste','rewrite','revise','marks','branch','notes','annotate','math','mention','attachments','models','stream','live','grade','queue','recovery','rail','source','native','sync','zoom','options','crop','follow','decision','ai','measure')){
     $project=Join-Path $fixture 'project'
     if($Scene -in 'project','priority'){
         $project=Join-Path $fixture $(if($Restore){[guid]::ParseExact((Get-Content "$fixture/path.txt"),'N').ToString('N')}else{[Guid]::NewGuid().ToString('N')})
@@ -435,6 +435,13 @@ Next paragraph
             $content+="`n`n~~~text`nA👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F`n~~~`n`n| 内容 | 例子 |`n| --- | --- |`n| 组合 | A👩🏽‍💻B🇨🇳C1️⃣D🙂E👨‍👩‍👧‍👦F |"
         }
         [IO.File]::WriteAllText($file,$content)
+    }
+    if($Scene -eq 'emphasis'){
+        $config.LivePreview=$false
+        Set-Content "$fixture/emphasis-test" 'test'
+        $file=Join-Path $project 'paragraphs.md'
+        $sample=@('abcdef ghi','','## 标题一','','> 引文','','- [ ] 练习内容','','| 项目 | 注释 |','| --- | --- |','| sample | ab<u>*cd*</u>ef |','','**加粗** 和 <u>正文 *斜体* 与 **加粗**</u>。','','结尾。') -join [char]10
+        Set-Content $file $sample -Encoding utf8NoBOM -NoNewline
     }
     if($Scene -eq 'sharedinput'){
         $config.DebounceMs=1000
@@ -857,6 +864,97 @@ try{
     Start-Sleep -Milliseconds $WaitMs
     $scale=[WindowCheck]::GetDpiForWindow($hwnd)/96
     if($Scene -eq 'cache' -and $Restore){Save-Frame $Probe}elseif($Restore){Save-Frame 'restored'}else{Save-Frame 'initial'}
+    if($Scene -eq 'emphasis'){
+        function Set-DocumentRange([int]$Start,[int]$End){
+            Set-Content "$fixture/range.json" "[$Start,$End]" -Encoding utf8NoBOM
+            Send-WindowKey 115
+        }
+        function Get-Emphasis([string]$Name){
+            $path="$fixture/source.json"
+            if(Test-Path $path){Remove-Item -LiteralPath $path}
+            Send-WindowKey 123
+            for($t=0;$t -lt 50 -and !(Test-Path $path);$t++){Start-Sleep -Milliseconds 50}
+            Copy-Item $path "$fixture/$Name.json" -Force
+            Get-Content $path -Raw|ConvertFrom-Json
+        }
+        Set-DocumentRange 2 2
+        Send-WindowKey 112
+        $bold=Get-Emphasis bold
+        Save-Frame bold
+        Send-WindowKey 119
+        $held=Get-Emphasis held
+        Send-WindowKey 112
+        $plain=Get-Emphasis plain
+        Set-DocumentRange 2 4
+        Send-WindowKey 114
+        Send-WindowKey 113
+        $nested=Get-Emphasis nested
+        Send-WindowKey 114
+        $italics=Get-Emphasis italics
+        Send-WindowKey 113
+        $unwrapped=Get-Emphasis unwrapped
+        $tail=[Text.Encoding]::UTF8.GetByteCount($sample.Substring(0,$sample.IndexOf('内容')))
+        Set-DocumentRange 12 $tail
+        Send-WindowKey 112
+        $blocks=Get-Emphasis blocks
+        Save-Frame blocks
+        Send-WindowKey 116
+        $undo=Get-Emphasis undo
+        Set-DocumentRange 0 0
+        Save-Frame reading
+        Send-WindowClick 358 362
+        $cell=Get-Emphasis cell
+        Send-WindowKey 112
+        $cellBold=Get-Emphasis cellBold
+        Save-Frame cellBold
+        Send-WindowKey 112
+        $cellPlain=Get-Emphasis cellPlain
+        $index=[Text.Encoding]::UTF8.GetByteCount($sample.Substring(0,$sample.IndexOf('sample')))
+        Set-DocumentRange ($index+2) ($index+4)
+        Send-WindowKey 114
+        $cellUnder=Get-Emphasis cellUnder
+        Send-WindowKey 113
+        $cellMix=Get-Emphasis cellMix
+        Send-WindowKey 27
+        Save-Frame cellResult
+        Send-WindowKey 116
+        Send-WindowKey 116
+        $cellUndo=Get-Emphasis cellUndo
+        Send-WindowClick 380 107
+        Send-WindowKey 118
+        Send-WindowKey 112
+        $source=Get-Emphasis sourceMode
+        Save-Frame source
+        Send-WindowKey 112
+        Send-WindowKey 118
+        $restored=Get-Emphasis restored
+        function Assert-Emphasis($Record,[string]$Text,[int]$Start,[int]$End,[bool]$Cell=$false){
+            if($Record.text -cne $Text -or !$Record.instant -or !$Record.sidebar -or $Record.cell -ne $Cell -or $Record.selection.start -ne $Start -or $Record.selection.end -ne $End){
+                throw "Unexpected Markdown text, focus or range at $Start..$End. $($Record|ConvertTo-Json -Compress)"
+            }
+        }
+        Assert-Emphasis $bold ($sample.Replace('abcdef','**abcdef**')) 4 4
+        Assert-Emphasis $held $bold.text 4 4
+        Assert-Emphasis $plain $sample 2 2
+        Assert-Emphasis $nested ($sample.Replace('abcdef','ab<u>*cd*</u>ef')) 6 8
+        Assert-Emphasis $italics ($sample.Replace('abcdef','ab*cd*ef')) 3 5
+        Assert-Emphasis $unwrapped $sample 2 4
+        $rich=$sample.Replace('标题一','**标题一**').Replace('引文','**引文**').Replace('练习','**练习**')
+        Assert-Emphasis $blocks $rich 17 ($tail+10)
+        Assert-Emphasis $undo $sample 12 $tail
+        Assert-Emphasis $cell $sample ($index+2) ($index+2) $true
+        Assert-Emphasis $cellBold ($sample.Replace('sample','**sample**')) ($index+4) ($index+4) $true
+        Assert-Emphasis $cellPlain $sample ($index+2) ($index+2) $true
+        Assert-Emphasis $cellUnder ($sample.Replace('sample','sa<u>mp</u>le')) ($index+5) ($index+7) $true
+        Assert-Emphasis $cellMix ($sample.Replace('sample','sa<u>*mp*</u>le')) ($index+6) ($index+8) $true
+        if($cellUndo.text -cne $sample -or $source.instant -or $source.sidebar -or $source.text -cne $sample -or !$restored.sidebar -or !$restored.instant){throw 'Undo or source-mode Ctrl+B changed the wrong surface'}
+        Set-DocumentRange 2 2
+        Send-WindowKey 114
+        Send-WindowKey 121
+        Start-Sleep -Milliseconds 770
+        if([IO.File]::ReadAllText($file).Replace([string][char]13,'') -cne $sample.Replace('abcdef','<u>abcdef</u>')){throw 'Saved Markdown differs from the formatted document'}
+        $sourceSaved=$true
+    }
     if($Scene -eq 'menumap'){
         function Read-MenuState([string]$Name){
             Send-WindowKey 123
@@ -5318,7 +5416,7 @@ if($Scene -in 'media','mdmath','ink' -and $Probe -in 'base','current'){
     if($gateway -and !$gateway.HasExited){$gateway.Kill();$gateway.WaitForExit()}
     $env:TEXEED_GPUI_TEST_MOTION,$env:TEXEED_GPUI_TEST_BACKGROUND,$env:TEXEED_GPUI_HOME,$env:RUST_BACKTRACE=$previousEnv
     if($proc -and !$proc.HasExited){
-        if($Scene -in 'spanselect','replace','sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
+        if($Scene -in 'emphasis','spanselect','replace','sharedinput','caret','mixpaste','multi','source','command','reload','batch','flow','gaps','prose','manual','edges','fences','cells','celltools' -and !$sourceSaved){$proc.Kill()}else{[void]$proc.CloseMainWindow()}
         if(!$proc.WaitForExit(5000)){
             if($Scene -in 'code','table','host' -and $proc.Path -eq $exe){$proc.Kill();$proc.WaitForExit()}
             else{throw "Test window did not close. PID $($proc.Id)"}

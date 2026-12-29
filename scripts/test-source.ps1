@@ -110,6 +110,7 @@ try {
     & "$PSScriptRoot/test-window.ps1" -Scene fences -WaitMs 1800 -Probe keys -LightTheme
     & "$PSScriptRoot/test-window.ps1" -Scene cells -WaitMs 1800 -Probe keys -LightTheme
     foreach($light in $false,$true){
+        & "$PSScriptRoot/test-window.ps1" -Scene emphasis -WaitMs 2200 -LightTheme:$light
         & "$PSScriptRoot/test-window.ps1" -Scene spanselect -WaitMs 1850 -LightTheme:$light
     }
     & "$PSScriptRoot/test-window.ps1" -Scene table -WaitMs 1450 -LightTheme:$LightTheme

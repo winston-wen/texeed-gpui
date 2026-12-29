@@ -248,67 +248,37 @@ impl<'a> Span<'a> {
         self.checked(text, &changes, focus, caret)
     }
     pub(super) fn style(&self, text: &str, k: &str) -> Option<(Edit, usize)> {
-        let (left, right) = match k {
-            "b" => ("**", "**"),
-            "i" => ("*", "*"),
-            _ => ("<u>", "</u>"),
-        };
         let mut changes = std::collections::BTreeMap::new();
-        let mut start = 0;
-        let mut end = 0;
+        let (mut start, mut end) = (0, 0);
         for i in self.first..=self.last {
             let field = self.field(i);
             let r = self.part(i);
             let s = &text[field.clone()];
-            let mut a = r.start - field.start;
-            let mut b = r.end - field.start;
-            if block::BREAK
-                .find_iter(s)
-                .any(|m| [a, b].iter().any(|&v| v > m.start() && v < m.end()))
-            {
+            let sel = r.start - field.start..r.end - field.start;
+            if block::BREAK.find_iter(s).any(|m| {
+                [sel.start, sel.end]
+                    .iter()
+                    .any(|&v| v > m.start() && v < m.end())
+            }) {
                 return None;
             }
-            if !r.is_empty() || !self.multiple() {
-                if self.multiple() {
-                    if i == self.first && s[..a].ends_with(left) && s[a..b].ends_with(right) {
-                        b -= right.len()
-                    }
-                    if i == self.last && s[b..].starts_with(right) && s[a..b].starts_with(left) {
-                        a += left.len()
-                    }
-                }
-                let inner = &s[a..b];
-                let value = if s[..a].ends_with(left) && s[b..].starts_with(right) {
-                    let v = format!("{}{}{}", &s[..a - left.len()], inner, &s[b + right.len()..]);
-                    a -= left.len();
-                    b -= left.len();
-                    v
-                } else if inner.len() >= left.len() + right.len()
-                    && inner.starts_with(left)
-                    && inner.ends_with(right)
-                {
-                    let v = format!(
-                        "{}{}{}",
-                        &s[..a],
-                        &inner[left.len()..inner.len() - right.len()],
-                        &s[b..]
-                    );
-                    b -= left.len() + right.len();
-                    v
-                } else {
-                    let v = format!("{}{left}{inner}{right}{}", &s[..a], &s[b..]);
-                    a += left.len();
-                    b += left.len();
-                    v
-                };
-                changes.insert(i, value);
-            }
+            let selected = if let Some((replacement, selected)) =
+                emphasis::toggle(s, sel.clone(), k, self.multiple())
+            {
+                changes.insert(i, replacement);
+                selected
+            } else {
+                sel
+            };
             if i == self.first {
-                start = a
+                start = selected.start
             }
             if i == self.last {
-                end = b
+                end = selected.end
             }
+        }
+        if changes.is_empty() {
+            return None;
         }
         let op = self.checked(text, &changes, self.first, start)?;
         let doc = Document::parse(&op.text);

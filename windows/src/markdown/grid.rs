@@ -175,8 +175,10 @@ impl Page {
                 } else {
                     (start, end)
                 };
-                self.cell = Some(b);
                 self.select(editor, a, b, w, cx);
+                // The validated endpoint belongs to the replacement table.
+                // The previous cell bounds may already end before it.
+                self.cell = Some(b);
             }
             return true;
         }
